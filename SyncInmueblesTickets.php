@@ -76,22 +76,31 @@ try {
   );
   $updated = $db->affected_rows;
 
-  // La columna es un espejo del post meta: elimina valores que ya no existen
-  // en la fuente, sin convertir el valor especial 0 en un ticket valido.
-  $db->query(
-    "UPDATE {$table} i
-     LEFT JOIN (
-       SELECT DISTINCT pm.post_id
-       FROM {$postmeta} pm
-       WHERE pm.meta_key = 'id-ticket'
-         AND TRIM(COALESCE(pm.meta_value, '')) <> ''
-         AND TRIM(pm.meta_value) <> '0'
-     ) source ON BINARY TRIM(i.codigo) = BINARY CAST(source.post_id AS CHAR)
-     SET i.id_ticket = NULL
-     WHERE TRIM(COALESCE(i.id_ticket, '')) <> ''
-       AND source.post_id IS NULL"
-  );
-  $cleared = $db->affected_rows;
+  // Antes la columna era un espejo estricto del post meta y se borraba cuando faltaba el meta. Eso
+  // borraba vinculos validos escritos por control-servicios-comerciales: ahora nunca se borra.
+  // Si el inmueble no tiene meta, se llena con la tarea que apunta a el (tickets.id_inmueble_data).
+  $tickets = DB_PREFIX . "jet_cct_tickets";
+  $tieneData = $db->query(
+    "SELECT COUNT(*) AS total FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{$tickets}' AND COLUMN_NAME = 'id_inmueble_data'"
+  )->fetch_assoc();
+  $cleared = 0;
+  $fromTask = 0;
+  if ((int) ($tieneData["total"] ?? 0) > 0) {
+    $db->query(
+      "UPDATE {$table} i
+       JOIN (
+         SELECT CAST(TRIM(t.id_inmueble_data) AS UNSIGNED) AS inmueble_id, MAX(t._ID) AS tarea
+         FROM {$tickets} t
+         WHERE TRIM(COALESCE(t.id_inmueble_data, '')) REGEXP '^[0-9]+$'
+           AND CAST(TRIM(t.id_inmueble_data) AS UNSIGNED) > 0
+         GROUP BY CAST(TRIM(t.id_inmueble_data) AS UNSIGNED)
+       ) source ON source.inmueble_id = i._ID
+       SET i.id_ticket = source.tarea
+       WHERE TRIM(COALESCE(i.id_ticket, '')) IN ('', '0')"
+    );
+    $fromTask = $db->affected_rows;
+  }
 
   $db->commit();
 } catch (Throwable $e) {
@@ -116,6 +125,7 @@ echo json_encode([
   'success' => true,
   'updated' => $updated,
   'cleared' => $cleared,
+  'from_task' => $fromTask,
   'total_inmuebles' => (int) ($stats['total_inmuebles'] ?? 0),
   'inmuebles_con_ticket' => (int) ($stats['inmuebles_con_ticket'] ?? 0),
   'tickets_distintos' => (int) ($stats['tickets_distintos'] ?? 0),

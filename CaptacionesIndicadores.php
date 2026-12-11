@@ -6,8 +6,8 @@
 //   captaciones) por anio/mes de fecha_publicacion, funcionario y negocio,
 //   con el canon y el precio de venta sumados.
 // tareas: tareas de captacion (tema_ayuda = Captacion) por anio/mes de la tarea
-//   y funcionario, cuantas terminaron en inmueble captado (inmuebles.id_ticket
-//   = la tarea), cuantas en 30 dias o menos y los dias de tarea a captacion.
+//   y funcionario, cuantas terminaron en inmueble captado (vinculo tarea -> inmueble
+//   de VinculoTareaInmueble: id_ticket del CCT, meta id-ticket, tarea o historial), cuantas en 30 dias o menos y los dias de tarea a captacion.
 // colocacion de lo captado (en cada fila de captaciones, solo arriendo):
 //   colocables = captaciones de arriendo (o arriendo/venta); maduras = las que
 //   ya cumplieron 60 dias; en_plazo_col = maduras con contrato entregado en 60
@@ -19,6 +19,7 @@
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/VinculoTareaInmueble.php';
 
 class CaptacionesIndicadores
 {
@@ -164,6 +165,38 @@ class CaptacionesIndicadores
     return $out;
   }
 
+  /**
+   * Agrupa tareas de captacion por anio/mes/funcionario con su primera captacion.
+   * $planas: [fecha, funcionario_id, id (_ID), id_ticket]; $captada: ref => fecha (VinculoTareaInmueble).
+   * El inmueble guarda el _ID de la tarea o, en registros viejos, su id_ticket.
+   */
+  public static function agruparTareas(array $planas, array $captada): array
+  {
+    $out = [];
+    foreach ($planas as $t) {
+      $fecha = substr((string) ($t['fecha'] ?? ''), 0, 10);
+      if ($fecha === '') continue;
+      $func = trim((string) ($t['funcionario_id'] ?? ''));
+      $k = substr($fecha, 0, 7) . '|' . $func;
+      $g = $out[$k] ?? ['year' => (int) substr($fecha, 0, 4), 'month' => (int) substr($fecha, 5, 2), 'funcionario_id' => $func, 'tareas' => 0, 'con_inmueble' => 0, 'en_plazo' => 0, 'dias_sum' => 0, 'dias_n' => 0];
+      $g['tareas']++;
+      $id = trim((string) ($t['id'] ?? ''));
+      $viejo = trim((string) ($t['id_ticket'] ?? ''));
+      $cap = $captada[$id] ?? (($viejo !== '' && $viejo !== '0') ? ($captada[$viejo] ?? null) : null);
+      if ($cap !== null) {
+        $g['con_inmueble']++;
+        $dias = (int) round((strtotime($cap) - strtotime($fecha)) / 86400);
+        if ($dias >= 0 && $dias <= self::DIAS_ESTANDAR) $g['en_plazo']++;
+        if ($dias >= 0 && $dias <= 365) {
+          $g['dias_sum'] += $dias;
+          $g['dias_n']++;
+        }
+      }
+      $out[$k] = $g;
+    }
+    return array_values($out);
+  }
+
   /** Suma la colocacion a las filas agrupadas de captaciones (misma clave). */
   public static function sumarColocacion(array $filas, array $colocacion): array
   {
@@ -252,40 +285,30 @@ class CaptacionesIndicadores
       $captaciones = self::sumarColocacion($captaciones, self::colocacionCaptaciones($porColocar, $contratos, date('Y-m-d')));
     }
 
+    // Tarea -> inmueble desde todas las fuentes (VinculoTareaInmueble). El cruce se hace en PHP.
     $tareas = [];
-    if ($tieneT('tema_ayuda') && $tieneI('id_ticket')) {
+    $vinculos = [];
+    $derivada = VinculoTareaInmueble::derivada($db);
+    if ($tieneT('tema_ayuda')) {
+      if ($derivada) {
+        $vinculos = self::filas($db, "
+          SELECT v.ref, v.fuente, v.inmueble_id, DATE({$fechaI}) AS fecha
+          FROM {$derivada} v
+          JOIN `" . self::TABLA_INMUEBLES . "` i ON i._ID = v.inmueble_id
+        ");
+      }
       $fechaT = self::expresionFecha($tieneT('fecha') ? "t.`fecha`" : "t.`cct_created`");
       $funcT = $tieneT('id_empleado') ? "TRIM(COALESCE(t.`id_empleado`, ''))" : "''";
-      // Primera captacion de cada tarea. El inmueble guarda el id de la tarea (_ID o, en registros viejos, su id_ticket).
-      $porTarea = "(
-        SELECT TRIM(i.`id_ticket`) AS ref, MIN({$fechaI}) AS captada
-        FROM `" . self::TABLA_INMUEBLES . "` i
-        WHERE TRIM(COALESCE(i.`id_ticket`, '')) NOT IN ('', '0')
-        GROUP BY TRIM(i.`id_ticket`)
-      )";
-      $joinViejo = $tieneT('id_ticket')
-        ? "LEFT JOIN {$porTarea} i2 ON CONVERT(i2.ref USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(NULLIF(TRIM(t.`id_ticket`), '') USING utf8mb4) COLLATE utf8mb4_unicode_ci"
-        : '';
-      $captada = $tieneT('id_ticket') ? 'COALESCE(i1.captada, i2.captada)' : 'i1.captada';
-      $dias = self::DIAS_ESTANDAR;
-      $tareas = self::filas($db, "
-        SELECT YEAR(y.fecha) AS year, MONTH(y.fecha) AS month, y.funcionario_id,
-               COUNT(*) AS tareas,
-               SUM(CASE WHEN y.captada IS NOT NULL THEN 1 ELSE 0 END) AS con_inmueble,
-               SUM(CASE WHEN y.dias BETWEEN 0 AND {$dias} THEN 1 ELSE 0 END) AS en_plazo,
-               SUM(CASE WHEN y.dias BETWEEN 0 AND 365 THEN y.dias ELSE 0 END) AS dias_sum,
-               SUM(CASE WHEN y.dias BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS dias_n
-        FROM (
-          SELECT {$fechaT} AS fecha, {$funcT} AS funcionario_id, {$captada} AS captada,
-                 DATEDIFF({$captada}, {$fechaT}) AS dias
+      $idTicketT = $tieneT('id_ticket') ? "TRIM(COALESCE(t.`id_ticket`, ''))" : "''";
+      $planas = self::filas($db, "
+        SELECT x.* FROM (
+          SELECT DATE({$fechaT}) AS fecha, {$funcT} AS funcionario_id, CAST(t._ID AS CHAR) AS id, {$idTicketT} AS id_ticket
           FROM `" . self::TABLA_TAREAS . "` t
-          LEFT JOIN {$porTarea} i1 ON CONVERT(i1.ref USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(CAST(t._ID AS CHAR) USING utf8mb4) COLLATE utf8mb4_unicode_ci
-          {$joinViejo}
           WHERE UPPER(TRIM(COALESCE(t.`tema_ayuda`, ''))) IN ('CAPTACION', 'CAPTACIÓN')
-        ) y
-        WHERE y.fecha IS NOT NULL
-        GROUP BY YEAR(y.fecha), MONTH(y.fecha), y.funcionario_id
+        ) x
+        WHERE x.fecha IS NOT NULL
       ");
+      $tareas = self::agruparTareas($planas, VinculoTareaInmueble::primeraPorTarea($vinculos));
     }
 
     $nombres = [];
@@ -298,6 +321,8 @@ class CaptacionesIndicadores
       'generado' => date('Y-m-d H:i:s'),
       'captaciones' => self::armarCaptaciones($captaciones, $nombres),
       'tareas' => self::armarTareas($tareas, $nombres),
+      // Inmuebles con vinculo a su tarea, por mes y fuente (cct, postmeta, tarea, historial, alguna).
+      'vinculos_fuentes' => array_values(array_filter(VinculoTareaInmueble::resumenFuentes($vinculos), fn($v) => $v['year'] >= 2024)),
     ];
   }
 }

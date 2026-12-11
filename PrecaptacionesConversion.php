@@ -13,6 +13,7 @@
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/VinculoTareaInmueble.php';
 
 class PrecaptacionesConversion
 {
@@ -128,12 +129,13 @@ class PrecaptacionesConversion
   }
 
   /**
-   * Inmueble publicado: la tarea de la precaptación aparece en un inmueble (wp_jet_cct_inmuebles.id_ticket).
+   * Inmueble publicado: la tarea de la precaptación aparece en un inmueble. El vínculo tarea → inmueble se lee de
+   * todas sus fuentes ($vinculos = VinculoTareaInmueble::derivada); sin ella, solo de wp_jet_cct_inmuebles.id_ticket.
    * La tarea es, en orden: la del proceso nuevo, id_ticket_asignado y el id_ticket antiguo
    * (este solo si no está repetido: hay valores viejos que comparten muchas precaptaciones).
    * Devuelve [joins, expresión 0/1].
    */
-  public static function publicacion(array $columnas, bool $hayProceso): array
+  public static function publicacion(array $columnas, bool $hayProceso, ?string $vinculos = null): array
   {
     $valido = fn(string $col): string => "CASE WHEN TRIM(COALESCE({$col}, '')) NOT IN ('', '0') THEN TRIM({$col}) END";
     $candidatos = [];
@@ -146,8 +148,11 @@ class PrecaptacionesConversion
       $candidatos[] = "CASE WHEN rep.veces = 1 THEN TRIM(p.`id_ticket`) END";
     }
     if (!$candidatos) return ['', '0'];
-    $joins .= " LEFT JOIN (SELECT DISTINCT BINARY TRIM(id_ticket) AS tid FROM `" . self::TABLA_INMUEBLES . "`"
-      . " WHERE TRIM(COALESCE(id_ticket, '')) NOT IN ('', '0')) inm ON inm.tid = BINARY COALESCE(" . implode(', ', $candidatos) . ")";
+    $fuente = $vinculos !== null
+      ? "(SELECT DISTINCT BINARY TRIM(v.ref) AS tid FROM {$vinculos} v)"
+      : "(SELECT DISTINCT BINARY TRIM(id_ticket) AS tid FROM `" . self::TABLA_INMUEBLES . "`"
+        . " WHERE TRIM(COALESCE(id_ticket, '')) NOT IN ('', '0'))";
+    $joins .= " LEFT JOIN {$fuente} inm ON inm.tid = BINARY COALESCE(" . implode(', ', $candidatos) . ")";
     return [$joins, 'CASE WHEN inm.tid IS NOT NULL THEN 1 ELSE 0 END'];
   }
 
@@ -211,7 +216,7 @@ class PrecaptacionesConversion
 
     $contacto = self::expresionContacto($columnas, $convertida, $fecha, $hayProceso);
     $rs = $db->query("SHOW TABLES LIKE '" . self::TABLA_INMUEBLES . "'");
-    [$joinPublicacion, $publicada] = ($rs instanceof mysqli_result && $rs->num_rows > 0) ? self::publicacion($columnas, $hayProceso) : ['', '0'];
+    [$joinPublicacion, $publicada] = ($rs instanceof mysqli_result && $rs->num_rows > 0) ? self::publicacion($columnas, $hayProceso, VinculoTareaInmueble::derivada($db)) : ['', '0'];
 
     $sql = "
       SELECT YEAR(f.fecha) AS year, MONTH(f.fecha) AS month, f.funcionario_id,
