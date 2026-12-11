@@ -18,4 +18,7 @@ check('sin responsable', ['Sin responsable', 0, 0], [$c[1]['funcionario'], $c[1]
 
 $p = ColocacionesIndicadores::armarPublicados([['year' => '2026', 'month' => '1', 'publicados' => '40', 'colocados' => '12', 'en_plazo' => '9']]);
 check('publicados', ['year' => 2026, 'month' => 1, 'publicados' => 40, 'colocados' => 12, 'en_plazo' => 9], $p[0]);
+$ap = ColocacionesIndicadores::armarColocaciones([['year' => '2026', 'month' => '11', 'funcionario_id' => '5', 'total' => '3', 'aprob_sum' => '24', 'aprob_n' => '2', 'aprob_plazo' => '1']], []);
+check('aprobado a entrega', [24, 2, 1], [$ap[0]['aprob_sum'], $ap[0]['aprob_n'], $ap[0]['aprob_plazo']]);
+
 echo "OK ColocacionesIndicadoresTest\n";

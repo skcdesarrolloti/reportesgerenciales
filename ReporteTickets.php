@@ -1155,6 +1155,8 @@ class ReporteTickets
         OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%entregado%'
       )
     )";
+    // Estudio aprobado por la aseguradora y, de esas tareas, las colocadas (contrato entregado o vigente).
+    $approvedCond = "(e._ID IS NOT NULL AND LOWER(TRIM(COALESCE(e.estado, ''))) LIKE 'aprob%')";
     $ticketState = "LOWER(TRIM(COALESCE(t.estado, '')))";
     $enProcesoCond = $ticketState . " IN ('en proceso', 'proceso')";
     $ticketClosedCond = $ticketState . " = 'cerrado'";
@@ -1175,6 +1177,8 @@ class ReporteTickets
     $baseSelect = "
       COUNT(DISTINCT t._ID) AS total_tickets,
       COUNT(DISTINCT CASE WHEN e._ID IS NOT NULL THEN t._ID END) AS tickets_con_estudio,
+      COUNT(DISTINCT CASE WHEN " . $approvedCond . " THEN t._ID END) AS tickets_con_estudio_aprobado,
+      COUNT(DISTINCT CASE WHEN " . $approvedCond . " AND " . $deliveredCond . " THEN t._ID END) AS aprobados_colocados,
       COUNT(DISTINCT CASE WHEN " . $outcomeCond . " THEN t._ID END) AS negocios_cerrados,
       COUNT(DISTINCT CASE WHEN " . $deliveredCond . " THEN t._ID END) AS entregados,
       COUNT(DISTINCT CASE WHEN " . $enProcesoCond . " THEN t._ID END) AS en_proceso,
@@ -1270,6 +1274,8 @@ class ReporteTickets
       $delivered = (int) ($row['entregados'] ?? 0);
       $row['total_tickets'] = $total;
       $row['tickets_con_estudio'] = $studies;
+      $row['tickets_con_estudio_aprobado'] = (int) ($row['tickets_con_estudio_aprobado'] ?? 0);
+      $row['aprobados_colocados'] = (int) ($row['aprobados_colocados'] ?? 0);
       $row['negocios_cerrados'] = $results;
       $row['resultados'] = $results;
       $row['entregados'] = $delivered;
