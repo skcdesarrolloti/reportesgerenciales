@@ -96,11 +96,33 @@ class CompletarTicketInmuebles
   }
 }
 
-if (PHP_SAPI !== 'cli' || realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) return;
+// Solo corre cuando es el archivo ejecutado (no al incluirlo en las pruebas). El `php` de
+// algunos hostings es la version CGI y no la CLI: por eso no se exige PHP_SAPI = cli,
+// pero si se bloquea cualquier peticion web.
+if ((get_included_files()[0] ?? '') !== __FILE__) return;
+if (isset($_SERVER['REQUEST_METHOD']) || isset($_SERVER['HTTP_HOST'])) {
+  if (!headers_sent()) http_response_code(403);
+  echo "Este proceso solo se ejecuta desde la linea de comandos.\n";
+  exit;
+}
+
+/** Opciones --clave=valor o --bandera, desde argv (CLI) o desde la consulta (php-cgi). */
+function opcionesCompletarTicket(): array
+{
+  $out = [];
+  foreach (array_slice($_SERVER['argv'] ?? $GLOBALS['argv'] ?? [], 1) as $arg) {
+    if (!preg_match('/^-{0,2}([a-z-]+)(?:=(.*))?$/i', (string) $arg, $m)) continue;
+    $out[strtolower($m[1])] = $m[2] ?? true;
+  }
+  foreach ($_GET ?? [] as $k => $v) $out[strtolower(ltrim((string) $k, '-'))] = $v === '' ? true : $v;
+  return $out;
+}
+
+echo "CompletarTicketInmuebles: revisando inmuebles sin tarea...\n";
 
 require_once __DIR__ . '/config.php';
 
-$opts = getopt('', ['desde::', 'dias::', 'aplicar', 'incluir-propietario']);
+$opts = opcionesCompletarTicket();
 $desde = (string) ($opts['desde'] ?? '2026-08-01');
 $dias = (int) ($opts['dias'] ?? 120);
 $aplicar = array_key_exists('aplicar', $opts);
