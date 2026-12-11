@@ -7,3 +7,6 @@ config.php
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Respaldos de CompletarTicketInmuebles.php
+completar-ticket-inmuebles-*.csv
