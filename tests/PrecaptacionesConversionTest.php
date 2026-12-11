@@ -72,4 +72,9 @@ contiene("cruza con inmuebles", "wp_jet_cct_inmuebles", $joins);
 check("expresion publicada", "CASE WHEN inm.tid IS NOT NULL THEN 1 ELSE 0 END", $pub);
 check("sin campos no publica", ["", "0"], PrecaptacionesConversion::publicacion(["fecha"], false));
 check("armar incluye contactadas", 3, PrecaptacionesConversion::armar([["year" => "2025", "month" => "1", "funcionario_id" => "1", "total" => "5", "convertidas" => "1", "contactadas" => "3"]], [])[0]["contactadas"]);
+
+$conProceso = PrecaptacionesConversion::expresionContacto(["razones", "contactado"], "(CONV)", "(F)", true);
+contiene("estado del proceso con contacto", "'contactado','seguimiento','pendiente_tarea','convertida'", $conProceso);
+check("proceso antes que razones", true, strpos($conProceso, "w.`status`") < strpos($conProceso, "p.`razones`"));
+check("sin proceso no usa w", false, strpos($contacto, "w.`status`") !== false);
 echo "OK\n";

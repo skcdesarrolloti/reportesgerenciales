@@ -31,6 +31,8 @@ class PrecaptacionesConversion
     'ya lo vendieron', 'directo', 'son inmobiliaria', 'exclusivo de una inmobiliaria',
     'cuando tenga clientes llama', 'ellos nos avisan', 'no entrega documentos', 'acepto pero sin aviso',
   ];
+  // Estados del proceso nuevo (wp_scm_precaptacion_proceso.status) en los que ya se habló con el propietario.
+  const ESTADOS_CON_CONTACTO = ['contactado', 'seguimiento', 'pendiente_tarea', 'convertida'];
   // Valores de razones que son un estado del registro y no un resultado de la llamada.
   const RAZONES_SIN_RESULTADO = ['', 'creado', 'en proceso', 'sin dato'];
 
@@ -97,14 +99,23 @@ class PrecaptacionesConversion
 
   /**
    * Contacto con el propietario, comparable entre años:
+   * 0) proceso nuevo (2026): estado contactado/seguimiento/pendiente de tarea/convertida → contactada;
+   *    no contestó → no contactada;
    * 1) convertida a tarea, o una razón que implica haber hablado → contactada;
    * 2) cualquier otra razón (no contestó, volver a llamar, teléfono dañado, duplicada...) → no contactada;
    * 3) sin razón: el campo "contactado", solo desde 2026 (antes quedaba siempre en "Si").
+   * Ojo: en 2026 el campo "contactado" = Sí también se marca cuando el propietario no contestó
+   * (significa "se llamó"), por eso la razón y el estado del proceso van antes.
    */
-  public static function expresionContacto(array $columnas, string $convertida, string $fecha): string
+  public static function expresionContacto(array $columnas, string $convertida, string $fecha, bool $hayProceso = false): string
   {
     $lista = fn(array $v): string => implode(',', array_map(fn($x) => "'" . $x . "'", $v));
     $partes = ["WHEN {$convertida} THEN 1"];
+    if ($hayProceso) {
+      $estado = "LOWER(TRIM(COALESCE(w.`status`, '')))";
+      $partes[] = "WHEN {$estado} IN (" . $lista(self::ESTADOS_CON_CONTACTO) . ") THEN 1";
+      $partes[] = "WHEN {$estado} = 'no_contesto' THEN 0";
+    }
     if (in_array('razones', $columnas, true)) {
       $razon = "LOWER(TRIM(COALESCE(p.`razones`, '')))";
       $partes[] = "WHEN {$razon} IN (" . $lista(self::RAZONES_CON_CONTACTO) . ") THEN 1";
@@ -198,7 +209,7 @@ class PrecaptacionesConversion
       $dias = "CASE WHEN {$convertida} AND t._ID IS NOT NULL THEN DATEDIFF({$fechaTarea}, {$fecha}) END";
     }
 
-    $contacto = self::expresionContacto($columnas, $convertida, $fecha);
+    $contacto = self::expresionContacto($columnas, $convertida, $fecha, $hayProceso);
     $rs = $db->query("SHOW TABLES LIKE '" . self::TABLA_INMUEBLES . "'");
     [$joinPublicacion, $publicada] = ($rs instanceof mysqli_result && $rs->num_rows > 0) ? self::publicacion($columnas, $hayProceso) : ['', '0'];
 
