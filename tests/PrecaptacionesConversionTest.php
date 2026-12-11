@@ -53,4 +53,23 @@ check('tarea del proceso primero', true, strpos($tarea, 'w.`task_id`') < strpos(
 check('ignora columnas que no existen (tarea)', false, strpos($tarea, 'numero_de_ticket') !== false);
 check('sin campos de tarea', 'NULL', PrecaptacionesConversion::expresionTarea(['fecha'], false));
 contiene('fecha con alias', 't.`fecha`', PrecaptacionesConversion::expresionFecha('fecha', 't'));
+
+// Contacto comparable entre años.
+$contacto = PrecaptacionesConversion::expresionContacto(["razones", "contactado"], "(CONV)", "(F)");
+check("convertida primero", true, strpos($contacto, "WHEN (CONV) THEN 1") < strpos($contacto, "p.`razones`"));
+contiene("razon con contacto", "'no desea inmobiliaria'", $contacto);
+contiene("otra razon es sin contacto", "NOT IN ('','creado','en proceso','sin dato') THEN 0", $contacto);
+contiene("campo solo desde 2026", "(F) >= '2026-01-01'", $contacto);
+check("razones antes que el campo", true, strpos($contacto, "p.`razones`") < strpos($contacto, "p.`contactado`"));
+check("no contestó no es contacto", false, strpos($contacto, "'no contesto'") !== false || strpos($contacto, "'no contestó',") !== false);
+check("sin columnas solo convertida", "(CASE WHEN (CONV) THEN 1 ELSE 0 END)", PrecaptacionesConversion::expresionContacto([], "(CONV)", "(F)"));
+
+// Publicada: tarea del proceso, luego asignada, luego id_ticket no repetido.
+[$joins, $pub] = PrecaptacionesConversion::publicacion(["id_ticket", "id_ticket_asignado"], true);
+check("proceso antes que asignado", true, strpos($joins, "w.`task_id`") < strpos($joins, "p.`id_ticket_asignado`"));
+contiene("id_ticket solo si no se repite", "rep.veces = 1", $joins);
+contiene("cruza con inmuebles", "wp_jet_cct_inmuebles", $joins);
+check("expresion publicada", "CASE WHEN inm.tid IS NOT NULL THEN 1 ELSE 0 END", $pub);
+check("sin campos no publica", ["", "0"], PrecaptacionesConversion::publicacion(["fecha"], false));
+check("armar incluye contactadas", 3, PrecaptacionesConversion::armar([["year" => "2025", "month" => "1", "funcionario_id" => "1", "total" => "5", "convertidas" => "1", "contactadas" => "3"]], [])[0]["contactadas"]);
 echo "OK\n";

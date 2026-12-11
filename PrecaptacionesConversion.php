@@ -21,6 +21,18 @@ class PrecaptacionesConversion
   const TABLA_TAREAS = 'wp_jet_cct_tickets';
   const CAMPOS_TAREA = ['id_ticket_asignado', 'ticket_asignado', 'id_ticket', 'ticket', 'numero_de_ticket', 'url_ticket', 'url_ticket_precap'];
   const CAMPOS_RESPONSABLE = ['id_empleado', 'cct_author_id', 'captador_precat'];
+  const TABLA_INMUEBLES = 'wp_jet_cct_inmuebles';
+  // Antes de 2026 el campo "contactado" quedaba siempre en "Si": solo se usa desde esta fecha.
+  const CONTACTADO_FIABLE_DESDE = '2026-01-01';
+  // Resultados de la llamada (campo razones) que implican haber hablado con el propietario.
+  const RAZONES_CON_CONTACTO = [
+    'ticket creado', 'tarea creada', 'no desea inmobiliaria', 'otro intermediario', 'arrendado',
+    'se encuentra arrendado', 'ya no se ecnuentra disponible', 'ya no se encuentra disponible',
+    'ya lo vendieron', 'directo', 'son inmobiliaria', 'exclusivo de una inmobiliaria',
+    'cuando tenga clientes llama', 'ellos nos avisan', 'no entrega documentos', 'acepto pero sin aviso',
+  ];
+  // Valores de razones que son un estado del registro y no un resultado de la llamada.
+  const RAZONES_SIN_RESULTADO = ['', 'creado', 'en proceso', 'sin dato'];
 
   public static function estadisticas()
   {
@@ -83,6 +95,51 @@ class PrecaptacionesConversion
     return $candidatos ? 'COALESCE(' . implode(', ', $candidatos) . ')' : 'NULL';
   }
 
+  /**
+   * Contacto con el propietario, comparable entre años:
+   * 1) convertida a tarea, o una razón que implica haber hablado → contactada;
+   * 2) cualquier otra razón (no contestó, volver a llamar, teléfono dañado, duplicada...) → no contactada;
+   * 3) sin razón: el campo "contactado", solo desde 2026 (antes quedaba siempre en "Si").
+   */
+  public static function expresionContacto(array $columnas, string $convertida, string $fecha): string
+  {
+    $lista = fn(array $v): string => implode(',', array_map(fn($x) => "'" . $x . "'", $v));
+    $partes = ["WHEN {$convertida} THEN 1"];
+    if (in_array('razones', $columnas, true)) {
+      $razon = "LOWER(TRIM(COALESCE(p.`razones`, '')))";
+      $partes[] = "WHEN {$razon} IN (" . $lista(self::RAZONES_CON_CONTACTO) . ") THEN 1";
+      $partes[] = "WHEN {$razon} NOT IN (" . $lista(self::RAZONES_SIN_RESULTADO) . ") THEN 0";
+    }
+    if (in_array('contactado', $columnas, true)) {
+      $partes[] = "WHEN {$fecha} >= '" . self::CONTACTADO_FIABLE_DESDE . "' AND LOWER(TRIM(COALESCE(p.`contactado`, ''))) IN ('si','sí','1','true') THEN 1";
+    }
+    return '(CASE ' . implode(' ', $partes) . ' ELSE 0 END)';
+  }
+
+  /**
+   * Inmueble publicado: la tarea de la precaptación aparece en un inmueble (wp_jet_cct_inmuebles.id_ticket).
+   * La tarea es, en orden: la del proceso nuevo, id_ticket_asignado y el id_ticket antiguo
+   * (este solo si no está repetido: hay valores viejos que comparten muchas precaptaciones).
+   * Devuelve [joins, expresión 0/1].
+   */
+  public static function publicacion(array $columnas, bool $hayProceso): array
+  {
+    $valido = fn(string $col): string => "CASE WHEN TRIM(COALESCE({$col}, '')) NOT IN ('', '0') THEN TRIM({$col}) END";
+    $candidatos = [];
+    if ($hayProceso) $candidatos[] = "CASE WHEN COALESCE(w.`task_id`, 0) <> 0 THEN CAST(w.`task_id` AS CHAR) END";
+    if (in_array('id_ticket_asignado', $columnas, true)) $candidatos[] = $valido('p.`id_ticket_asignado`');
+    $joins = '';
+    if (in_array('id_ticket', $columnas, true)) {
+      $joins .= " LEFT JOIN (SELECT BINARY TRIM(id_ticket) AS tid, COUNT(*) AS veces FROM `" . self::TABLA . "`"
+        . " WHERE TRIM(COALESCE(id_ticket, '')) NOT IN ('', '0') GROUP BY BINARY TRIM(id_ticket)) rep ON rep.tid = BINARY TRIM(p.`id_ticket`)";
+      $candidatos[] = "CASE WHEN rep.veces = 1 THEN TRIM(p.`id_ticket`) END";
+    }
+    if (!$candidatos) return ['', '0'];
+    $joins .= " LEFT JOIN (SELECT DISTINCT BINARY TRIM(id_ticket) AS tid FROM `" . self::TABLA_INMUEBLES . "`"
+      . " WHERE TRIM(COALESCE(id_ticket, '')) NOT IN ('', '0')) inm ON inm.tid = BINARY COALESCE(" . implode(', ', $candidatos) . ")";
+    return [$joins, 'CASE WHEN inm.tid IS NOT NULL THEN 1 ELSE 0 END'];
+  }
+
   /** Une las filas agregadas con el nombre de cada funcionario. */
   public static function armar(array $filas, array $nombres): array
   {
@@ -99,6 +156,11 @@ class PrecaptacionesConversion
         // Registros del mes con dia <= el dia de hoy (comparacion del mes en curso).
         'total_corte' => (int) ($fila['total_corte'] ?? $fila['total']),
         'convertidas_corte' => (int) ($fila['convertidas_corte'] ?? $fila['convertidas']),
+        // Contactadas (regla comparable entre años) e inmuebles publicados, con su corte del día.
+        'contactadas' => (int) ($fila['contactadas'] ?? 0),
+        'contactadas_corte' => (int) ($fila['contactadas_corte'] ?? $fila['contactadas'] ?? 0),
+        'publicadas' => (int) ($fila['publicadas'] ?? 0),
+        'publicadas_corte' => (int) ($fila['publicadas_corte'] ?? $fila['publicadas'] ?? 0),
         // Dias de precaptacion a tarea: suma y cantidad (para el promedio) y cuantas en 15 dias o menos.
         'dias_sum' => (int) ($fila['dias_sum'] ?? 0),
         'dias_n' => (int) ($fila['dias_n'] ?? 0),
@@ -136,27 +198,45 @@ class PrecaptacionesConversion
       $dias = "CASE WHEN {$convertida} AND t._ID IS NOT NULL THEN DATEDIFF({$fechaTarea}, {$fecha}) END";
     }
 
+    $contacto = self::expresionContacto($columnas, $convertida, $fecha);
+    $rs = $db->query("SHOW TABLES LIKE '" . self::TABLA_INMUEBLES . "'");
+    [$joinPublicacion, $publicada] = ($rs instanceof mysqli_result && $rs->num_rows > 0) ? self::publicacion($columnas, $hayProceso) : ['', '0'];
+
     $sql = "
       SELECT YEAR(f.fecha) AS year, MONTH(f.fecha) AS month, f.funcionario_id,
              COUNT(*) AS total, SUM(f.convertida) AS convertidas,
              SUM(CASE WHEN DAY(f.fecha) <= {$hoyDia} THEN 1 ELSE 0 END) AS total_corte,
              SUM(CASE WHEN DAY(f.fecha) <= {$hoyDia} THEN f.convertida ELSE 0 END) AS convertidas_corte,
+             SUM(f.contactada) AS contactadas, SUM(f.publicada) AS publicadas,
+             SUM(CASE WHEN DAY(f.fecha) <= {$hoyDia} THEN f.contactada ELSE 0 END) AS contactadas_corte,
+             SUM(CASE WHEN DAY(f.fecha) <= {$hoyDia} THEN f.publicada ELSE 0 END) AS publicadas_corte,
              SUM(CASE WHEN f.dias BETWEEN 0 AND 365 THEN f.dias ELSE 0 END) AS dias_sum,
              SUM(CASE WHEN f.dias BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS dias_n,
              SUM(CASE WHEN f.dias BETWEEN 0 AND 15 THEN 1 ELSE 0 END) AS en_15
       FROM (
         SELECT {$fecha} AS fecha, {$responsable} AS funcionario_id,
                CASE WHEN {$convertida} THEN 1 ELSE 0 END AS convertida,
+               {$contacto} AS contactada,
+               {$publicada} AS publicada,
                {$dias} AS dias
         FROM `" . self::TABLA . "` p
         {$joinProceso}
         {$joinTarea}
+        {$joinPublicacion}
       ) f
       GROUP BY YEAR(f.fecha), MONTH(f.fecha), f.funcionario_id
     ";
     $rs = $db->query($sql);
     if (!$rs) throw new \RuntimeException($db->error);
     $filas = $rs->fetch_all(MYSQLI_ASSOC);
+
+    // Validación de la regla de contacto: en 2026 (campo fiable) se cruza cada razón con el campo "contactado".
+    $validacion = [];
+    if (in_array('razones', $columnas, true) && in_array('contactado', $columnas, true)) {
+      $rs = $db->query("SELECT LOWER(TRIM(COALESCE(p.`razones`, ''))) AS razon, LOWER(TRIM(COALESCE(p.`contactado`, ''))) AS contactado, COUNT(*) AS total
+        FROM `" . self::TABLA . "` p WHERE {$fecha} >= '" . self::CONTACTADO_FIABLE_DESDE . "' GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 60");
+      while ($rs && ($v = $rs->fetch_assoc())) $validacion[] = ['razon' => $v['razon'], 'contactado' => $v['contactado'], 'total' => (int) $v['total']];
+    }
 
     $nombres = [];
     $rs = $db->query("SELECT id_empleado, nombre FROM wp_jet_cct_funcionarios");
@@ -165,6 +245,9 @@ class PrecaptacionesConversion
     return [
       'regla' => 'Convertida a tarea: tarea o ticket vinculado, tiene ticket = Sí, o razón "Ticket creado"/"Tarea creada". Igual que en Control de servicios comerciales.',
       'generado' => date('Y-m-d H:i:s'),
+      'regla_contacto' => 'Contactada: convertida a tarea o razón que implica haber hablado con el propietario; otra razón = no contactada; sin razón, el campo contactado (solo desde 2026).',
+      'regla_publicada' => 'Publicada: la tarea (del proceso, id_ticket_asignado o id_ticket no repetido) aparece en un inmueble.',
+      'validacion_contacto' => $validacion,
       'filas' => self::armar($filas, $nombres),
     ];
   }
