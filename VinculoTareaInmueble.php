@@ -59,7 +59,7 @@ class VinculoTareaInmueble
     if ($ch && in_array('id_ticket', $ch, true) && in_array('id_inmueble', $ch, true) && in_array('tipo_reporte', $ch, true) && in_array('codigo', $ci, true)) {
       $tipos = "'" . implode("','", self::TIPOS_HISTORIAL) . "'";
       $out['historial'] = "SELECT " . self::ref('h.`id_ticket`') . " AS ref, i._ID AS inmueble_id, 'historial' AS fuente
-        FROM `" . self::TABLA_HISTORIAL . "` h JOIN `{$i}` i ON i.`codigo` = TRIM(h.`id_inmueble`)
+        FROM `" . self::TABLA_HISTORIAL . "` h JOIN `{$i}` i ON BINARY TRIM(i.`codigo`) = BINARY TRIM(h.`id_inmueble`)
         WHERE " . self::valida('h.`id_ticket`') . " AND LOWER(TRIM(COALESCE(h.`tipo_reporte`, ''))) IN ({$tipos})";
     }
     return $out;
