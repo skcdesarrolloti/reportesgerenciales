@@ -29,5 +29,25 @@ $t = CaptacionesIndicadores::armarTareas([
 ], []);
 check('tarea sin responsable', ['Sin responsable', 10, 4, 3, 40, 4], [$t[0]['funcionario'], $t[0]['tareas'], $t[0]['con_inmueble'], $t[0]['en_plazo'], $t[0]['dias_sum'], $t[0]['dias_n']]);
 
+$caps = [
+  ['id' => '10', 'codigo' => 'A-1', 'fecha' => '2026-03-01', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'canon' => '2000000'],
+  ['id' => '11', 'codigo' => 'A-2', 'fecha' => '2026-03-05', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'canon' => '1000000'],
+  ['id' => '12', 'codigo' => 'A-3', 'fecha' => '2026-03-09', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'canon' => '1000000'],
+  ['id' => '13', 'codigo' => 'A-4', 'fecha' => '2026-11-20', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'canon' => '1000000'],
+];
+$contratos = [
+  ['id_inmueble_data' => '10', 'id_inmueble' => '', 'entrega' => '2026-04-01', 'canon' => '1900000'],
+  ['id_inmueble_data' => '10', 'id_inmueble' => '', 'entrega' => '2025-01-01', 'canon' => '500000'],
+  ['id_inmueble_data' => '', 'id_inmueble' => 'a-2', 'entrega' => '2026-08-01', 'canon' => '900000'],
+  ['id_inmueble_data' => '13', 'id_inmueble' => '', 'entrega' => '2026-12-01', 'canon' => '1000000'],
+];
+$m = CaptacionesIndicadores::colocacionCaptaciones($caps, $contratos, '2026-12-11');
+$k3 = $m['2026|3|7|Arriendo'];
+check('colocacion marzo', [3, 3, 1, 2, 3000000.0, 2800000.0, 2], [$k3['colocables'], $k3['maduras'], $k3['en_plazo_col'], $k3['colocadas'], $k3['pedido_sum'], $k3['logrado_sum'], $k3['precio_n']]);
+$k11 = $m['2026|11|7|Arriendo'];
+check('reciente no es madura', [1, 0, 0, 1], [$k11['colocables'], $k11['maduras'], $k11['en_plazo_col'], $k11['colocadas']]);
+$sum = CaptacionesIndicadores::sumarColocacion([['year' => '2026', 'month' => '3', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'total' => '3']], $m);
+check('sumar colocacion', 2, $sum[0]['colocadas']);
+
 if (strpos(CaptacionesIndicadores::expresionPrecio('i.`precio_venta`'), "'\$'") === false) { fwrite(STDERR, "FALLA precio sin \$\n"); exit(1); }
 echo "OK CaptacionesIndicadoresTest\n";
