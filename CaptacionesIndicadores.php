@@ -8,6 +8,14 @@
 // tareas: tareas de captacion (tema_ayuda = Captacion) por anio/mes de la tarea
 //   y funcionario, cuantas terminaron en inmueble captado (inmuebles.id_ticket
 //   = la tarea), cuantas en 30 dias o menos y los dias de tarea a captacion.
+// colocacion de lo captado (en cada fila de captaciones, solo arriendo):
+//   colocables = captaciones de arriendo (o arriendo/venta); maduras = las que
+//   ya cumplieron 60 dias; en_plazo_col = maduras con contrato entregado en 60
+//   dias o menos; colocadas = con contrato en cualquier plazo; pedido_sum /
+//   logrado_sum / precio_n = canon captado frente al canon del primer contrato.
+//   El contrato se cruza como en ColocacionesIndicadores (id_inmueble_data =
+//   _ID del inmueble o id_inmueble = codigo).
+// El canon captado no suma si pasa de CANON_MAXIMO (error de digitacion).
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
@@ -17,6 +25,10 @@ class CaptacionesIndicadores
   const TABLA_INMUEBLES = 'wp_jet_cct_inmuebles';
   const TABLA_TAREAS = 'wp_jet_cct_tickets';
   const DIAS_ESTANDAR = 30;
+  const TABLA_CONTRATOS = 'wp_jet_cct_contratos_arrendamiento';
+  const DIAS_COLOCACION = 60;
+  // Canon mayor a esto es un error de digitacion (p. ej. un precio de venta).
+  const CANON_MAXIMO = 50000000;
 
   public static function estadisticas()
   {
@@ -68,6 +80,13 @@ class CaptacionesIndicadores
         'total' => (int) ($f['total'] ?? 0),
         'canon' => round((float) ($f['canon'] ?? 0)),
         'venta' => round((float) ($f['venta'] ?? 0)),
+        'colocables' => (int) ($f['colocables'] ?? 0),
+        'maduras' => (int) ($f['maduras'] ?? 0),
+        'en_plazo_col' => (int) ($f['en_plazo_col'] ?? 0),
+        'colocadas' => (int) ($f['colocadas'] ?? 0),
+        'pedido_sum' => round((float) ($f['pedido_sum'] ?? 0)),
+        'logrado_sum' => round((float) ($f['logrado_sum'] ?? 0)),
+        'precio_n' => (int) ($f['precio_n'] ?? 0),
       ];
     }
     return $out;
@@ -127,11 +146,42 @@ class CaptacionesIndicadores
     $negocio = $tieneI('tipo_negocio') ? "COALESCE(i.`tipo_negocio`, '')" : "''";
     $func = $tieneI('id_funcionario') ? "TRIM(COALESCE(i.`id_funcionario`, ''))" : "''";
 
+    // Colocacion de lo captado: primer contrato entregado despues de la captacion.
+    $cc = self::columnas($db, self::TABLA_CONTRATOS);
+    $tieneC = fn($c) => in_array($c, $cc, true);
+    $txt = fn(string $col): string => "CONVERT(NULLIF(TRIM({$col}), '') USING utf8mb4) COLLATE utf8mb4_unicode_ci";
+    $cruce = [];
+    if ($tieneC('id_inmueble_data')) $cruce[] = "CAST(NULLIF(TRIM(c.`id_inmueble_data`), '') AS UNSIGNED) = i._ID";
+    if ($tieneC('id_inmueble') && $tieneI('codigo')) $cruce[] = $txt("c.`id_inmueble`") . " = " . $txt("i.`codigo`");
+    $plazoCol = self::DIAS_COLOCACION;
+    $maximo = self::CANON_MAXIMO;
+    $colocacion = "NULL AS dias_col, NULL AS logrado";
+    if ($cruce && $tieneC('fecha_entrega')) {
+      $entregaC = self::expresionFecha("c.`fecha_entrega`");
+      $canonC = $tieneC('valor_canon') ? self::expresionPrecio("c.`valor_canon`") : 'NULL';
+      $contratos = "FROM `" . self::TABLA_CONTRATOS . "` c
+                    WHERE c.`fecha_entrega` > 0 AND (" . implode(' OR ', $cruce) . ") AND {$entregaC} >= DATE({$fechaI})";
+      // Solo desde 2022 y solo arriendo: es lo que se mide y acota el costo de la consulta.
+      $aplica = "{$fechaI} >= '2022-01-01' AND UPPER({$negocio}) LIKE '%ARRIENDO%'";
+      $colocacion = "CASE WHEN {$aplica} THEN (SELECT MIN(DATEDIFF({$entregaC}, {$fechaI})) {$contratos}) END AS dias_col,
+               CASE WHEN {$aplica} THEN (SELECT {$canonC} {$contratos} ORDER BY {$entregaC} LIMIT 1) END AS logrado";
+    }
+
     $captaciones = self::filas($db, "
       SELECT YEAR(x.fecha) AS year, MONTH(x.fecha) AS month, x.funcionario_id, x.negocio,
-             COUNT(*) AS total, SUM(COALESCE(x.canon, 0)) AS canon, SUM(COALESCE(x.venta, 0)) AS venta
+             COUNT(*) AS total, SUM(CASE WHEN x.canon <= {$maximo} THEN COALESCE(x.canon, 0) ELSE 0 END) AS canon, SUM(COALESCE(x.venta, 0)) AS venta,
+             SUM(x.colocable) AS colocables,
+             SUM(CASE WHEN x.colocable = 1 AND x.madura = 1 THEN 1 ELSE 0 END) AS maduras,
+             SUM(CASE WHEN x.colocable = 1 AND x.madura = 1 AND x.dias_col BETWEEN 0 AND {$plazoCol} THEN 1 ELSE 0 END) AS en_plazo_col,
+             SUM(CASE WHEN x.colocable = 1 AND x.dias_col IS NOT NULL THEN 1 ELSE 0 END) AS colocadas,
+             SUM(CASE WHEN x.colocable = 1 AND x.canon > 0 AND x.canon <= {$maximo} AND x.logrado > 0 AND x.logrado <= {$maximo} THEN x.canon ELSE 0 END) AS pedido_sum,
+             SUM(CASE WHEN x.colocable = 1 AND x.canon > 0 AND x.canon <= {$maximo} AND x.logrado > 0 AND x.logrado <= {$maximo} THEN x.logrado ELSE 0 END) AS logrado_sum,
+             SUM(CASE WHEN x.colocable = 1 AND x.canon > 0 AND x.canon <= {$maximo} AND x.logrado > 0 AND x.logrado <= {$maximo} THEN 1 ELSE 0 END) AS precio_n
       FROM (
-        SELECT {$fechaI} AS fecha, {$func} AS funcionario_id, {$negocio} AS negocio, {$canon} AS canon, {$venta} AS venta
+        SELECT {$fechaI} AS fecha, {$func} AS funcionario_id, {$negocio} AS negocio, {$canon} AS canon, {$venta} AS venta,
+               CASE WHEN {$fechaI} >= '2022-01-01' AND UPPER({$negocio}) LIKE '%ARRIENDO%' THEN 1 ELSE 0 END AS colocable,
+               CASE WHEN {$fechaI} <= DATE_SUB(CURDATE(), INTERVAL {$plazoCol} DAY) THEN 1 ELSE 0 END AS madura,
+               {$colocacion}
         FROM `" . self::TABLA_INMUEBLES . "` i
         WHERE 1=1 {$nueva}
       ) x
@@ -181,6 +231,7 @@ class CaptacionesIndicadores
 
     return [
       'dias_estandar' => self::DIAS_ESTANDAR,
+      'dias_colocacion' => self::DIAS_COLOCACION,
       'generado' => date('Y-m-d H:i:s'),
       'captaciones' => self::armarCaptaciones($captaciones, $nombres),
       'tareas' => self::armarTareas($tareas, $nombres),
