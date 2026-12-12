@@ -486,6 +486,27 @@ class ReporteOferta
     $resp["por_destinacion_historico_por_mes"] = $q($queries['destinacion_historico_por_mes']);
     $resp["por_estado"]        = $q($queries['estado']);
 
+    // Antiguedad del inventario publico de HOY (dias desde la fecha de publicacion), por
+    // funcionario y negocio ("Arriendo/Venta" cuenta en arriendo). Si un inmueble se volvio a
+    // publicar conserva su fecha original: los dias pueden quedar altos.
+    $dias = "DATEDIFF(CURDATE(), DATE(FROM_UNIXTIME(p.`fecha_publicacion`)))";
+    $resp["antiguedad_actual"] = array_map(function ($row) {
+      foreach (['n', 'dias_sum', 'd90', 'd180', 'd365', 'mas365'] as $k) $row[$k] = (int) ($row[$k] ?? 0);
+      return $row;
+    }, $q("
+      SELECT TRIM(COALESCE(p.`id_funcionario`, '')) AS id_funcionario,
+             MIN(COALESCE(f.nombre, p.`funcionario`, 'Sin nombre')) AS funcionario,
+             CASE WHEN p.`tipo_negocio` LIKE '%rriendo%' THEN 'arriendo' ELSE 'venta' END AS negocio,
+             COUNT(*) AS n, SUM({$dias}) AS dias_sum,
+             SUM({$dias} <= 90) AS d90, SUM({$dias} BETWEEN 91 AND 180) AS d180,
+             SUM({$dias} BETWEEN 181 AND 365) AS d365, SUM({$dias} > 365) AS mas365
+      FROM {$table} p
+      LEFT JOIN wp_jet_cct_funcionarios f
+        ON f.id_empleado COLLATE utf8mb4_unicode_520_ci = p.`id_funcionario` COLLATE utf8mb4_unicode_520_ci
+      WHERE p.`estado` = 'Publico' AND p.`fecha_publicacion` IS NOT NULL AND p.`fecha_publicacion` > 0
+      GROUP BY TRIM(COALESCE(p.`id_funcionario`, '')), negocio
+    "));
+
     json($resp);
   }
 }
