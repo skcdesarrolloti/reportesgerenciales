@@ -646,6 +646,7 @@ class ReporteContratos
         e.valor_canon,
         e.valor_administracion,
         e.tasa_administracion,
+        e.derechos_inmobiliarios,
         e.aseguradora,
         e.id_copropiedad,
         e.copropiedad,
