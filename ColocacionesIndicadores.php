@@ -26,6 +26,9 @@ class ColocacionesIndicadores
   const TABLA_INMUEBLES = 'wp_jet_cct_inmuebles';
   const DIAS_ESTANDAR = 60;
   const TABLA_ESTUDIOS = 'wp_jet_cct_estudios_aseguradoras';
+  const TABLA_TAREAS = 'wp_jet_cct_tickets';
+  // El embudo por medio arranca aqui: antes casi no se ligaba la tarea con su estudio.
+  const DESDE_EMBUDO = '2024-01-01';
   const DIAS_APROBADO = 15;
   // Canon mensual mayor a esto es un error de digitacion (p. ej. un precio de venta): no suma valor.
   const CANON_MAXIMO = 50000000;
@@ -61,9 +64,58 @@ class ColocacionesIndicadores
         'aprob_sum' => (int) ($f['aprob_sum'] ?? 0),
         'aprob_n' => (int) ($f['aprob_n'] ?? 0),
         'aprob_plazo' => (int) ($f['aprob_plazo'] ?? 0),
+        // Medio del arrendatario: el de la tarea ligada (contrato <- estudio -> tarea) o, si no hay
+        // vinculo, el escrito en el contrato. fuente: tarea | manual | sin.
+        'medio' => trim((string) ($f['medio'] ?? '')) ?: 'Sin dato',
+        'fuente' => (string) ($f['fuente'] ?? 'sin'),
+        'medio_igual' => (int) ($f['medio_igual'] ?? 0),
+        'ingreso' => round((float) ($f['ingreso'] ?? 0)),
+        'tarea_sum' => (int) ($f['tarea_sum'] ?? 0),
+        'tarea_n' => (int) ($f['tarea_n'] ?? 0),
+        'maduro6' => (int) ($f['maduro6'] ?? 0),
+        'caido6' => (int) ($f['caido6'] ?? 0),
+        'maduro12' => (int) ($f['maduro12'] ?? 0),
+        'caido12' => (int) ($f['caido12'] ?? 0),
       ];
     }
     return $out;
+  }
+
+  /** Embudo de tareas de arriendo por mes de la tarea, medio y consultor. */
+  public static function armarEmbudoMedio(array $filas, array $nombres): array
+  {
+    $out = [];
+    foreach ($filas as $f) {
+      $id = trim((string) ($f['funcionario_id'] ?? ''));
+      $out[] = [
+        'year' => (int) $f['year'],
+        'month' => (int) $f['month'],
+        'medio' => trim((string) ($f['medio'] ?? '')) ?: 'Sin dato',
+        'funcionario_id' => $id,
+        'funcionario' => $id === '' || $id === '0' ? 'Sin responsable' : ($nombres[$id] ?? "Funcionario {$id}"),
+        'tareas' => (int) ($f['tareas'] ?? 0),
+        'con_estudio' => (int) ($f['con_estudio'] ?? 0),
+        'estudios' => (int) ($f['estudios'] ?? 0),
+        'aprobados' => (int) ($f['aprobados'] ?? 0),
+        'rechazados' => (int) ($f['rechazados'] ?? 0),
+        'aplazados' => (int) ($f['aplazados'] ?? 0),
+        'desistidos' => (int) ($f['desistidos'] ?? 0),
+        'con_aprobado' => (int) ($f['con_aprobado'] ?? 0),
+        'colocadas' => (int) ($f['colocadas'] ?? 0),
+        'canon' => round((float) ($f['canon'] ?? 0)),
+        'ingreso' => round((float) ($f['ingreso'] ?? 0)),
+        'tarea_sum' => (int) ($f['tarea_sum'] ?? 0),
+        'tarea_n' => (int) ($f['tarea_n'] ?? 0),
+      ];
+    }
+    return $out;
+  }
+
+  /** "10" / "8,5" (porcentaje guardado como texto) a numero entre 0 y 100; si no, 0. */
+  private static function expresionPorcentaje(string $col): string
+  {
+    $v = "CAST(REPLACE(TRIM(COALESCE({$col}, '')), ',', '.') AS DECIMAL(9,4))";
+    return "(CASE WHEN TRIM(COALESCE({$col}, '')) REGEXP '^[0-9]+([.,][0-9]+)?\$' AND {$v} > 0 AND {$v} <= 100 THEN {$v} ELSE 0 END)";
   }
 
   public static function armarPublicados(array $filas): array
@@ -141,8 +193,44 @@ class ColocacionesIndicadores
     }
     $plazoAprob = self::DIAS_APROBADO;
 
+    // Tarea del contrato: la del estudio ligado al contrato (estudio.id_ticket).
+    $joinTarea = '';
+    $tareaMedio = 'NULL';
+    $tareaFecha = 'NULL';
+    $hayTarea = 'FALSE';
+    if ($hayE('id_contrato_mandato_arrendamiento') && $hayE('id_ticket')) {
+      $joinTarea = "LEFT JOIN (
+          SELECT TRIM(s.`id_contrato_mandato_arrendamiento`) AS cid, MAX(CAST(TRIM(s.`id_ticket`) AS UNSIGNED)) AS tid
+          FROM `" . self::TABLA_ESTUDIOS . "` s
+          WHERE TRIM(COALESCE(s.`id_contrato_mandato_arrendamiento`, '')) NOT IN ('', '0')
+            AND TRIM(COALESCE(s.`id_ticket`, '')) REGEXP '^[0-9]+\$' AND CAST(TRIM(s.`id_ticket`) AS UNSIGNED) > 0
+          GROUP BY TRIM(s.`id_contrato_mandato_arrendamiento`)
+        ) lt ON BINARY lt.cid = BINARY CAST(e._ID AS CHAR)
+        LEFT JOIN `" . self::TABLA_TAREAS . "` tk ON tk._ID = lt.tid";
+      $tareaMedio = $txt("tk.`medio`");
+      $tareaFecha = CaptacionesIndicadores::expresionFecha("tk.`fecha`");
+      $hayTarea = 'tk._ID IS NOT NULL';
+    }
+    $medioC = $hayC('medio') ? $txt("e.`medio`") : 'NULL';
+    $medio = "COALESCE(CASE WHEN {$hayTarea} THEN {$tareaMedio} END, {$medioC}, 'Sin dato')";
+    $fuente = "CASE WHEN {$hayTarea} THEN 'tarea' WHEN {$medioC} IS NOT NULL THEN 'manual' ELSE 'sin' END";
+    $medioIgual = "CASE WHEN {$hayTarea} AND UPPER({$tareaMedio}) = UPPER({$medioC}) THEN 1 ELSE 0 END";
+    // Ingreso para SKC = canon x % administracion (comision mensual) + canon x % derechos inmobiliarios.
+    $pctAdmin = $hayC('tasa_administracion') ? self::expresionPorcentaje("e.`tasa_administracion`") : '0';
+    $pctDerechos = $hayC('derechos_inmobiliarios') ? self::expresionPorcentaje("e.`derechos_inmobiliarios`") : '0';
+    // Permanencia: contratos recibidos (fecha_recibo) antes de 6 o 12 meses de entregados.
+    $recibo = $hayC('fecha_recibo') ? CaptacionesIndicadores::expresionFecha("e.`fecha_recibo`") : 'NULL';
+
     $colocaciones = self::filas($db, "
-      SELECT YEAR(x.entrega) AS year, MONTH(x.entrega) AS month, x.funcionario_id,
+      SELECT YEAR(x.entrega) AS year, MONTH(x.entrega) AS month, x.funcionario_id, x.medio, x.fuente,
+             SUM(x.medio_igual) AS medio_igual,
+             SUM(COALESCE(x.canon, 0) * (x.pct_admin + x.pct_derechos) / 100) AS ingreso,
+             SUM(CASE WHEN x.desde_tarea BETWEEN 0 AND 365 THEN x.desde_tarea ELSE 0 END) AS tarea_sum,
+             SUM(CASE WHEN x.desde_tarea BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS tarea_n,
+             SUM(CASE WHEN x.entrega <= CURDATE() - INTERVAL 6 MONTH THEN 1 ELSE 0 END) AS maduro6,
+             SUM(CASE WHEN x.entrega <= CURDATE() - INTERVAL 6 MONTH AND x.recibo IS NOT NULL AND x.recibo < x.entrega + INTERVAL 6 MONTH THEN 1 ELSE 0 END) AS caido6,
+             SUM(CASE WHEN x.entrega <= CURDATE() - INTERVAL 12 MONTH THEN 1 ELSE 0 END) AS maduro12,
+             SUM(CASE WHEN x.entrega <= CURDATE() - INTERVAL 12 MONTH AND x.recibo IS NOT NULL AND x.recibo < x.entrega + INTERVAL 12 MONTH THEN 1 ELSE 0 END) AS caido12,
              COUNT(*) AS total, SUM(COALESCE(x.canon, 0)) AS canon, SUM(COALESCE(x.admin, 0)) AS admin,
              SUM(CASE WHEN x.vitrina BETWEEN 0 AND 365 THEN x.vitrina ELSE 0 END) AS vitrina_sum,
              SUM(CASE WHEN x.vitrina BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS vitrina_n,
@@ -159,15 +247,71 @@ class ColocacionesIndicadores
                CASE WHEN {$canon} > {$maximo} THEN NULL ELSE {$admin} END AS admin,
                DATEDIFF({$entrega}, {$publicacion}) AS vitrina,
                CASE WHEN {$pedido} > {$maximo} THEN NULL ELSE {$pedido} END AS pedido,
-               DATEDIFF({$entrega}, {$aprobado}) AS desde_aprob
+               DATEDIFF({$entrega}, {$aprobado}) AS desde_aprob,
+               {$medio} AS medio, {$fuente} AS fuente, {$medioIgual} AS medio_igual,
+               {$pctAdmin} AS pct_admin, {$pctDerechos} AS pct_derechos,
+               DATEDIFF({$entrega}, {$tareaFecha}) AS desde_tarea,
+               DATE({$recibo}) AS recibo
         FROM `" . self::TABLA_CONTRATOS . "` e
         {$joinI}
         {$joinAprob}
+        {$joinTarea}
         WHERE e.`fecha_entrega` IS NOT NULL AND e.`fecha_entrega` > 0
       ) x
       WHERE x.entrega IS NOT NULL
-      GROUP BY YEAR(x.entrega), MONTH(x.entrega), x.funcionario_id
+      GROUP BY YEAR(x.entrega), MONTH(x.entrega), x.funcionario_id, x.medio, x.fuente
     ");
+
+    // Embudo de tareas de arriendo por medio: tarea -> estudio(s) -> aprobado -> contrato entregado.
+    // Cada tarea cuenta una vez (por la fecha de la tarea); los estudios se cuentan uno a uno.
+    $embudoMedio = [];
+    if ($hayE('id_ticket')) {
+      $fechaT = CaptacionesIndicadores::expresionFecha("t.`fecha`");
+      $canonC = CaptacionesIndicadores::expresionPrecio("c.`valor_canon`");
+      $pctAdminC = $hayC('tasa_administracion') ? self::expresionPorcentaje("c.`tasa_administracion`") : '0';
+      $pctDerechosC = $hayC('derechos_inmobiliarios') ? self::expresionPorcentaje("c.`derechos_inmobiliarios`") : '0';
+      $entregaC2 = CaptacionesIndicadores::expresionFecha("c.`fecha_entrega`");
+      $estado = "LOWER(TRIM(COALESCE(s.`estado`, '')))";
+      $joinContrato = $hayE('id_contrato_mandato_arrendamiento')
+        ? "LEFT JOIN `" . self::TABLA_CONTRATOS . "` c
+             ON TRIM(COALESCE(s.`id_contrato_mandato_arrendamiento`, '')) NOT IN ('', '0')
+            AND BINARY TRIM(s.`id_contrato_mandato_arrendamiento`) = BINARY CAST(c._ID AS CHAR)
+            AND c.`fecha_entrega` IS NOT NULL AND c.`fecha_entrega` > 0"
+        : "LEFT JOIN `" . self::TABLA_CONTRATOS . "` c ON 1 = 0";
+      $embudoMedio = self::filas($db, "
+        SELECT YEAR(y.f) AS year, MONTH(y.f) AS month, y.medio, y.funcionario_id,
+               COUNT(*) AS tareas, SUM(y.estudios > 0) AS con_estudio, SUM(y.estudios) AS estudios,
+               SUM(y.aprobados) AS aprobados, SUM(y.rechazados) AS rechazados, SUM(y.aplazados) AS aplazados,
+               SUM(y.desistidos) AS desistidos, SUM(y.aprobados > 0) AS con_aprobado, SUM(y.colocada) AS colocadas,
+               SUM(y.canon) AS canon, SUM(y.ingreso) AS ingreso,
+               SUM(CASE WHEN y.dias BETWEEN 0 AND 365 THEN y.dias ELSE 0 END) AS tarea_sum,
+               SUM(CASE WHEN y.dias BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS tarea_n
+        FROM (
+          SELECT t._ID, {$fechaT} AS f,
+                 COALESCE(" . $txt("t.`medio`") . ", 'Sin dato') AS medio,
+                 TRIM(COALESCE(t.`id_empleado`, '')) AS funcionario_id,
+                 COUNT(s._ID) AS estudios,
+                 SUM(CASE WHEN {$estado} LIKE 'aprob%' THEN 1 ELSE 0 END) AS aprobados,
+                 SUM(CASE WHEN {$estado} LIKE 'rechaz%' OR {$estado} LIKE 'desaprob%' THEN 1 ELSE 0 END) AS rechazados,
+                 SUM(CASE WHEN {$estado} LIKE 'aplaz%' THEN 1 ELSE 0 END) AS aplazados,
+                 SUM(CASE WHEN {$estado} LIKE 'desist%' THEN 1 ELSE 0 END) AS desistidos,
+                 MAX(CASE WHEN c._ID IS NOT NULL THEN 1 ELSE 0 END) AS colocada,
+                 MAX(CASE WHEN c._ID IS NOT NULL AND {$canonC} <= {$maximo} THEN {$canonC} ELSE 0 END) AS canon,
+                 MAX(CASE WHEN c._ID IS NOT NULL AND {$canonC} <= {$maximo} THEN {$canonC} * ({$pctAdminC} + {$pctDerechosC}) / 100 ELSE 0 END) AS ingreso,
+                 MIN(CASE WHEN c._ID IS NOT NULL THEN DATEDIFF({$entregaC2}, {$fechaT}) END) AS dias
+          FROM `" . self::TABLA_TAREAS . "` t
+          LEFT JOIN `" . self::TABLA_ESTUDIOS . "` s
+            ON TRIM(COALESCE(s.`id_ticket`, '')) NOT IN ('', '0')
+           AND BINARY TRIM(s.`id_ticket`) = BINARY CAST(t._ID AS CHAR)
+          {$joinContrato}
+          WHERE UPPER(TRIM(COALESCE(t.`tema_ayuda`, ''))) = 'ARRIENDO'
+            AND {$fechaT} >= '" . self::DESDE_EMBUDO . "'
+          GROUP BY t._ID
+        ) y
+        WHERE y.f IS NOT NULL
+        GROUP BY YEAR(y.f), MONTH(y.f), y.medio, y.funcionario_id
+      ");
+    }
 
     // Publicados para arriendo y su primera colocacion posterior.
     $publicados = [];
@@ -206,6 +350,7 @@ class ColocacionesIndicadores
       'generado' => date('Y-m-d H:i:s'),
       'colocaciones' => self::armarColocaciones($colocaciones, $nombres),
       'publicados' => self::armarPublicados($publicados),
+      'embudo_medio' => self::armarEmbudoMedio($embudoMedio, $nombres),
     ];
   }
 }
