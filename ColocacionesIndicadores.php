@@ -215,7 +215,8 @@ class ColocacionesIndicadores
     $medio = "COALESCE(CASE WHEN {$hayTarea} THEN {$tareaMedio} END, {$medioC}, 'Sin dato')";
     $fuente = "CASE WHEN {$hayTarea} THEN 'tarea' WHEN {$medioC} IS NOT NULL THEN 'manual' ELSE 'sin' END";
     $medioIgual = "CASE WHEN {$hayTarea} AND UPPER({$tareaMedio}) = UPPER({$medioC}) THEN 1 ELSE 0 END";
-    // Ingreso para SKC = canon x % administracion (comision mensual) + canon x % derechos inmobiliarios.
+    // Ingreso para SKC, igual que Compensacion (base-real): base = canon + cuota de administracion del inmueble;
+    // ingreso = base x % administracion (comision mensual) + base x % derechos inmobiliarios.
     $pctAdmin = $hayC('tasa_administracion') ? self::expresionPorcentaje("e.`tasa_administracion`") : '0';
     $pctDerechos = $hayC('derechos_inmobiliarios') ? self::expresionPorcentaje("e.`derechos_inmobiliarios`") : '0';
     // Permanencia: contratos recibidos (fecha_recibo) antes de 6 o 12 meses de entregados.
@@ -224,7 +225,7 @@ class ColocacionesIndicadores
     $colocaciones = self::filas($db, "
       SELECT YEAR(x.entrega) AS year, MONTH(x.entrega) AS month, x.funcionario_id, x.medio, x.fuente,
              SUM(x.medio_igual) AS medio_igual,
-             SUM(COALESCE(x.canon, 0) * (x.pct_admin + x.pct_derechos) / 100) AS ingreso,
+             SUM((COALESCE(x.canon, 0) + COALESCE(x.admin, 0)) * (x.pct_admin + x.pct_derechos) / 100) AS ingreso,
              SUM(CASE WHEN x.desde_tarea BETWEEN 0 AND 365 THEN x.desde_tarea ELSE 0 END) AS tarea_sum,
              SUM(CASE WHEN x.desde_tarea BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS tarea_n,
              SUM(CASE WHEN x.entrega <= CURDATE() - INTERVAL 6 MONTH THEN 1 ELSE 0 END) AS maduro6,
@@ -268,6 +269,7 @@ class ColocacionesIndicadores
     if ($hayE('id_ticket')) {
       $fechaT = CaptacionesIndicadores::expresionFecha("t.`fecha`");
       $canonC = CaptacionesIndicadores::expresionPrecio("c.`valor_canon`");
+      $adminC = $hayC('valor_administracion') ? "COALESCE(" . CaptacionesIndicadores::expresionPrecio("c.`valor_administracion`") . ", 0)" : '0';
       $pctAdminC = $hayC('tasa_administracion') ? self::expresionPorcentaje("c.`tasa_administracion`") : '0';
       $pctDerechosC = $hayC('derechos_inmobiliarios') ? self::expresionPorcentaje("c.`derechos_inmobiliarios`") : '0';
       $entregaC2 = CaptacionesIndicadores::expresionFecha("c.`fecha_entrega`");
@@ -297,7 +299,7 @@ class ColocacionesIndicadores
                  SUM(CASE WHEN {$estado} LIKE 'desist%' THEN 1 ELSE 0 END) AS desistidos,
                  MAX(CASE WHEN c._ID IS NOT NULL THEN 1 ELSE 0 END) AS colocada,
                  MAX(CASE WHEN c._ID IS NOT NULL AND {$canonC} <= {$maximo} THEN {$canonC} ELSE 0 END) AS canon,
-                 MAX(CASE WHEN c._ID IS NOT NULL AND {$canonC} <= {$maximo} THEN {$canonC} * ({$pctAdminC} + {$pctDerechosC}) / 100 ELSE 0 END) AS ingreso,
+                 MAX(CASE WHEN c._ID IS NOT NULL AND {$canonC} <= {$maximo} THEN ({$canonC} + {$adminC}) * ({$pctAdminC} + {$pctDerechosC}) / 100 ELSE 0 END) AS ingreso,
                  MIN(CASE WHEN c._ID IS NOT NULL THEN DATEDIFF({$entregaC2}, {$fechaT}) END) AS dias
           FROM `" . self::TABLA_TAREAS . "` t
           LEFT JOIN `" . self::TABLA_ESTUDIOS . "` s
