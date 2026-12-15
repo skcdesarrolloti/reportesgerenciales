@@ -17,6 +17,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/MotivosEstudio.php';
 
 class ReporteEstudiosAseguradoras
 {
@@ -671,6 +672,8 @@ class ReporteEstudiosAseguradoras
       ");
     }
 
+    $resp["motivos"] = self::motivos($db, $q, $table, $whereYear, $funcExpr, $idField);
+
     $ticketsRaw = $q($sqlTickets);
     $resp["tickets"] = array_map(function ($row) {
       $row["fecha_ts"] = isset($row["fecha"]) ? (int) $row["fecha"] : null;
@@ -678,5 +681,94 @@ class ReporteEstudiosAseguradoras
     }, $ticketsRaw);
 
     json($resp);
+  }
+
+  /**
+   * Por qué se cae cada estudio del periodo, por etapa (categorías de MotivosEstudio):
+   *   aplazados                 lo que pidió la aseguradora (campo faltante)
+   *   rechazados                el rechazo no trae motivo: se usa el último aplazamiento del historial
+   *                             de la tarea (si lo hubo); si no, «Sin motivo registrado»
+   *   desistidos                razon_desistido
+   *   aprobados_no_entregados   «Por entregar» si el contrato sigue en trámite; si no, razon_desistido
+   * detalle: una fila por estudio con el texto original, para revisar la categoría.
+   */
+  private static function motivos($db, callable $q, string $table, string $whereYear, string $funcExpr, string $idField): array
+  {
+    $hist = DB_PREFIX . 'jet_cct_historial_del_ticket';
+    $filas = $q("
+      SELECT p._ID AS id, p.fecha, p.estado, p.estado_contrato, p.faltante, p.razon_desistido,
+        p.aseguradora, {$funcExpr} AS funcionario
+      FROM {$table} p
+      LEFT JOIN wp_jet_cct_funcionarios f
+        ON f.id_empleado COLLATE utf8mb4_unicode_520_ci = p.`{$idField}` COLLATE utf8mb4_unicode_520_ci
+      {$whereYear}
+        AND (LOWER(COALESCE(p.estado, '')) LIKE 'aprob%' OR LOWER(COALESCE(p.estado, '')) LIKE 'aplaz%'
+          OR LOWER(COALESCE(p.estado, '')) LIKE 'desaprob%' OR LOWER(COALESCE(p.estado, '')) LIKE 'rechaz%'
+          OR LOWER(COALESCE(p.estado, '')) LIKE 'desist%')
+      ORDER BY p.fecha ASC
+    ");
+
+    // Último aplazamiento en el historial de la tarea, solo para los rechazados.
+    $rechazados = [];
+    foreach ($filas as $f) {
+      if (preg_match('/^(desaprob|rechaz)/i', trim((string) $f['estado']))) $rechazados[] = (int) $f['id'];
+    }
+    $previo = [];
+    if ($rechazados) {
+      $ids = implode(',', $rechazados);
+      $res = $db->query("SELECT h.id_estudio_aseguradora AS id, h.respuesta FROM {$hist} h
+        WHERE h.id_estudio_aseguradora IN ({$ids}) AND h.respuesta LIKE '%aplazado su solicitud%' ORDER BY h._ID ASC");
+      if ($res) {
+        while ($h = $res->fetch_assoc()) {
+          $texto = MotivosEstudio::textoAplazamientoHistorial($h['respuesta']);
+          if ($texto !== '') $previo[(int) $h['id']] = $texto; // queda el último
+        }
+      }
+    }
+
+    $etapas = ['aplazados' => [], 'rechazados' => [], 'desistidos' => [], 'aprobados_no_entregados' => []];
+    $detalle = [];
+    foreach ($filas as $f) {
+      $estado = strtolower(trim((string) $f['estado']));
+      $contrato = strtolower(trim((string) $f['estado_contrato']));
+      $texto = '';
+      if (strpos($estado, 'aplaz') === 0) {
+        $etapa = 'aplazados';
+        $texto = (string) $f['faltante'];
+        $cat = MotivosEstudio::aplazamiento($texto);
+      } elseif (preg_match('/^(desaprob|rechaz)/', $estado)) {
+        $etapa = 'rechazados';
+        $texto = $previo[(int) $f['id']] ?? '';
+        $cat = $texto === '' ? MotivosEstudio::SIN_MOTIVO : 'Antes lo aplazaron: ' . mb_strtolower(MotivosEstudio::aplazamiento($texto), 'UTF-8');
+      } elseif (strpos($estado, 'desist') === 0) {
+        $etapa = 'desistidos';
+        $texto = (string) $f['razon_desistido'];
+        $cat = MotivosEstudio::desistimiento($texto);
+      } else {
+        if (strpos($contrato, 'entregado') !== false) continue; // aprobado y entregado: no se cayó
+        $etapa = 'aprobados_no_entregados';
+        $texto = (string) $f['razon_desistido'];
+        if (trim($texto) !== '') $cat = MotivosEstudio::desistimiento($texto);
+        elseif (strpos($contrato, 'por entregar') === 0) $cat = 'Por entregar (sigue en trámite)';
+        elseif ($contrato === '') $cat = 'Sin estado de contrato (no se sabe si se entregó)';
+        else $cat = MotivosEstudio::SIN_MOTIVO;
+      }
+      $etapas[$etapa][] = $cat;
+      $detalle[] = [
+        'id' => (int) $f['id'],
+        'fecha' => (int) $f['fecha'],
+        'etapa' => $etapa,
+        'estado' => $f['estado'],
+        'estado_contrato' => $f['estado_contrato'],
+        'categoria' => $cat,
+        'texto' => trim(preg_replace('/\s+/u', ' ', (string) $texto)),
+        'funcionario' => $f['funcionario'],
+        'aseguradora' => $f['aseguradora'],
+      ];
+    }
+    $out = [];
+    foreach ($etapas as $k => $cats) $out[$k] = MotivosEstudio::contar($cats);
+    $out['detalle'] = $detalle;
+    return $out;
   }
 }

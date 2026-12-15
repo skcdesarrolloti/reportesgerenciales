@@ -18,6 +18,7 @@ header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/TicketsSla.php';
+require_once __DIR__ . '/MotivosEstudio.php';
 
 class ReporteTickets
 {
@@ -1461,6 +1462,7 @@ class ReporteTickets
       'por_funcionario' => $porFuncionario,
       'por_estado_comercial' => $porEstado,
       'por_funcionario_estado_comercial' => $porFuncionarioEstado,
+      'motivos_embudo' => self::motivosEmbudo($db, $q, $tickets, $joins, $themeCond . ' AND ' . $ticketPeriodCond, $approvedCond, $deliveredCond),
       'detalle' => [],
       'meta' => [
         'tipo_label' => $typeConfig['label'],
@@ -1481,6 +1483,101 @@ class ReporteTickets
         'vinculo_estudio' => count($paresEstudio),
       ],
     ]);
+  }
+
+  /**
+   * Por qué se caen las tareas en cada etapa del embudo de arriendo (mismas tareas y condiciones que
+   * los totales, así que cada lista suma la diferencia entre dos etapas):
+   *   sin_estudio   no llegaron a estudio: abierta, postergada o, si se cerró, el último mensaje al cliente
+   *   sin_aprobado  llegaron a estudio pero ninguno se aprobó: estado del último estudio y su motivo
+   *   sin_colocar   estudio aprobado sin contrato entregado: razón del desistimiento, o si sigue abierta
+   * Categorías de MotivosEstudio.
+   */
+  private static function motivosEmbudo(mysqli $db, callable $q, string $tickets, string $joins, string $where, string $approvedCond, string $deliveredCond): array
+  {
+    $filas = $q("
+      SELECT t._ID AS tid, t.estado AS t_estado, t.estado_comercial AS t_ec,
+        e._ID AS eid, e.estado AS e_estado, e.estado_contrato AS e_contrato, e.faltante, e.razon_desistido,
+        CASE WHEN {$approvedCond} THEN 1 ELSE 0 END AS ap,
+        CASE WHEN {$approvedCond} AND {$deliveredCond} THEN 1 ELSE 0 END AS col
+      FROM {$tickets} t {$joins}
+      WHERE {$where}
+    ");
+    $tareas = [];
+    foreach ($filas as $f) {
+      $id = (int) $f['tid'];
+      if (!isset($tareas[$id])) $tareas[$id] = ['estado' => $f['t_estado'], 'ec' => $f['t_ec'], 'est' => [], 'col' => false];
+      if ($f['eid'] !== null) $tareas[$id]['est'][(int) $f['eid']] = $f;
+      if ((int) $f['col'] === 1) $tareas[$id]['col'] = true;
+    }
+
+    $hist = DB_PREFIX . 'jet_cct_historial_del_ticket';
+    // Último mensaje al cliente de las tareas cerradas sin estudio.
+    $cerradasSinEstudio = [];
+    $rechazados = [];
+    foreach ($tareas as $id => $t) {
+      if (!$t['est'] && strtolower(trim((string) $t['estado'])) === 'cerrado') $cerradasSinEstudio[] = $id;
+      foreach ($t['est'] as $eid => $e) {
+        if (preg_match('/^(desaprob|rechaz)/i', trim((string) $e['e_estado']))) $rechazados[] = $eid;
+      }
+    }
+    $ultimo = [];
+    foreach (array_chunk($cerradasSinEstudio, 500) as $lote) {
+      $ids = "'" . implode("','", $lote) . "'";
+      $res = $db->query("SELECT h.id_ticket, h.respuesta FROM {$hist} h
+        JOIN (SELECT MAX(_ID) AS id FROM {$hist}
+              WHERE id_ticket IN ({$ids}) AND COALESCE(respuesta, '') NOT LIKE 'Estado comercial actualizado%'
+              GROUP BY id_ticket) m ON m.id = h._ID");
+      if ($res) while ($h = $res->fetch_assoc()) $ultimo[(int) $h['id_ticket']] = $h['respuesta'];
+    }
+    // Último aplazamiento de los estudios rechazados (el rechazo no trae motivo).
+    $previo = [];
+    if ($rechazados) {
+      $res = $db->query("SELECT id_estudio_aseguradora AS id, respuesta FROM {$hist}
+        WHERE id_estudio_aseguradora IN (" . implode(',', array_unique($rechazados)) . ")
+          AND respuesta LIKE '%aplazado su solicitud%' ORDER BY _ID ASC");
+      if ($res) while ($h = $res->fetch_assoc()) {
+        $txt = MotivosEstudio::textoAplazamientoHistorial($h['respuesta']);
+        if ($txt !== '') $previo[(int) $h['id']] = $txt;
+      }
+    }
+
+    $etapas = ['sin_estudio' => [], 'sin_aprobado' => [], 'sin_colocar' => []];
+    foreach ($tareas as $id => $t) {
+      if ($t['col']) continue;
+      if (!$t['est']) {
+        $etapas['sin_estudio'][] = MotivosEstudio::cierreTarea($t['estado'], $t['ec'], $ultimo[$id] ?? '');
+        continue;
+      }
+      $aprobados = array_filter($t['est'], function ($e) { return (int) $e['ap'] === 1; });
+      if (!$aprobados) {
+        ksort($t['est']);
+        $e = end($t['est']); // el último estudio de la tarea
+        $estado = strtolower(trim((string) $e['e_estado']));
+        if (strpos($estado, 'aplaz') === 0) $cat = 'Aplazado: ' . mb_strtolower(MotivosEstudio::aplazamiento($e['faltante']), 'UTF-8');
+        elseif (preg_match('/^(desaprob|rechaz)/', $estado)) {
+          $txt = $previo[(int) $e['eid']] ?? '';
+          $cat = $txt === '' ? 'Rechazado (la aseguradora no da motivo)' : 'Rechazado; antes lo aplazaron: ' . mb_strtolower(MotivosEstudio::aplazamiento($txt), 'UTF-8');
+        } elseif (strpos($estado, 'desist') === 0) $cat = 'Desistido: ' . mb_strtolower(MotivosEstudio::desistimiento($e['razon_desistido']), 'UTF-8');
+        elseif (strpos($estado, 'esper') === 0) $cat = 'Esperando respuesta de la aseguradora';
+        else $cat = 'Estudio sin estado';
+        $etapas['sin_aprobado'][] = $cat;
+        continue;
+      }
+      ksort($aprobados);
+      $e = end($aprobados);
+      $razon = trim((string) $e['razon_desistido']);
+      $contrato = strtolower(trim((string) $e['e_contrato']));
+      if ($razon !== '') $cat = MotivosEstudio::desistimiento($razon);
+      elseif (strtolower(trim((string) $t['estado'])) !== 'cerrado') $cat = 'Tarea abierta (aún puede entregarse)';
+      elseif (strpos($contrato, 'por entregar') === 0) $cat = 'Por entregar (sigue en trámite)';
+      elseif (strpos($contrato, 'entregado') !== false) $cat = 'Marcado entregado, sin contrato ligado al estudio';
+      else $cat = MotivosEstudio::SIN_MOTIVO;
+      $etapas['sin_colocar'][] = $cat;
+    }
+    $out = [];
+    foreach ($etapas as $k => $cats) $out[$k] = MotivosEstudio::contar($cats);
+    return $out;
   }
 
   public static function conversion()
