@@ -2281,6 +2281,10 @@ class CompensacionSKC
     if (empty($fechaEntregaParts)) {
       $fechaEntregaParts[] = 'NULL';
     }
+    // Un contrato desistido no es colocación (igual que ReporteContratos.php)
+    $sinDesistidosSql = in_array('estado', $cols, true)
+      ? "AND LOWER(TRIM(COALESCE(estado, ''))) NOT LIKE '%desist%'"
+      : '';
     $fechaEntregaExpr = count($fechaEntregaParts) === 1
       ? $fechaEntregaParts[0]
       : 'COALESCE(' . implode(', ', $fechaEntregaParts) . ')';
@@ -2304,6 +2308,7 @@ class CompensacionSKC
       FROM `{$table}`
       WHERE {$idWhere}
         AND {$fechaEntregaExpr} IS NOT NULL
+        {$sinDesistidosSql}
         AND MONTH({$fechaEntregaExpr}) = {$mesNum}
         AND YEAR({$fechaEntregaExpr})  = {$year}
       ORDER BY {$fechaEntregaExpr} ASC
