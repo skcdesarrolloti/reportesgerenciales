@@ -23,6 +23,7 @@ require_once __DIR__ . '/PresupuestosAnuales.php';
 require_once __DIR__ . '/Ejecucion.php';
 require_once __DIR__ . '/Llamadas.php';
 require_once __DIR__ . '/Funcionarios.php';
+require_once __DIR__ . '/AccesoReportes.php';
 require_once __DIR__ . '/ReporteCaptaciones.php';
 require_once __DIR__ . '/ReportePrecaptaciones.php';
 require_once __DIR__ . '/PrecaptacionesConversion.php';
@@ -646,6 +647,22 @@ switch ($route) {
   case 'funcionarios/cargos':
     if ($method !== 'GET') method_not_allowed('GET');
     Funcionarios::listarCargos();
+    break;
+  case 'acceso/enlace':
+    if ($method !== 'POST') method_not_allowed('POST');
+    AccesoReportes::enlace();
+    break;
+  case 'acceso/estado':
+    if ($method !== 'GET') method_not_allowed('GET');
+    AccesoReportes::estado();
+    break;
+  case 'acceso/config':
+    if ($method !== 'GET') method_not_allowed('GET');
+    AccesoReportes::config();
+    break;
+  case 'acceso/config/save':
+    if ($method !== 'POST') method_not_allowed('POST');
+    AccesoReportes::guardar();
     break;
   case 'funcionarios/others-apps/login':
     if ($method !== 'POST') method_not_allowed('POST');

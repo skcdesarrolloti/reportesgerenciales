@@ -34,6 +34,12 @@ define('LEGACY_DB_USER', 'CAMBIAR');
 define('LEGACY_DB_PASS', 'CAMBIAR');
 define('LEGACY_DB_NAME', 'CAMBIAR');
 
+// Acceso por cargos (AccesoReportes.php). Clave secreta compartida con los paneles comercial e inmobiliario
+// (en ellos va como REPORTES_ENLACE_SECRET en su .env). Mínimo 32 caracteres. Vacía = acceso apagado (todo visible).
+define('REPORTES_ENLACE_SECRET', '');
+// id_empleado que siempre administran la visibilidad (además de los cargos marcados como administradores).
+define('REPORTES_ACCESO_ADMINS', '');
+
 // Prefijo de las tablas de WordPress (ej: wp_)
 define('DB_PREFIX', 'wp_');
 
