@@ -55,6 +55,7 @@ require_once __DIR__ . '/CompensacionSKC.php';
 require_once __DIR__ . '/AuxServiciosLiquidacion.php';
 require_once __DIR__ . '/MacroContexto.php';
 require_once __DIR__ . '/ReporteFinanciero.php';
+require_once __DIR__ . '/RespuestaCache.php';
 
 
 
@@ -375,6 +376,8 @@ switch ($route) {
   // =======================
   case 'llamadas/estadisticas':
     if ($method !== 'GET') method_not_allowed('GET');
+    // Trae series hasta hoy aunque el periodo esté cerrado: siempre 15 min.
+    RespuestaCache::servir($route, false);
     Llamadas::estadisticas();
     break;
 
@@ -432,6 +435,7 @@ switch ($route) {
     break;
   case 'reportes/tickets/conversion':
     if ($method !== 'GET') method_not_allowed('GET');
+    RespuestaCache::servir($route);
     ReporteTickets::conversion();
     break;
   case 'reportes/seguimiento-tickets':
