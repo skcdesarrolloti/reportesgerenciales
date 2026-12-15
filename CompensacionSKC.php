@@ -834,6 +834,11 @@ class CompensacionSKC
     $valorNeto   = (float)($body['valor_neto_pago'] ?? 0);
     $valorProv   = (float)($body['valor_provision_prestaciones'] ?? 0);
     $minutos     = (int)($body['minutos_tardanza']  ?? 0);
+    $techoSql    = isset($body['techo']) && is_numeric($body['techo']) ? (string)(float)$body['techo'] : 'NULL';
+    $tablaOrigenSql = "'" . $db->real_escape_string(substr(trim((string)($body['tabla_origen'] ?? '')), 0, 60)) . "'";
+    $baseDesgloseSql = isset($body['base_desglose']) && is_array($body['base_desglose'])
+      ? "'" . $db->real_escape_string(json_encode($body['base_desglose'], JSON_UNESCAPED_UNICODE)) . "'"
+      : 'NULL';
     $varsJson    = $db->real_escape_string(
       json_encode($body['variables'] ?? [], JSON_UNESCAPED_UNICODE)
     );
@@ -875,6 +880,7 @@ class CompensacionSKC
                `base_colocacion`, `devoluciones_terceros`, `tasa_final`, `tasa_bruta`, `castigo`,
                `valor_compensar`, `valor_neto_pago`, `valor_provision_prestaciones`,
                `prestaciones_desglose`, `minutos_tardanza`, `variables_snapshot`,
+               `techo`, `tabla_origen`, `base_desglose`,
                `pdf_filename`, `pdf_mime`, `pdf_base64`, `pdf_mejora_texto`, `pdf_generado_en`,
                `guardado_en`)
             VALUES
@@ -882,6 +888,7 @@ class CompensacionSKC
                {$base}, {$devoluciones}, {$tasaFinal}, {$tasaBruta}, {$castigo},
                {$valorComp}, {$valorNeto}, {$valorProv},
                '{$prestJson}', {$minutos}, '{$varsJson}',
+               {$techoSql}, {$tablaOrigenSql}, {$baseDesgloseSql},
                {$pdfFilenameSql}, {$pdfMimeSql}, {$pdfBase64Sql}, {$pdfMejoraSql}, {$pdfGeneradoSql},
                NOW())
             ON DUPLICATE KEY UPDATE
@@ -897,6 +904,9 @@ class CompensacionSKC
               `prestaciones_desglose`        = VALUES(`prestaciones_desglose`),
               `minutos_tardanza`             = VALUES(`minutos_tardanza`),
               `variables_snapshot`           = VALUES(`variables_snapshot`),
+              `techo`                        = VALUES(`techo`),
+              `tabla_origen`                 = VALUES(`tabla_origen`),
+              `base_desglose`                = VALUES(`base_desglose`),
               `pdf_filename`                  = IF(VALUES(`pdf_base64`) IS NULL OR VALUES(`pdf_base64`) = '', `pdf_filename`, VALUES(`pdf_filename`)),
               `pdf_mime`                      = IF(VALUES(`pdf_base64`) IS NULL OR VALUES(`pdf_base64`) = '', `pdf_mime`, VALUES(`pdf_mime`)),
               `pdf_base64`                    = IF(VALUES(`pdf_base64`) IS NULL OR VALUES(`pdf_base64`) = '', `pdf_base64`, VALUES(`pdf_base64`)),
@@ -948,6 +958,7 @@ class CompensacionSKC
               `base_colocacion`, `devoluciones_terceros`, `tasa_final`, `tasa_bruta`, `castigo`,
               `valor_compensar`, `valor_neto_pago`, `valor_provision_prestaciones`,
               `prestaciones_desglose`, `minutos_tardanza`, `variables_snapshot`,
+              `techo`, `tabla_origen`, `base_desglose`,
               `pdf_filename`, `pdf_generado_en`,
               CASE WHEN `pdf_base64` IS NOT NULL AND `pdf_base64` <> '' THEN 1 ELSE 0 END AS `has_pdf`,
               `guardado_en`
@@ -975,6 +986,8 @@ class CompensacionSKC
       $row['minutos_tardanza']       = (int)$row['minutos_tardanza'];
       $row['variables']              = json_decode($row['variables_snapshot'] ?? '[]', true);
       $row['has_pdf']                = (int)($row['has_pdf'] ?? 0) === 1;
+      $row['techo']                  = isset($row['techo']) ? (float)$row['techo'] : null;
+      $row['base_desglose']          = json_decode($row['base_desglose'] ?? 'null', true);
       unset($row['variables_snapshot']);
       $rows[] = $row;
     }
@@ -1088,7 +1101,8 @@ class CompensacionSKC
       "SELECT `id`, `id_empleado`, `perfil`, `year`, `mes_num`, `mes_abrev`,
               `base_colocacion`, `devoluciones_terceros`, `tasa_final`, `tasa_bruta`, `castigo`,
               `valor_compensar`, `valor_neto_pago`, `valor_provision_prestaciones`,
-              `prestaciones_desglose`, `minutos_tardanza`,
+              `prestaciones_desglose`, `minutos_tardanza`, `variables_snapshot`,
+              `techo`, `tabla_origen`, `base_desglose`,
               CASE WHEN `pdf_base64` IS NOT NULL AND `pdf_base64` <> '' THEN 1 ELSE 0 END AS `has_pdf`,
               `guardado_en`
        FROM `{$table}` {$where}
@@ -1114,6 +1128,10 @@ class CompensacionSKC
       $row['minutos_tardanza'] = (int) ($row['minutos_tardanza'] ?? 0);
       $row['has_pdf']          = (int) ($row['has_pdf'] ?? 0) === 1;
       $row['prestaciones_desglose'] = json_decode($row['prestaciones_desglose'] ?? '[]', true) ?: [];
+      $row['variables']        = json_decode($row['variables_snapshot'] ?? '[]', true) ?: [];
+      $row['techo']            = isset($row['techo']) ? (float) $row['techo'] : null;
+      $row['base_desglose']    = json_decode($row['base_desglose'] ?? 'null', true);
+      unset($row['variables_snapshot']);
       $rows[] = $row;
       $ids[(string) $row['id_empleado']] = true;
     }
@@ -1198,6 +1216,9 @@ class CompensacionSKC
       'pdf_base64'                   => "LONGTEXT DEFAULT NULL AFTER `pdf_mime`",
       'pdf_mejora_texto'             => "LONGTEXT DEFAULT NULL AFTER `pdf_base64`",
       'pdf_generado_en'              => "DATETIME DEFAULT NULL AFTER `pdf_mejora_texto`",
+      'techo'                        => "DECIMAL(10,8) DEFAULT NULL AFTER `castigo`",
+      'tabla_origen'                 => "VARCHAR(60) DEFAULT NULL AFTER `techo`",
+      'base_desglose'                => "LONGTEXT DEFAULT NULL AFTER `variables_snapshot`",
     ];
     $existentes = array_flip(self::getColumns($db, $table));
     if (!$existentes) {
