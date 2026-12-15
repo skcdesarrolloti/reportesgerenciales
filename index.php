@@ -744,6 +744,12 @@ switch ($route) {
     CompensacionSKC::getHistorial();
     break;
 
+  case 'compensacion/informe-anual':
+  case 'compensacion/resumen':
+    if ($method !== 'GET') method_not_allowed('GET');
+    CompensacionSKC::getInformeAnual();
+    break;
+
   case 'compensacion/resultado-pdf':
     if ($method !== 'GET') method_not_allowed('GET');
     CompensacionSKC::serveResultadoPdf();

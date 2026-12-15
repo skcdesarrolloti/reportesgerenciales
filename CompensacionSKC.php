@@ -1048,6 +1048,101 @@ class CompensacionSKC
     exit;
   }
 
+  // GET compensacion/informe-anual?year=Y[&perfil=P][&mes_num=M]
+  // GET compensacion/resumen?year=Y&mes_num=M  (mismo origen, un solo mes)
+  // Devuelve las compensaciones guardadas de todos los funcionarios del año
+  // (sin el PDF), con el nombre del funcionario. El consolidado se arma en el
+  // frontend (utils/compensacionAnual.js).
+  public static function getInformeAnual(): void
+  {
+    $db     = db();
+    $year   = (int) param('year', (int) date('Y'));
+    $mesNum = (int) param('mes_num', 0);
+    $perfil = trim((string) param('perfil', ''));
+    if ($year < 2000 || $year > 2100) {
+      json(['success' => false, 'message' => 'Año inválido'], 400);
+      return;
+    }
+
+    self::ensureResultadosTable($db);
+    $table = DB_PREFIX . 'jet_cct_compensacion_resultados';
+    $where = "WHERE `year` = {$year}";
+    if ($mesNum >= 1 && $mesNum <= 12) {
+      $where .= " AND `mes_num` = {$mesNum}";
+    }
+    if ($perfil !== '') {
+      $where .= " AND `perfil` = '" . $db->real_escape_string($perfil) . "'";
+    }
+
+    $res = $db->query(
+      "SELECT `id`, `id_empleado`, `perfil`, `year`, `mes_num`, `mes_abrev`,
+              `base_colocacion`, `devoluciones_terceros`, `tasa_final`, `tasa_bruta`, `castigo`,
+              `valor_compensar`, `valor_neto_pago`, `valor_provision_prestaciones`,
+              `prestaciones_desglose`, `minutos_tardanza`,
+              CASE WHEN `pdf_base64` IS NOT NULL AND `pdf_base64` <> '' THEN 1 ELSE 0 END AS `has_pdf`,
+              `guardado_en`
+       FROM `{$table}` {$where}
+       ORDER BY `mes_num` ASC, `perfil` ASC, `id_empleado` ASC"
+    );
+    if (!$res) {
+      json(['success' => false, 'message' => $db->error], 500);
+      return;
+    }
+
+    $rows = [];
+    $ids = [];
+    while ($row = $res->fetch_assoc()) {
+      foreach ([
+        'base_colocacion', 'devoluciones_terceros', 'tasa_final', 'tasa_bruta', 'castigo',
+        'valor_compensar', 'valor_neto_pago', 'valor_provision_prestaciones',
+      ] as $campo) {
+        $row[$campo] = (float) ($row[$campo] ?? 0);
+      }
+      $row['id']               = (int) $row['id'];
+      $row['year']             = (int) $row['year'];
+      $row['mes_num']          = (int) $row['mes_num'];
+      $row['minutos_tardanza'] = (int) ($row['minutos_tardanza'] ?? 0);
+      $row['has_pdf']          = (int) ($row['has_pdf'] ?? 0) === 1;
+      $row['prestaciones_desglose'] = json_decode($row['prestaciones_desglose'] ?? '[]', true) ?: [];
+      $rows[] = $row;
+      $ids[(string) $row['id_empleado']] = true;
+    }
+
+    // Nombres y cargos en una consulta aparte (evita choques de collation en un JOIN)
+    $nombres = [];
+    $tablaFunc = DB_PREFIX . 'jet_cct_funcionarios';
+    if ($ids && self::tableExists($db, $tablaFunc)) {
+      $lista = implode(',', array_map(
+        static fn($id) => "'" . $db->real_escape_string((string) $id) . "'",
+        array_keys($ids)
+      ));
+      $resF = $db->query("SELECT `id_empleado`, `nombre`, `rol`, `activo` FROM `{$tablaFunc}` WHERE `id_empleado` IN ({$lista})");
+      if ($resF) {
+        while ($f = $resF->fetch_assoc()) {
+          $nombres[trim((string) $f['id_empleado'])] = [
+            'nombre' => trim((string) ($f['nombre'] ?? '')),
+            'rol'    => trim((string) ($f['rol'] ?? '')),
+            'activo' => trim((string) ($f['activo'] ?? '')),
+          ];
+        }
+      }
+    }
+    foreach ($rows as &$row) {
+      $info = $nombres[trim((string) $row['id_empleado'])] ?? null;
+      $row['nombre'] = $info['nombre'] ?? '';
+      $row['rol']    = $info['rol'] ?? '';
+      $row['activo'] = $info['activo'] ?? '';
+    }
+    unset($row);
+
+    json([
+      'success'    => true,
+      'year'       => $year,
+      'mes_num'    => $mesNum ?: null,
+      'resultados' => $rows,
+    ]);
+  }
+
   private static function ensureResultadosTable(\mysqli $db): void
   {
     $table = DB_PREFIX . 'jet_cct_compensacion_resultados';
