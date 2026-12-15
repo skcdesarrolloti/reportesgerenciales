@@ -654,7 +654,12 @@ class ReporteContratos
         e.gestion_inmueble,
         e.destinacion_inmueble,
         e.estrato,
-        e.barrio,
+        -- Barrio: el del contrato; si está vacío, el de su inmueble (id_inmueble_data = _ID, o id_inmueble = codigo).
+        COALESCE(
+          NULLIF(NULLIF(TRIM(e.barrio), ''), 'Sin dato'),
+          (SELECT NULLIF(TRIM(i.barrio), '') FROM {$tableInmuebles} i WHERE CAST(i._ID AS CHAR) = TRIM(e.id_inmueble_data) LIMIT 1),
+          (SELECT NULLIF(TRIM(i.barrio), '') FROM {$tableInmuebles} i WHERE TRIM(i.codigo) = TRIM(e.id_inmueble) AND TRIM(e.id_inmueble) <> '' ORDER BY i._ID DESC LIMIT 1)
+        ) AS barrio,
         e.medio,
         {$estadoCase} AS estado_calculado
       FROM {$tableContratos} e
