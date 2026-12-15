@@ -232,6 +232,20 @@ class Llamadas
             ORDER BY total DESC
         ");
 
+    // Resultado de las tareas creadas desde llamadas, por tema de la tarea (Arriendo, Captación, Venta…)
+    // y estado comercial de hoy: «¿qué pasó con las llamadas que se volvieron tarea?» (Efectividad).
+    $data["tickets_por_tema_estado"] = $Q("
+            SELECT
+                COALESCE(NULLIF(TRIM(MIN(t.tema_ayuda)), ''), 'Sin tema') AS tema,
+                COALESCE(NULLIF(TRIM(MIN(t.estado_comercial)), ''), 'Sin estado') AS estado,
+                COUNT(DISTINCT t._ID) AS total
+            FROM $table l
+            INNER JOIN $ticketsTable t ON l.id_ticket = CAST(t._ID AS CHAR) COLLATE utf8mb4_unicode_ci
+            $whereClauseQualified
+            GROUP BY UPPER(TRIM(COALESCE(t.tema_ayuda, ''))), UPPER(TRIM(COALESCE(t.estado_comercial, '')))
+            ORDER BY total DESC
+        ");
+
     $data["por_motivo"] = $Q("
             SELECT tema_ayuda AS categoria, COUNT(*) AS total
             FROM $table
