@@ -68,6 +68,9 @@ class ColocacionesIndicadores
         // vinculo, el escrito en el contrato. fuente: tarea | manual | sin.
         'medio' => trim((string) ($f['medio'] ?? '')) ?: 'Sin dato',
         'fuente' => (string) ($f['fuente'] ?? 'sin'),
+        // Año y mes (AAAAMM) en que se creó la tarea ligada; null sin tarea. Separa las colocaciones del
+        // periodo que vienen de tareas del periodo de las que vienen de tareas anteriores.
+        'tarea_ym' => isset($f['tarea_ym']) ? (int) $f['tarea_ym'] : null,
         'medio_igual' => (int) ($f['medio_igual'] ?? 0),
         'ingreso' => round((float) ($f['ingreso'] ?? 0)),
         'tarea_sum' => (int) ($f['tarea_sum'] ?? 0),
@@ -196,20 +199,29 @@ class ColocacionesIndicadores
     }
     $plazoAprob = self::DIAS_APROBADO;
 
-    // Tarea del contrato: la del estudio ligado al contrato (estudio.id_ticket).
+    // Tarea del contrato: la del estudio ligado al contrato (estudio.id_ticket) y, si no hay, la que el
+    // contrato guarda en id_ticket_cliente. Se verificó en la base (dic. 2026): cuando hay las dos, coinciden
+    // siempre (152 de 152 en 2026, 34 de 34 en 2025) y siempre es tarea de Arriendo; id_ticket_cliente liga
+    // el 100% de 2026 y el 97% de 2025 (el estudio solo el 28% de 2025).
     $joinTarea = '';
     $tareaMedio = 'NULL';
     $tareaFecha = 'NULL';
     $hayTarea = 'FALSE';
-    if ($hayE('id_contrato_mandato_arrendamiento') && $hayE('id_ticket')) {
-      $joinTarea = "LEFT JOIN (
+    $tidCliente = $hayC('id_ticket_cliente')
+      ? "CASE WHEN TRIM(COALESCE(e.`id_ticket_cliente`, '')) REGEXP '^[0-9]+\$' AND CAST(TRIM(e.`id_ticket_cliente`) AS UNSIGNED) > 0 THEN CAST(TRIM(e.`id_ticket_cliente`) AS UNSIGNED) END"
+      : 'NULL';
+    $hayEstudioTarea = $hayE('id_contrato_mandato_arrendamiento') && $hayE('id_ticket');
+    if ($hayEstudioTarea || $hayC('id_ticket_cliente')) {
+      $tidEstudio = $hayEstudioTarea ? 'lt.tid' : 'NULL';
+      $joinTarea = !$hayEstudioTarea ? '' : "LEFT JOIN (
           SELECT TRIM(s.`id_contrato_mandato_arrendamiento`) AS cid, MAX(CAST(TRIM(s.`id_ticket`) AS UNSIGNED)) AS tid
           FROM `" . self::TABLA_ESTUDIOS . "` s
           WHERE TRIM(COALESCE(s.`id_contrato_mandato_arrendamiento`, '')) NOT IN ('', '0')
             AND TRIM(COALESCE(s.`id_ticket`, '')) REGEXP '^[0-9]+\$' AND CAST(TRIM(s.`id_ticket`) AS UNSIGNED) > 0
           GROUP BY TRIM(s.`id_contrato_mandato_arrendamiento`)
         ) lt ON BINARY lt.cid = BINARY CAST(e._ID AS CHAR)
-        LEFT JOIN `" . self::TABLA_TAREAS . "` tk ON tk._ID = lt.tid";
+        ";
+      $joinTarea .= "LEFT JOIN `" . self::TABLA_TAREAS . "` tk ON tk._ID = COALESCE({$tidEstudio}, {$tidCliente})";
       $tareaMedio = $txt("tk.`medio`");
       $tareaFecha = CaptacionesIndicadores::expresionFecha("tk.`fecha`");
       $hayTarea = 'tk._ID IS NOT NULL';
@@ -226,7 +238,7 @@ class ColocacionesIndicadores
     $recibo = $hayC('fecha_recibo') ? CaptacionesIndicadores::expresionFecha("e.`fecha_recibo`") : 'NULL';
 
     $colocaciones = self::filas($db, "
-      SELECT YEAR(x.entrega) AS year, MONTH(x.entrega) AS month, x.funcionario_id, x.medio, x.fuente,
+      SELECT YEAR(x.entrega) AS year, MONTH(x.entrega) AS month, x.funcionario_id, x.medio, x.fuente, x.tarea_ym,
              SUM(x.medio_igual) AS medio_igual,
              SUM((COALESCE(x.canon, 0) + COALESCE(x.admin, 0)) * (x.pct_admin + x.pct_derechos) / 100) AS ingreso,
              SUM(CASE WHEN x.desde_tarea BETWEEN 0 AND 365 THEN x.desde_tarea ELSE 0 END) AS tarea_sum,
@@ -255,6 +267,7 @@ class ColocacionesIndicadores
                {$medio} AS medio, {$fuente} AS fuente, {$medioIgual} AS medio_igual,
                {$pctAdmin} AS pct_admin, {$pctDerechos} AS pct_derechos,
                DATEDIFF({$entrega}, {$tareaFecha}) AS desde_tarea,
+               CASE WHEN {$hayTarea} THEN YEAR({$tareaFecha}) * 100 + MONTH({$tareaFecha}) END AS tarea_ym,
                DATE({$recibo}) AS recibo
         FROM `" . self::TABLA_CONTRATOS . "` e
         {$joinI}
@@ -263,7 +276,7 @@ class ColocacionesIndicadores
         WHERE e.`fecha_entrega` IS NOT NULL AND e.`fecha_entrega` > 0
       ) x
       WHERE x.entrega IS NOT NULL
-      GROUP BY YEAR(x.entrega), MONTH(x.entrega), x.funcionario_id, x.medio, x.fuente
+      GROUP BY YEAR(x.entrega), MONTH(x.entrega), x.funcionario_id, x.medio, x.fuente, x.tarea_ym
     ");
 
     // Embudo de tareas de arriendo por medio: tarea -> estudio(s) -> aprobado -> contrato entregado.
