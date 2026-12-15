@@ -1055,6 +1055,16 @@ class CompensacionSKC
   // frontend (utils/compensacionAnual.js).
   public static function getInformeAnual(): void
   {
+    try {
+      self::informeAnualInterno();
+    } catch (\Throwable $e) {
+      error_log("[CompensacionSKC] informe-anual: " . $e->getMessage());
+      json(["success" => false, "message" => "Error al consultar el informe: " . $e->getMessage()], 500);
+    }
+  }
+
+  private static function informeAnualInterno(): void
+  {
     $db     = db();
     $year   = (int) param('year', (int) date('Y'));
     $mesNum = (int) param('mes_num', 0);
@@ -1175,15 +1185,34 @@ class CompensacionSKC
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci"
     );
     // MigraciÃƒÂ³n: agregar columnas nuevas si la tabla ya existÃƒÂ­a sin ellas
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `valor_neto_pago`              DECIMAL(18,2) DEFAULT 0 AFTER `valor_compensar`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `valor_provision_prestaciones` DECIMAL(18,2) DEFAULT 0 AFTER `valor_neto_pago`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `prestaciones_desglose`        LONGTEXT DEFAULT NULL  AFTER `valor_provision_prestaciones`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `devoluciones_terceros`        DECIMAL(18,2) DEFAULT 0 AFTER `base_colocacion`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `pdf_filename`                 VARCHAR(255) DEFAULT NULL AFTER `variables_snapshot`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `pdf_mime`                     VARCHAR(100) DEFAULT NULL AFTER `pdf_filename`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `pdf_base64`                   LONGTEXT DEFAULT NULL AFTER `pdf_mime`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `pdf_mejora_texto`             LONGTEXT DEFAULT NULL AFTER `pdf_base64`");
-    @$db->query("ALTER TABLE `{$table}` ADD COLUMN `pdf_generado_en`              DATETIME DEFAULT NULL AFTER `pdf_mejora_texto`");
+    // Solo se agregan las columnas que faltan: en PHP 8.1+ mysqli lanza
+    // excepción por "Duplicate column" (el @ no la silencia) y tumbaba la ruta
+    // con un 500 vacío.
+    $nuevas = [
+      'valor_neto_pago'              => "DECIMAL(18,2) DEFAULT 0 AFTER `valor_compensar`",
+      'valor_provision_prestaciones' => "DECIMAL(18,2) DEFAULT 0 AFTER `valor_neto_pago`",
+      'prestaciones_desglose'        => "LONGTEXT DEFAULT NULL AFTER `valor_provision_prestaciones`",
+      'devoluciones_terceros'        => "DECIMAL(18,2) DEFAULT 0 AFTER `base_colocacion`",
+      'pdf_filename'                 => "VARCHAR(255) DEFAULT NULL AFTER `variables_snapshot`",
+      'pdf_mime'                     => "VARCHAR(100) DEFAULT NULL AFTER `pdf_filename`",
+      'pdf_base64'                   => "LONGTEXT DEFAULT NULL AFTER `pdf_mime`",
+      'pdf_mejora_texto'             => "LONGTEXT DEFAULT NULL AFTER `pdf_base64`",
+      'pdf_generado_en'              => "DATETIME DEFAULT NULL AFTER `pdf_mejora_texto`",
+    ];
+    $existentes = array_flip(self::getColumns($db, $table));
+    if (!$existentes) {
+      return;
+    }
+    foreach ($nuevas as $columna => $definicion) {
+      if (isset($existentes[$columna])) {
+        continue;
+      }
+      try {
+        $db->query("ALTER TABLE `{$table}` ADD COLUMN `{$columna}` {$definicion}");
+      } catch (\Throwable $e) {
+        error_log("[CompensacionSKC] No se pudo agregar {$columna}: " . $e->getMessage());
+      }
+    }
   }
 
   // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
