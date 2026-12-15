@@ -117,13 +117,15 @@ class ReporteClubPPH
 
     // fue_referido = el afiliado FUE referido por otro afiliado (cómo llegó al club).
     // total_referidos = inmuebles que el afiliado ha referido: «refieren» = afiliados con al menos uno.
+    // inactivos = afiliados que no están activos (activo distinto de «Si»): esfuerzo de afiliación perdido (Eficiencia).
     $refExpr = "CASE WHEN p.total_referidos REGEXP '^[0-9]+' THEN CAST(p.total_referidos AS UNSIGNED) ELSE 0 END";
     $selectPph = "
         COUNT(*) AS total,
         SUM(CASE WHEN LOWER(TRIM(COALESCE(p.tiene_tarjeta, ''))) = 'si' THEN 1 ELSE 0 END) AS con_tarjeta,
         SUM(CASE WHEN ({$refExpr}) > 0 THEN 1 ELSE 0 END) AS refieren,
         SUM({$refExpr}) AS inmuebles_referidos,
-        SUM(CASE WHEN LOWER(TRIM(COALESCE(p.fue_referido, ''))) = 'si' THEN 1 ELSE 0 END) AS fueron_referidos";
+        SUM(CASE WHEN LOWER(TRIM(COALESCE(p.fue_referido, ''))) = 'si' THEN 1 ELSE 0 END) AS fueron_referidos,
+        SUM(CASE WHEN LOWER(TRIM(COALESCE(p.activo, ''))) = 'si' THEN 0 ELSE 1 END) AS inactivos";
     $totales = $q("
       SELECT
         {$selectPph},

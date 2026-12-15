@@ -165,6 +165,7 @@ class ReporteEstudiosAseguradoras
         SUM(CASE WHEN {$desistCond} THEN 1 ELSE 0 END) AS desistidos,
         SUM(CASE WHEN NOT {$aprobCond} AND NOT {$rechCond} AND NOT {$aplazCond} AND NOT {$desistCond} THEN 1 ELSE 0 END) AS esperando,
         SUM(CASE WHEN {$aprobCond} AND LOWER(COALESCE(p.estado_contrato, '')) LIKE '%entregado%' THEN 1 ELSE 0 END) AS entregados,
+        SUM(CASE WHEN {$aprobCond} AND LOWER(COALESCE(p.estado_contrato, '')) LIKE '%desistido%' THEN 1 ELSE 0 END) AS aprobados_caidos,
         SUM({$horasExpr}) AS horas_suma,
         COUNT({$horasExpr}) AS horas_n";
 

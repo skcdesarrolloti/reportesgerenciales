@@ -190,12 +190,15 @@ class Llamadas
     // - tareas: tareas que existen en el sistema, creadas desde una llamada del periodo
     // - tareas_merecian: de esas, las de llamadas que merecían tarea (numerador de la eficacia: no pasa de 100 %)
     // - entregadas: tareas en estado comercial «Entregado» (es un estado de la tarea, no un contrato)
+    // - perdidas: tareas en estado comercial Desistido, Rechazado o Duplicado (trabajo que no rindió; Eficiencia)
+    $perdidasExpr = "COUNT(DISTINCT CASE WHEN t.estado_comercial IN ('Desistido', 'Rechazado', 'Duplicado') THEN t._ID END)";
     $selectGestion = "
               COUNT(DISTINCT l._ID) AS total,
               COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN l._ID END) AS utiles,
               COUNT(DISTINCT t._ID) AS tareas,
               COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN t._ID END) AS tareas_merecian,
-              COUNT(DISTINCT CASE WHEN t.estado_comercial = 'Entregado' THEN t._ID END) AS entregadas";
+              COUNT(DISTINCT CASE WHEN t.estado_comercial = 'Entregado' THEN t._ID END) AS entregadas,
+              {$perdidasExpr} AS perdidas";
     $joinTicketGestion = "LEFT JOIN $ticketsTable t ON l.id_ticket = CAST(t._ID AS CHAR) COLLATE utf8mb4_unicode_ci";
     $gestionTotal = $Q("
             SELECT $selectGestion
@@ -206,6 +209,7 @@ class Llamadas
     $data["tickets_creados"] = $gestionTotal[0]["tareas"] ?? 0;
     $data["tickets_merecian"] = $gestionTotal[0]["tareas_merecian"] ?? 0;
     $data["tickets_entregados"] = $gestionTotal[0]["entregadas"] ?? 0;
+    $data["tickets_perdidas"] = $gestionTotal[0]["perdidas"] ?? 0;
     $data["serie_gestion"] = $Q("
             SELECT MONTH(FROM_UNIXTIME(l.fecha)) AS month, $selectGestion
             FROM $table l
@@ -293,7 +297,8 @@ class Llamadas
               COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN l._ID END) AS utiles,
               COUNT(DISTINCT t._ID) AS tareas,
               COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN t._ID END) AS tareas_merecian,
-              COUNT(DISTINCT CASE WHEN t.estado_comercial = 'Entregado' THEN t._ID END) AS entregadas
+              COUNT(DISTINCT CASE WHEN t.estado_comercial = 'Entregado' THEN t._ID END) AS entregadas,
+              {$perdidasExpr} AS perdidas
             FROM $table l
             $joinTicketGestion
             LEFT JOIN " . DB_PREFIX . "jet_cct_funcionarios f
@@ -308,6 +313,19 @@ class Llamadas
             $whereClauseQualified
             " . (!empty($whereClause) ? "AND " : "WHERE ") . "l.id_empleado IS NOT NULL AND l.id_empleado != '' AND l.id_empleado != 'Sin dato'
             GROUP BY l.id_empleado
+            ORDER BY total DESC
+        ");
+
+    // Por medio de la llamada: llamadas, útiles, tareas, entregadas y perdidas (Resultados y Eficiencia
+    // de Gestión comercial: llamadas por tarea y % de no útiles por medio).
+    $data["por_medio_gestion"] = $Q("
+            SELECT
+              MIN(COALESCE(NULLIF(TRIM(l.medio), ''), 'Sin dato')) AS categoria,
+              $selectGestion
+            FROM $table l
+            $joinTicketGestion
+            $whereClauseQualified
+            GROUP BY UPPER(TRIM(COALESCE(NULLIF(TRIM(l.medio), ''), 'Sin dato')))
             ORDER BY total DESC
         ");
 
