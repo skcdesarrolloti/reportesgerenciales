@@ -7,6 +7,11 @@
 //             OR tiene_ticket IN ('si','sí','1','true')
 // y el funcionario es el responsable del proceso (Workflow::responsible):
 //   responsable del proceso → id_empleado → cct_author_id → captador_precat.
+// Además envía `filas_registro`: las mismas cifras agrupadas por quien REGISTRÓ la
+// precaptación (id_empleado exacto, igual que reportes/precaptaciones y la meta).
+// El responsable del proceso cambia cuando un asesor se retira (sus precaptaciones
+// abiertas pasan a otra persona y solo le quedan las convertidas): por eso los
+// indicadores por consultor usan `filas_registro`.
 //
 // Devuelve filas por año, mes y funcionario; el frontend arma con ellas las
 // vistas (total, mes actual, por mes, año, acumulado y comparativos).
@@ -156,6 +161,38 @@ class PrecaptacionesConversion
     return [$joins, 'CASE WHEN inm.tid IS NOT NULL THEN 1 ELSE 0 END'];
   }
 
+  const CAMPOS_SUMA = ['total', 'convertidas', 'total_corte', 'convertidas_corte', 'contactadas', 'contactadas_corte', 'publicadas', 'publicadas_corte', 'dias_sum', 'dias_n', 'en_15'];
+
+  /** Expresión SQL de quien registró la precaptación (id_empleado exacto); sin la columna, el responsable. */
+  public static function expresionRegistrador(array $columnas, string $responsable): string
+  {
+    if (!in_array('id_empleado', $columnas, true)) return $responsable;
+    return "COALESCE(NULLIF(TRIM(CONVERT(p.`id_empleado` USING utf8mb4) COLLATE utf8mb4_unicode_ci), ''), _utf8mb4'' COLLATE utf8mb4_unicode_ci)";
+  }
+
+  /**
+   * Suma las filas (agrupadas por año, mes, responsable y registrador) por año, mes y la clave dada:
+   * 'funcionario_id' = responsable del proceso, 'registrador_id' = quien la registró.
+   * La clave elegida queda en funcionario_id.
+   */
+  public static function agrupar(array $filas, string $clave): array
+  {
+    $mapa = [];
+    foreach ($filas as $f) {
+      $id = trim((string) ($f[$clave] ?? ''));
+      $k = ($f['year'] ?? '') . '|' . ($f['month'] ?? '') . '|' . $id;
+      if (!isset($mapa[$k])) {
+        $mapa[$k] = ['year' => $f['year'] ?? null, 'month' => $f['month'] ?? null, 'funcionario_id' => $id];
+        foreach (self::CAMPOS_SUMA as $c) $mapa[$k][$c] = 0;
+      }
+      foreach (self::CAMPOS_SUMA as $c) {
+        $defecto = $c === 'total_corte' ? ($f['total'] ?? 0) : ($c === 'convertidas_corte' ? ($f['convertidas'] ?? 0) : 0);
+        $mapa[$k][$c] += (int) ($f[$c] ?? $defecto);
+      }
+    }
+    return array_values($mapa);
+  }
+
   /** Une las filas agregadas con el nombre de cada funcionario. */
   public static function armar(array $filas, array $nombres): array
   {
@@ -199,6 +236,7 @@ class PrecaptacionesConversion
     $fecha = self::expresionFecha($campoFecha);
     $convertida = self::condicionConvertida($columnas);
     $responsable = self::expresionResponsable($columnas, $hayProceso);
+    $registrador = self::expresionRegistrador($columnas, $responsable);
     $hoyDia = (int) date("j"); // para comparar el mes en curso con los mismos dias de otros anos
     $joinProceso = $hayProceso ? "LEFT JOIN `" . self::TABLA_PROCESO . "` w ON w.precaptacion_id = p._ID" : '';
 
@@ -219,7 +257,7 @@ class PrecaptacionesConversion
     [$joinPublicacion, $publicada] = ($rs instanceof mysqli_result && $rs->num_rows > 0) ? self::publicacion($columnas, $hayProceso, VinculoTareaInmueble::derivada($db)) : ['', '0'];
 
     $sql = "
-      SELECT YEAR(f.fecha) AS year, MONTH(f.fecha) AS month, f.funcionario_id,
+      SELECT YEAR(f.fecha) AS year, MONTH(f.fecha) AS month, f.funcionario_id, f.registrador_id,
              COUNT(*) AS total, SUM(f.convertida) AS convertidas,
              SUM(CASE WHEN DAY(f.fecha) <= {$hoyDia} THEN 1 ELSE 0 END) AS total_corte,
              SUM(CASE WHEN DAY(f.fecha) <= {$hoyDia} THEN f.convertida ELSE 0 END) AS convertidas_corte,
@@ -230,7 +268,7 @@ class PrecaptacionesConversion
              SUM(CASE WHEN f.dias BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS dias_n,
              SUM(CASE WHEN f.dias BETWEEN 0 AND 15 THEN 1 ELSE 0 END) AS en_15
       FROM (
-        SELECT {$fecha} AS fecha, {$responsable} AS funcionario_id,
+        SELECT {$fecha} AS fecha, {$responsable} AS funcionario_id, {$registrador} AS registrador_id,
                CASE WHEN {$convertida} THEN 1 ELSE 0 END AS convertida,
                {$contacto} AS contactada,
                {$publicada} AS publicada,
@@ -240,7 +278,7 @@ class PrecaptacionesConversion
         {$joinTarea}
         {$joinPublicacion}
       ) f
-      GROUP BY YEAR(f.fecha), MONTH(f.fecha), f.funcionario_id
+      GROUP BY YEAR(f.fecha), MONTH(f.fecha), f.funcionario_id, f.registrador_id
     ";
     $rs = $db->query($sql);
     if (!$rs) throw new \RuntimeException($db->error);
@@ -264,7 +302,10 @@ class PrecaptacionesConversion
       'regla_contacto' => 'Contactada: convertida a tarea o razón que implica haber hablado con el propietario; otra razón = no contactada; sin razón, el campo contactado (solo desde 2026).',
       'regla_publicada' => 'Publicada: la tarea (del proceso, id_ticket_asignado o id_ticket no repetido) aparece en un inmueble.',
       'validacion_contacto' => $validacion,
-      'filas' => self::armar($filas, $nombres),
+      // Por responsable del proceso (quién la tiene a cargo hoy).
+      'filas' => self::armar(self::agrupar($filas, 'funcionario_id'), $nombres),
+      // Por quien la registró (id_empleado exacto, como reportes/precaptaciones): base de los indicadores por consultor.
+      'filas_registro' => self::armar(self::agrupar($filas, 'registrador_id'), $nombres),
     ];
   }
 }

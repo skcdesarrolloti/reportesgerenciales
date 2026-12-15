@@ -15,7 +15,8 @@
 //   logrado_sum / precio_n = canon captado frente al canon del primer contrato.
 //   El contrato se cruza como en ColocacionesIndicadores (id_inmueble_data =
 //   _ID del inmueble o id_inmueble = codigo), en PHP: colocacionCaptaciones.
-// El canon captado no suma si pasa de CANON_MAXIMO (error de digitacion).
+// El canon captado no suma si pasa de CANON_MAXIMO (error de digitacion), ni el precio de
+// venta si queda fuera de VENTA_MINIMO..VENTA_MAXIMO.
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
@@ -30,6 +31,23 @@ class CaptacionesIndicadores
   const DIAS_COLOCACION = 60;
   // Canon mayor a esto es un error de digitacion (p. ej. un precio de venta).
   const CANON_MAXIMO = 50000000;
+  // Precio de venta fuera de este rango es un error de digitacion (un canon escrito como venta,
+  // ceros de mas): el inmueble cuenta como captacion, pero su valor no suma. Lo usan tambien
+  // ReporteCaptaciones y ReporteOferta, para que el valor sea el mismo en todas las vistas.
+  const VENTA_MINIMO = 10000000;
+  const VENTA_MAXIMO = 20000000000;
+
+  /** Condicion SQL: canon valido (mayor a 0 y hasta CANON_MAXIMO). $expr = expresionPrecio(...). */
+  public static function condicionCanon(string $expr): string
+  {
+    return "({$expr} > 0 AND {$expr} <= " . self::CANON_MAXIMO . ")";
+  }
+
+  /** Condicion SQL: precio de venta valido (entre VENTA_MINIMO y VENTA_MAXIMO). */
+  public static function condicionVenta(string $expr): string
+  {
+    return "({$expr} >= " . self::VENTA_MINIMO . " AND {$expr} <= " . self::VENTA_MAXIMO . ")";
+  }
 
   public static function estadisticas()
   {
@@ -251,7 +269,8 @@ class CaptacionesIndicadores
 
     $captaciones = self::filas($db, "
       SELECT YEAR(x.fecha) AS year, MONTH(x.fecha) AS month, x.funcionario_id, x.negocio,
-             COUNT(*) AS total, SUM(CASE WHEN x.canon <= {$maximo} THEN COALESCE(x.canon, 0) ELSE 0 END) AS canon, SUM(COALESCE(x.venta, 0)) AS venta
+             COUNT(*) AS total, SUM(CASE WHEN x.canon <= {$maximo} THEN COALESCE(x.canon, 0) ELSE 0 END) AS canon,
+             SUM(CASE WHEN " . self::condicionVenta('x.venta') . " THEN x.venta ELSE 0 END) AS venta
       FROM (
         SELECT {$fechaI} AS fecha, {$func} AS funcionario_id, {$negocio} AS negocio, {$canon} AS canon, {$venta} AS venta
         FROM `" . self::TABLA_INMUEBLES . "` i

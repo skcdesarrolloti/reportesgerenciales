@@ -115,11 +115,19 @@ class ReporteClubPPH
       return fetch_all_assoc($res);
     };
 
+    // fue_referido = el afiliado FUE referido por otro afiliado (cómo llegó al club).
+    // total_referidos = inmuebles que el afiliado ha referido: «refieren» = afiliados con al menos uno.
+    $refExpr = "CASE WHEN p.total_referidos REGEXP '^[0-9]+' THEN CAST(p.total_referidos AS UNSIGNED) ELSE 0 END";
+    $selectPph = "
+        COUNT(*) AS total,
+        SUM(CASE WHEN LOWER(TRIM(COALESCE(p.tiene_tarjeta, ''))) = 'si' THEN 1 ELSE 0 END) AS con_tarjeta,
+        SUM(CASE WHEN ({$refExpr}) > 0 THEN 1 ELSE 0 END) AS refieren,
+        SUM({$refExpr}) AS inmuebles_referidos,
+        SUM(CASE WHEN LOWER(TRIM(COALESCE(p.fue_referido, ''))) = 'si' THEN 1 ELSE 0 END) AS fueron_referidos";
     $totales = $q("
       SELECT
-        COUNT(*) AS total,
+        {$selectPph},
         SUM(CASE WHEN LOWER(TRIM(COALESCE(p.activo, ''))) = 'si' THEN 1 ELSE 0 END) AS activos,
-        SUM(CASE WHEN LOWER(TRIM(COALESCE(p.tiene_tarjeta, ''))) = 'si' THEN 1 ELSE 0 END) AS con_tarjeta,
         SUM(CASE WHEN LOWER(TRIM(COALESCE(p.fue_referido, ''))) = 'si' THEN 1 ELSE 0 END) AS referidos,
         SUM(CASE WHEN p.total_puntos REGEXP '^[0-9]+' THEN CAST(p.total_puntos AS UNSIGNED) ELSE 0 END) AS puntos
       FROM {$table} p
@@ -127,12 +135,54 @@ class ReporteClubPPH
     ");
 
     $serieMensual = $q("
-      SELECT MONTH(FROM_UNIXTIME(p.`{$dateCol}`)) AS month, COUNT(*) AS total
+      SELECT MONTH(FROM_UNIXTIME(p.`{$dateCol}`)) AS month, {$selectPph}
       FROM {$table} p
       {$where}
       GROUP BY month
       ORDER BY month ASC
     ");
+
+    // Captaciones de inmuebles con procedencia «Club PPH» (fecha de publicación en el periodo).
+    // La procedencia es un texto del inmueble: no dice qué afiliado lo refirió, así que no se puede
+    // atribuir a un afiliado. Si la tabla o la columna no existen, queda en null.
+    $captacionesPph = null;
+    $tablaInm = DB_PREFIX . 'jet_cct_inmuebles';
+    $colsInm = [];
+    if ($rsCols = $db->query("SHOW COLUMNS FROM `{$tablaInm}`")) {
+      while ($c = $rsCols->fetch_assoc()) $colsInm[] = $c['Field'];
+    }
+    if (in_array('procedencia', $colsInm, true) && in_array('fecha_publicacion', $colsInm, true)) {
+      $fInm = [
+        "i.fecha_publicacion IS NOT NULL AND i.fecha_publicacion > 0",
+        "YEAR(FROM_UNIXTIME(i.fecha_publicacion)) = {$year}",
+        "LOWER(COALESCE(i.procedencia, '')) LIKE '%pph%'",
+      ];
+      if ($monthFrom !== null && $monthTo !== null) {
+        $fInm[] = "MONTH(FROM_UNIXTIME(i.fecha_publicacion)) BETWEEN {$monthFrom} AND {$monthTo}";
+      } elseif ($month !== null) {
+        $fInm[] = "MONTH(FROM_UNIXTIME(i.fecha_publicacion)) = {$month}";
+      }
+      if (in_array('tipo_captacion', $colsInm, true)) {
+        $fInm[] = "UPPER(TRIM(COALESCE(i.tipo_captacion, ''))) = 'NUEVA'";
+      }
+      if ($idEmp !== null && $idEmp !== '' && in_array('id_funcionario', $colsInm, true)) {
+        $fInm[] = "i.id_funcionario = '" . $db->real_escape_string($idEmp) . "'";
+      }
+      $resInm = $db->query("
+        SELECT MONTH(FROM_UNIXTIME(i.fecha_publicacion)) AS month, COUNT(*) AS total
+        FROM {$tablaInm} i
+        WHERE " . implode(' AND ', $fInm) . "
+        GROUP BY month
+        ORDER BY month ASC
+      ");
+      if ($resInm) {
+        $serieInm = fetch_all_assoc($resInm);
+        $captacionesPph = [
+          "total" => array_sum(array_map('intval', array_column($serieInm, 'total'))),
+          "serie_mensual" => $serieInm,
+        ];
+      }
+    }
 
     $serieAnual = $q("
       SELECT YEAR(FROM_UNIXTIME(p.`{$dateCol}`)) AS year, COUNT(*) AS total
@@ -177,7 +227,8 @@ class ReporteClubPPH
       SELECT 
         UPPER(TRIM(COALESCE(f.nombre, p.id_empleado, 'Sin dato'))) AS emp_key,
         MIN(COALESCE(f.nombre, 'Sin funcionario')) AS funcionario,
-        COUNT(*) AS total
+        MIN(NULLIF(TRIM(p.id_empleado), '')) AS id_empleado,
+        {$selectPph}
       FROM {$table} p
       {$joinFunc}
       {$where}
@@ -250,6 +301,7 @@ class ReporteClubPPH
       "por_barrio"       => $porBarrio,
       "por_copropiedad"  => $porCopropiedad,
       "recientes"        => $recientes,
+      "captaciones_pph"  => $captacionesPph,
     ]);
   }
 }

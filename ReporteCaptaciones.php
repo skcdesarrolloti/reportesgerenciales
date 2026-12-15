@@ -17,6 +17,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/CaptacionesIndicadores.php';
 
 class ReporteCaptaciones
 {
@@ -389,7 +390,11 @@ class ReporteCaptaciones
       if (!$hasCol($colName)) {
         return [[], []];
       }
-      $valorExpr = "CAST(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(COALESCE(p.`{$colName}`, '0')), '\$', ''), ',', ''), '.', ''), ' ', '') AS DECIMAL(18,2))";
+      // "1500000.00" es un decimal (no 150.000.000): misma lectura que CaptacionesIndicadores.
+      // Un canon mayor a $50 M o un precio de venta fuera de rango es error de digitacion: no entra.
+      $precio = CaptacionesIndicadores::expresionPrecio("p.`{$colName}`");
+      $valido = $colName === 'precio_venta' ? CaptacionesIndicadores::condicionVenta($precio) : CaptacionesIndicadores::condicionCanon($precio);
+      $valorExpr = "(CASE WHEN {$valido} THEN {$precio} ELSE NULL END)";
 
       $caseClauses = [];
       foreach ($rangos as $i => [$min, $max, $marca, $rangoTxt]) {
@@ -469,6 +474,38 @@ class ReporteCaptaciones
     list($porValorArriendo, $porValorArriendoPorMes) = $buildValorQuery('precio_arriendo', $rangosArriendo, $whereArriendo);
     list($porValorVenta, $porValorVentaPorMes)         = $buildValorQuery('precio_venta', $rangosVenta, $whereVenta);
 
+    // Valor captado por mes (con los mismos filtros): canon de lo captado en arriendo (o arriendo/venta)
+    // y precio de lo captado en venta (o arriendo/venta). Solo precios validos (ver CaptacionesIndicadores);
+    // *_n = cuantos inmuebles tienen precio valido, para el promedio.
+    $valorPorMes = [];
+    if ($hasCol('precio_arriendo') && $hasCol('precio_venta') && $hasCol('tipo_negocio')) {
+      $canonV = CaptacionesIndicadores::expresionPrecio("p.`precio_arriendo`");
+      $ventaV = CaptacionesIndicadores::expresionPrecio("p.`precio_venta`");
+      $esArr = "UPPER(COALESCE(p.`tipo_negocio`, '')) LIKE '%ARRIENDO%'";
+      $esVen = "UPPER(COALESCE(p.`tipo_negocio`, '')) LIKE '%VENTA%'";
+      $okCanon = "({$esArr} AND " . CaptacionesIndicadores::condicionCanon($canonV) . ")";
+      $okVenta = "({$esVen} AND " . CaptacionesIndicadores::condicionVenta($ventaV) . ")";
+      $valorPorMes = array_map(function ($f) {
+        return [
+          'month' => (int) $f['month'],
+          'canon' => round((float) ($f['canon'] ?? 0)),
+          'canon_n' => (int) ($f['canon_n'] ?? 0),
+          'venta' => round((float) ($f['venta'] ?? 0)),
+          'venta_n' => (int) ($f['venta_n'] ?? 0),
+        ];
+      }, $q("
+        SELECT MONTH(FROM_UNIXTIME({$dateField})) AS month,
+               SUM(CASE WHEN {$okCanon} THEN {$canonV} ELSE 0 END) AS canon,
+               SUM(CASE WHEN {$okCanon} THEN 1 ELSE 0 END) AS canon_n,
+               SUM(CASE WHEN {$okVenta} THEN {$ventaV} ELSE 0 END) AS venta,
+               SUM(CASE WHEN {$okVenta} THEN 1 ELSE 0 END) AS venta_n
+        FROM {$table} p
+        {$whereYear}
+        GROUP BY month
+        ORDER BY month ASC
+      "));
+    }
+
     $totalYear = array_sum(array_column($serieMensual, 'total'));
 
     json([
@@ -496,6 +533,7 @@ class ReporteCaptaciones
       "por_valor_arriendo_por_mes"   => $porValorArriendoPorMes,
       "por_valor_venta"               => $porValorVenta,
       "por_valor_venta_por_mes"       => $porValorVentaPorMes,
+      "valor_por_mes"       => $valorPorMes,
       "extra_label"         => 'Tipo de negocio',
     ]);
   }

@@ -77,4 +77,21 @@ $conProceso = PrecaptacionesConversion::expresionContacto(["razones", "contactad
 contiene("estado del proceso con contacto", "'contactado','seguimiento','pendiente_tarea','convertida'", $conProceso);
 check("proceso antes que razones", true, strpos($conProceso, "w.`status`") < strpos($conProceso, "p.`razones`"));
 check("sin proceso no usa w", false, strpos($contacto, "w.`status`") !== false);
+
+// Por quien registró vs por responsable: un asesor retirado registró 84, pero el proceso
+// pasó 81 a otra persona y solo le quedaron las 3 convertidas (salía 100% de conversión).
+$crudas = [
+  ["year" => "2026", "month" => "2", "funcionario_id" => "4", "registrador_id" => "4", "total" => "3", "convertidas" => "3", "publicadas" => "1"],
+  ["year" => "2026", "month" => "2", "funcionario_id" => "2837", "registrador_id" => "4", "total" => "81", "convertidas" => "0", "publicadas" => "0"],
+  ["year" => "2026", "month" => "2", "funcionario_id" => "2837", "registrador_id" => "2837", "total" => "10", "convertidas" => "2", "publicadas" => "1"],
+];
+$porResp = PrecaptacionesConversion::agrupar($crudas, "funcionario_id");
+$porReg = PrecaptacionesConversion::agrupar($crudas, "registrador_id");
+$de = fn($filas, $id) => array_values(array_filter($filas, fn($f) => $f["funcionario_id"] === $id))[0];
+check("a cargo del retirado: solo las convertidas", [3, 3], [$de($porResp, "4")["total"], $de($porResp, "4")["convertidas"]]);
+check("registradas por el retirado", [84, 3, 1], [$de($porReg, "4")["total"], $de($porReg, "4")["convertidas"], $de($porReg, "4")["publicadas"]]);
+check("registradas por quien recibió", 10, $de($porReg, "2837")["total"]);
+check("corte por defecto = total", 84, $de($porReg, "4")["total_corte"]);
+contiene("registrador = id_empleado", "p.`id_empleado`", PrecaptacionesConversion::expresionRegistrador(["id_empleado"], "RESP"));
+check("sin id_empleado usa el responsable", "RESP", PrecaptacionesConversion::expresionRegistrador(["fecha"], "RESP"));
 echo "OK\n";

@@ -17,6 +17,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/CaptacionesIndicadores.php';
 
 class ReporteOferta
 {
@@ -156,6 +157,11 @@ class ReporteOferta
     }
     if ($fltBarrio !== null && $fltBarrio !== '') {
       $userFilters[] = "{$cfg['barrio']} = '" . $db->real_escape_string($fltBarrio) . "'";
+    }
+    // solo_activos=1: solo inmuebles a cargo de funcionarios activos, la misma base de la foto diaria
+    // del inventario (CapturaHistorial solo fotografia a los activos). Asi la composicion cuadra con la tarjeta.
+    if (param('solo_activos', '') === '1') {
+      $userFilters[] = "`{$idField}` COLLATE utf8mb4_unicode_520_ci IN (SELECT fa.id_empleado COLLATE utf8mb4_unicode_520_ci FROM wp_jet_cct_funcionarios fa WHERE fa.activo = 'Si')";
     }
 
     // WHERE para año actual CON filtros de usuario
@@ -321,7 +327,10 @@ class ReporteOferta
     ];
 
     $buildValorQuery = function ($colName, $rangos, $whereYearLocal, $includeYear = false) use ($db, $table) {
-      $valorExpr = "CAST(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(COALESCE({$colName}, '0')), '\$', ''), ',', ''), '.', ''), ' ', '') AS DECIMAL(18,2))";
+      // "1500000.00" es un decimal (no 150.000.000). Canon mayor a $50 M o venta fuera de rango: no entra.
+      $precio = CaptacionesIndicadores::expresionPrecio($colName);
+      $valido = $colName === 'precio_venta' ? CaptacionesIndicadores::condicionVenta($precio) : CaptacionesIndicadores::condicionCanon($precio);
+      $valorExpr = "(CASE WHEN {$valido} THEN {$precio} ELSE NULL END)";
 
       $caseClauses = [];
       foreach ($rangos as $i => [$min, $max, $marca, $rangoTxt]) {
@@ -505,6 +514,38 @@ class ReporteOferta
         ON f.id_empleado COLLATE utf8mb4_unicode_520_ci = p.`id_funcionario` COLLATE utf8mb4_unicode_520_ci
       WHERE p.`estado` = 'Publico' AND p.`fecha_publicacion` IS NOT NULL AND p.`fecha_publicacion` > 0
       GROUP BY TRIM(COALESCE(p.`id_funcionario`, '')), negocio
+    "));
+
+    // Inventario publico de HOY por funcionario, con su valor en $ y si el funcionario esta activo
+    // (la foto diaria solo cuenta a los activos). Arriendo = tipo de negocio con arriendo (incluye
+    // «arriendo o venta», como la foto); venta = solo venta. Solo suman precios validos (ver
+    // CaptacionesIndicadores): *_n = inmuebles con precio valido, para el promedio. No usa los filtros.
+    $canonO = CaptacionesIndicadores::expresionPrecio("p.`precio_arriendo`");
+    $ventaO = CaptacionesIndicadores::expresionPrecio("p.`precio_venta`");
+    $esArrO = "p.`tipo_negocio` LIKE '%rriendo%'";
+    $okCanonO = "({$esArrO} AND " . CaptacionesIndicadores::condicionCanon($canonO) . ")";
+    $okVentaO = "(NOT ({$esArrO}) AND " . CaptacionesIndicadores::condicionVenta($ventaO) . ")";
+    $resp["inventario_actual"] = array_map(function ($row) {
+      foreach (['activo', 'n', 'arriendo', 'venta', 'canon_n', 'venta_n', 'sin_fecha'] as $k) $row[$k] = (int) ($row[$k] ?? 0);
+      foreach (['canon_sum', 'venta_sum'] as $k) $row[$k] = round((float) ($row[$k] ?? 0));
+      return $row;
+    }, $q("
+      SELECT TRIM(COALESCE(p.`id_funcionario`, '')) AS id_funcionario,
+             MIN(COALESCE(f.nombre, p.`funcionario`, 'Sin nombre')) AS funcionario,
+             MAX(CASE WHEN f.activo = 'Si' THEN 1 ELSE 0 END) AS activo,
+             COUNT(*) AS n,
+             SUM(CASE WHEN {$esArrO} THEN 1 ELSE 0 END) AS arriendo,
+             SUM(CASE WHEN {$esArrO} THEN 0 ELSE 1 END) AS venta,
+             SUM(CASE WHEN {$okCanonO} THEN {$canonO} ELSE 0 END) AS canon_sum,
+             SUM(CASE WHEN {$okCanonO} THEN 1 ELSE 0 END) AS canon_n,
+             SUM(CASE WHEN {$okVentaO} THEN {$ventaO} ELSE 0 END) AS venta_sum,
+             SUM(CASE WHEN {$okVentaO} THEN 1 ELSE 0 END) AS venta_n,
+             SUM(CASE WHEN p.`fecha_publicacion` IS NULL OR p.`fecha_publicacion` <= 0 THEN 1 ELSE 0 END) AS sin_fecha
+      FROM {$table} p
+      LEFT JOIN wp_jet_cct_funcionarios f
+        ON f.id_empleado COLLATE utf8mb4_unicode_520_ci = p.`id_funcionario` COLLATE utf8mb4_unicode_520_ci
+      WHERE p.`estado` = 'Publico'
+      GROUP BY TRIM(COALESCE(p.`id_funcionario`, ''))
     "));
 
     json($resp);

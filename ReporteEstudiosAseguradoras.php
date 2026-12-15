@@ -142,13 +142,36 @@ class ReporteEstudiosAseguradoras
       return "UPPER(TRIM({$expr}))";
     };
 
-    $valorExpr = "CAST(NULLIF(REPLACE(REPLACE(p.valor, ',', ''), ' ', ''), '') AS DECIMAL(18,2))";
+    // Canon del estudio. Un valor mayor a $50 M es un error de digitación (igual que Colocaciones):
+    // el estudio cuenta, pero su valor no suma.
+    $valorCrudo = "CAST(NULLIF(REPLACE(REPLACE(p.valor, ',', ''), ' ', ''), '') AS DECIMAL(18,2))";
+    $topeValor = 50000000;
+    $valorExpr = "(CASE WHEN {$valorCrudo} > {$topeValor} THEN NULL ELSE {$valorCrudo} END)";
+
+    // Resultado del estudio. Respondidos = aprobados + rechazados + aplazados (la aseguradora contestó).
+    // Desistidos (el cliente se retiró) y esperando respuesta van aparte.
+    $estadoLow = "LOWER(COALESCE(p.estado, ''))";
+    $aprobCond = "({$estadoLow} LIKE 'aprob%')";
+    $rechCond = "({$estadoLow} LIKE 'desaprob%' OR {$estadoLow} LIKE 'rechaz%')";
+    $aplazCond = "({$estadoLow} LIKE 'aplaz%')";
+    $desistCond = "({$estadoLow} LIKE 'desist%')";
+    $horasExpr = "(CASE WHEN p.fecha_respuesta > 0 AND p.fecha > 0 AND p.fecha_respuesta >= p.fecha THEN (p.fecha_respuesta - p.fecha) / 3600 END)";
+    $selectResultado = "
+        COUNT(*) AS total,
+        SUM({$valorExpr}) AS valor_total,
+        SUM(CASE WHEN {$aprobCond} THEN 1 ELSE 0 END) AS aprobados,
+        SUM(CASE WHEN {$rechCond} THEN 1 ELSE 0 END) AS rechazados,
+        SUM(CASE WHEN {$aplazCond} THEN 1 ELSE 0 END) AS aplazados,
+        SUM(CASE WHEN {$desistCond} THEN 1 ELSE 0 END) AS desistidos,
+        SUM(CASE WHEN NOT {$aprobCond} AND NOT {$rechCond} AND NOT {$aplazCond} AND NOT {$desistCond} THEN 1 ELSE 0 END) AS esperando,
+        SUM(CASE WHEN {$aprobCond} AND LOWER(COALESCE(p.estado_contrato, '')) LIKE '%entregado%' THEN 1 ELSE 0 END) AS entregados,
+        SUM({$horasExpr}) AS horas_suma,
+        COUNT({$horasExpr}) AS horas_n";
 
     $sqlMensual = "
-      SELECT 
+      SELECT
         MONTH({$refFecha}) AS month,
-        COUNT(*) AS total,
-        SUM({$valorExpr}) AS valor_total
+        {$selectResultado}
       FROM {$table} p
       {$whereYear}
       GROUP BY month
@@ -170,8 +193,8 @@ class ReporteEstudiosAseguradoras
     $sqlFunc = "
       SELECT
         MIN({$funcExpr}) AS funcionario,
-        COUNT(*) AS total,
-        SUM({$valorExpr}) AS valor_total
+        MIN(NULLIF(TRIM(p.`{$idField}`), '')) AS id_empleado,
+        {$selectResultado}
       FROM {$table} p
       LEFT JOIN wp_jet_cct_funcionarios f
         ON f.id_empleado COLLATE utf8mb4_unicode_520_ci = p.`{$idField}` COLLATE utf8mb4_unicode_520_ci
@@ -205,7 +228,8 @@ class ReporteEstudiosAseguradoras
       ";
     }
 
-    $pendCond = "(LOWER(COALESCE(p.estado, '')) NOT LIKE 'aprob%' AND LOWER(COALESCE(p.estado, '')) NOT LIKE 'aplaz%' AND LOWER(COALESCE(p.estado, '')) NOT LIKE 'desaprob%' AND LOWER(COALESCE(p.estado, '')) NOT LIKE 'rechaz%')";
+    // Pendiente = esperando respuesta (sin aprobar, rechazar, aplazar ni desistir).
+    $pendCond = "(NOT {$aprobCond} AND NOT {$rechCond} AND NOT {$aplazCond} AND NOT {$desistCond})";
     $pendEntregaCond = "(LOWER(COALESCE(p.estado, '')) LIKE 'aprob%' AND LOWER(COALESCE(p.estado_contrato, '')) LIKE 'por entregar%')";
 
     $sqlTotales = "
@@ -218,10 +242,37 @@ class ReporteEstudiosAseguradoras
         SUM(CASE WHEN LOWER(COALESCE(p.estado, '')) LIKE 'aplaz%' THEN {$valorExpr} ELSE 0 END) AS valor_aplazados,
         SUM(CASE WHEN LOWER(COALESCE(p.estado, '')) LIKE 'desaprob%' OR LOWER(COALESCE(p.estado, '')) LIKE 'rechaz%' THEN {$valorExpr} ELSE 0 END) AS valor_desaprobados,
         SUM(CASE WHEN {$pendCond} THEN 1 ELSE 0 END) AS pendientes,
-        SUM(CASE WHEN {$pendCond} THEN {$valorExpr} ELSE 0 END) AS valor_pendientes
+        SUM(CASE WHEN {$pendCond} THEN {$valorExpr} ELSE 0 END) AS valor_pendientes,
+        SUM(CASE WHEN {$desistCond} THEN 1 ELSE 0 END) AS desistidos,
+        SUM(CASE WHEN {$desistCond} THEN {$valorExpr} ELSE 0 END) AS valor_desistidos,
+        SUM(CASE WHEN {$valorCrudo} > {$topeValor} THEN 1 ELSE 0 END) AS valor_sobre_tope
       FROM {$table} p
       {$whereYear}
     ";
+
+    // Resultado por aseguradora (tasa de aprobación sobre los respondidos).
+    $sqlPorAseguradora = "
+      SELECT
+        MIN(COALESCE(NULLIF(TRIM(p.aseguradora), ''), 'Sin dato')) AS aseguradora,
+        {$selectResultado}
+      FROM {$table} p
+      {$whereYear}
+      GROUP BY UPPER(TRIM(COALESCE(NULLIF(TRIM(p.aseguradora), ''), 'Sin dato')))
+      ORDER BY total DESC
+    ";
+
+    // Motivo de rechazo o aplazamiento: solo si el estudio tiene un campo de motivo.
+    $campoMotivo = null;
+    $colsEst = [];
+    if ($rsCols = $db->query("SHOW COLUMNS FROM `{$table}`")) {
+      while ($c = $rsCols->fetch_assoc()) $colsEst[] = $c['Field'];
+    }
+    foreach (['motivo_rechazo', 'causal_rechazo', 'motivo_negacion', 'causal', 'motivo'] as $col) {
+      if (in_array($col, $colsEst, true)) {
+        $campoMotivo = $col;
+        break;
+      }
+    }
 
     $sqlAprobadosContrato = "
       SELECT
@@ -259,13 +310,12 @@ class ReporteEstudiosAseguradoras
 
     $sqlTiempo = "
       SELECT 
-        AVG((p.fecha_respuesta - p.fecha) / 3600) AS horas_prom,
-        MIN((p.fecha_respuesta - p.fecha) / 3600) AS horas_min,
-        MAX((p.fecha_respuesta - p.fecha) / 3600) AS horas_max
+        AVG({$horasExpr}) AS horas_prom,
+        MIN({$horasExpr}) AS horas_min,
+        MAX({$horasExpr}) AS horas_max
       FROM {$table} p
       {$whereYear}
-        AND p.fecha_respuesta IS NOT NULL AND p.fecha_respuesta > 0
-        AND p.fecha IS NOT NULL AND p.fecha > 0
+        AND {$horasExpr} IS NOT NULL
     ";
 
     $sqlEstadoMes = "
@@ -428,13 +478,22 @@ class ReporteEstudiosAseguradoras
     $aprobadosContratoTotal = (int) ($aprobadosContrato["aprobados"] ?? 0);
     $aprobadosContratoEntregados = (int) ($aprobadosContrato["entregados"] ?? 0);
     $aprobadosContratoDesistidos = (int) ($aprobadosContrato["desistidos"] ?? 0);
+    $desist = (int) ($stats['desistidos'] ?? 0);
+    $valorDesist = (float) ($stats['valor_desistidos'] ?? 0);
+    $respondidos = $aprob + $desapr + $aplaz;
     $resp["totales"] = [
       "total"         => $total,
       "aprobados"     => $aprob,
       "aplazados"     => $aplaz,
       "desaprobados"  => $desapr,
+      "desistidos"    => $desist,
       "pendientes"    => $pend,
-      "tasa_aprobacion" => $total > 0 ? round(($aprob / $total) * 100, 2) : 0,
+      "respondidos"   => $respondidos,
+      // Aprobados ÷ respondidos (aprobados + rechazados + aplazados): los pendientes y desistidos no cuentan.
+      "tasa_aprobacion" => $respondidos > 0 ? round(($aprob / $respondidos) * 100, 2) : null,
+      "tasa_aprobacion_sobre_total" => $total > 0 ? round(($aprob / $total) * 100, 2) : 0,
+      "valor_sobre_tope" => (int) ($stats['valor_sobre_tope'] ?? 0),
+      "tope_valor" => $topeValor,
       "aprobados_entregados" => $aprobadosContratoEntregados,
       "aprobados_desistidos" => $aprobadosContratoDesistidos,
       "porcentaje_aprobados_entregados" => $aprobadosContratoTotal > 0 ? round(($aprobadosContratoEntregados / $aprobadosContratoTotal) * 100, 2) : 0,
@@ -552,7 +611,7 @@ class ReporteEstudiosAseguradoras
     }
 
     // DistribuciÃ³n porcentual por estado (conteo y valor)
-    $totalValorEstados = $valorAprob + $valorAplaz + $valorDesap + $valorPend;
+    $totalValorEstados = $valorAprob + $valorAplaz + $valorDesap + $valorPend + $valorDesist;
     $mkEstado = function ($label, $count, $valor) use ($total, $totalValorEstados) {
       return [
         "estado"        => $label,
@@ -566,15 +625,50 @@ class ReporteEstudiosAseguradoras
       $mkEstado("Aprobados", $aprob, $valorAprob),
       $mkEstado("Aplazados", $aplaz, $valorAplaz),
       $mkEstado("Desaprobados", $desapr, $valorDesap),
+      $mkEstado("Desistidos", $desist, $valorDesist),
       $mkEstado("Esperando respuesta", $pend, $valorPend),
     ];
 
     $tiempos = $q($sqlTiempo);
+    // Mediana de horas de respuesta: un estudio que tardó meses no mueve la mediana como mueve el promedio.
+    $horasLista = array_map(function ($row) {
+      return (float) $row['h'];
+    }, $q("
+      SELECT {$horasExpr} AS h
+      FROM {$table} p
+      {$whereYear}
+        AND {$horasExpr} IS NOT NULL
+      ORDER BY h ASC
+    "));
+    $nHoras = count($horasLista);
+    $mediana = null;
+    if ($nHoras > 0) {
+      $mitad = intdiv($nHoras, 2);
+      $mediana = $nHoras % 2 === 1 ? $horasLista[$mitad] : ($horasLista[$mitad - 1] + $horasLista[$mitad]) / 2;
+    }
     $resp["tiempos"] = [
       "horas_promedio" => isset($tiempos[0]["horas_prom"]) ? round((float) $tiempos[0]["horas_prom"], 2) : null,
       "horas_min"      => isset($tiempos[0]["horas_min"]) ? round((float) $tiempos[0]["horas_min"], 2) : null,
       "horas_max"      => isset($tiempos[0]["horas_max"]) ? round((float) $tiempos[0]["horas_max"], 2) : null,
+      "horas_mediana"  => $mediana === null ? null : round($mediana, 2),
+      "horas_suma"     => round(array_sum($horasLista), 2),
+      "respondidos_con_fecha" => $nHoras,
     ];
+
+    $resp["por_aseguradora_resultado"] = $q($sqlPorAseguradora);
+    $resp["motivo_rechazo_campo"] = $campoMotivo;
+    $resp["motivos_rechazo"] = null;
+    if ($campoMotivo !== null) {
+      $motivoExpr = "COALESCE(NULLIF(TRIM(p.`{$campoMotivo}`), ''), 'Sin motivo')";
+      $resp["motivos_rechazo"] = $q("
+        SELECT MIN({$motivoExpr}) AS categoria, COUNT(*) AS total
+        FROM {$table} p
+        {$whereYear}
+          AND ({$rechCond} OR {$aplazCond})
+        GROUP BY UPPER({$motivoExpr})
+        ORDER BY total DESC
+      ");
+    }
 
     $ticketsRaw = $q($sqlTickets);
     $resp["tickets"] = array_map(function ($row) {

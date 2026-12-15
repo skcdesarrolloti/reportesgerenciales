@@ -54,6 +54,10 @@ class Llamadas
     $presupuesto = param("presupuesto");
     $includeAdvanced = param("include_advanced");
     $includeAdvanced = !($includeAdvanced === "0" || $includeAdvanced === 0 || $includeAdvanced === "false");
+    // ligero=1: solo lo que usa Gestión comercial (sin listas de filtros ni series históricas), para responder más rápido.
+    $ligero = in_array((string) param("ligero", ""), ["1", "true", "si"], true);
+    // Sin year: el año en curso (antes $yearInt quedaba sin definir si llegaba month_from sin year).
+    $yearInt = ($year && is_numeric($year)) ? intval($year) : (int) date('Y');
 
     $filter = "";
     $filterWithoutYear = "";
@@ -181,13 +185,35 @@ class Llamadas
       $whereClause
     );
     
-    $ticketsCreadosResult = $Q("
-            SELECT COUNT(DISTINCT t._ID) AS total 
+    // Llamadas y tareas en una sola consulta (total y mes a mes del periodo):
+    // - utiles: llamadas que merecían tarea (merece_ticket = 'Si')
+    // - tareas: tareas que existen en el sistema, creadas desde una llamada del periodo
+    // - tareas_merecian: de esas, las de llamadas que merecían tarea (numerador de la eficacia: no pasa de 100 %)
+    // - entregadas: tareas en estado comercial «Entregado» (es un estado de la tarea, no un contrato)
+    $selectGestion = "
+              COUNT(DISTINCT l._ID) AS total,
+              COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN l._ID END) AS utiles,
+              COUNT(DISTINCT t._ID) AS tareas,
+              COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN t._ID END) AS tareas_merecian,
+              COUNT(DISTINCT CASE WHEN t.estado_comercial = 'Entregado' THEN t._ID END) AS entregadas";
+    $joinTicketGestion = "LEFT JOIN $ticketsTable t ON l.id_ticket = CAST(t._ID AS CHAR) COLLATE utf8mb4_unicode_ci";
+    $gestionTotal = $Q("
+            SELECT $selectGestion
             FROM $table l
-            INNER JOIN $ticketsTable t ON l.id_ticket = CAST(t._ID AS CHAR) COLLATE utf8mb4_unicode_ci
+            $joinTicketGestion
             $whereClauseQualified
         ");
-    $data["tickets_creados"] = $ticketsCreadosResult[0]["total"] ?? 0;
+    $data["tickets_creados"] = $gestionTotal[0]["tareas"] ?? 0;
+    $data["tickets_merecian"] = $gestionTotal[0]["tareas_merecian"] ?? 0;
+    $data["tickets_entregados"] = $gestionTotal[0]["entregadas"] ?? 0;
+    $data["serie_gestion"] = $Q("
+            SELECT MONTH(FROM_UNIXTIME(l.fecha)) AS month, $selectGestion
+            FROM $table l
+            $joinTicketGestion
+            $whereClauseQualified
+            GROUP BY month
+            ORDER BY month ASC
+        ");
 
     // DESGLOSE DE TICKETS POR ESTADO COMERCIAL
     // Muestra la conversión desde llamadas hasta estado final del ticket
@@ -202,16 +228,6 @@ class Llamadas
             ORDER BY total DESC
         ");
 
-    // CONTEO DE TICKETS ENTREGADOS (CONVERSIÓN)
-    // Estos son los tickets que llegaron a estado "Entregado"
-    $ticketsEntregadosResult = $Q("
-            SELECT COUNT(DISTINCT t._ID) AS total
-            FROM $table l
-            INNER JOIN $ticketsTable t ON l.id_ticket = CAST(t._ID AS CHAR) COLLATE utf8mb4_unicode_ci
-            $whereClauseQualified
-            " . (!empty($whereClause) ? "AND " : "WHERE ") . "t.estado_comercial = 'Entregado'
-        ");
-    $data["tickets_entregados"] = $ticketsEntregadosResult[0]["total"] ?? 0;
     $data["por_motivo"] = $Q("
             SELECT tema_ayuda AS categoria, COUNT(*) AS total
             FROM $table
@@ -266,17 +282,32 @@ class Llamadas
         ");
 
     // Por funcionario (consultor)
+    // Nombre: el del catálogo de funcionarios; si el id no está ahí, el nombre con que aparece en sus
+    // tareas (nombre_empleado). en_catalogo = 0 marca a quien no es funcionario del catálogo.
     $data["por_funcionario"] = $Q("
             SELECT
               l.id_empleado AS funcionario,
-              COALESCE(f.nombre, l.id_empleado, 'Sin funcionario') AS nombre,
-              COUNT(*) AS total
+              COALESCE(MIN(f.nombre), MIN(tn.nombre), l.id_empleado, 'Sin funcionario') AS nombre,
+              CASE WHEN MIN(f.id_empleado) IS NULL THEN 0 ELSE 1 END AS en_catalogo,
+              COUNT(DISTINCT l._ID) AS total,
+              COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN l._ID END) AS utiles,
+              COUNT(DISTINCT t._ID) AS tareas,
+              COUNT(DISTINCT CASE WHEN l.merece_ticket = 'Si' THEN t._ID END) AS tareas_merecian,
+              COUNT(DISTINCT CASE WHEN t.estado_comercial = 'Entregado' THEN t._ID END) AS entregadas
             FROM $table l
+            $joinTicketGestion
             LEFT JOIN " . DB_PREFIX . "jet_cct_funcionarios f
               ON l.id_empleado COLLATE utf8mb4_unicode_ci = f.id_empleado COLLATE utf8mb4_unicode_ci
-            $whereClause
+            LEFT JOIN (
+              SELECT id_empleado, MAX(nombre_empleado) AS nombre
+              FROM $ticketsTable
+              WHERE NULLIF(TRIM(COALESCE(nombre_empleado, '')), '') IS NOT NULL
+                AND NULLIF(TRIM(COALESCE(id_empleado, '')), '') IS NOT NULL
+              GROUP BY id_empleado
+            ) tn ON l.id_empleado COLLATE utf8mb4_unicode_ci = tn.id_empleado COLLATE utf8mb4_unicode_ci
+            $whereClauseQualified
             " . (!empty($whereClause) ? "AND " : "WHERE ") . "l.id_empleado IS NOT NULL AND l.id_empleado != '' AND l.id_empleado != 'Sin dato'
-            GROUP BY l.id_empleado, f.nombre
+            GROUP BY l.id_empleado
             ORDER BY total DESC
         ");
 
@@ -293,6 +324,7 @@ class Llamadas
     });
     $whereClauseForJoin = !empty($andClauseWithoutYearForJoin) ? " WHERE " . implode(" AND ", $andClauseWithoutYearForJoin) : "";
 
+    if (!$ligero) {
     $data["dropdown_tipo_inmueble"] = $Q("
             SELECT tipo_inmueble AS categoria, COUNT(*) AS total
             FROM $table
@@ -358,6 +390,7 @@ class Llamadas
             GROUP BY presupuesto
             ORDER BY presupuesto+0 ASC
         ");
+    }
 
     // ---------------------------------
     // PRESUPUESTO (ordenado numéricamente)
@@ -427,6 +460,7 @@ class Llamadas
     // 🔥 SERIES HISTÓRICAS – AÑO POR AÑO
     // ==================================================
 
+    if (!$ligero) {
     $data["serie_anual_total_llamadas"] = $Q("
             SELECT FROM_UNIXTIME(fecha,'%Y') AS year, COUNT(*) AS total
             FROM $table
@@ -444,6 +478,7 @@ class Llamadas
             GROUP BY year
             ORDER BY year ASC
         ");
+    }
 
     // ==================================================
     // 🔥 SERIE MENSUAL (para comparativa mes a mes)
@@ -468,6 +503,7 @@ class Llamadas
             ORDER BY month ASC
         ");
 
+    if (!$ligero) {
     // ==================================================
     // SERIE MENSUAL HISTÓRICA (todos los años)
     // ==================================================
@@ -641,6 +677,7 @@ class Llamadas
     }
 
     $data["calificacion_anual"] = $calif;
+    }
 
     // ============================================
     // RESPUESTA FINAL

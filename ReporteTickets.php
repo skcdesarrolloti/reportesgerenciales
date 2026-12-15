@@ -719,12 +719,20 @@ class ReporteTickets
       return TicketsSla::calculateState((string)($row['tema_ayuda'] ?? ''), (int)$days, $slaConfig);
     };
 
+    // Foto de hoy (todos los años): abiertas (Nuevo / En proceso), postergadas y, de las abiertas,
+    // las atrasadas según el SLA. El % de atrasadas va sobre las abiertas de hoy (mismo universo).
+    $abiertasHoy = 0;
+    $postergadasHoy = 0;
     foreach ($rawRowsAll as $r) {
       // Misma base del plugin Control Tickets para backlog activo.
       $estadoTicket = $r['estado'] ?? '';
+      if ($estadoTicket === 'Postergado') {
+        $postergadasHoy += 1;
+      }
       if (!in_array($estadoTicket, $activeSlaStates, true)) {
         continue;
       }
+      $abiertasHoy += 1;
 
       $modTs = $getAttentionTs($r);
       if (!$modTs) continue;
@@ -1038,6 +1046,8 @@ class ReporteTickets
         "creadores_por" => $hasCreadorPor ? $creadoresPorList : [],
       ],
       "atrasos_stock_total" => $stockTotal,
+      "abiertas_stock_total" => $abiertasHoy,
+      "postergadas_stock_total" => $postergadasHoy,
       "atrasos_comercial" => $atrasosCom,
       "atrasos_administrativo" => $atrasosAdm,
       "atrasos_mensual" => $atrasosMensual,
@@ -1055,6 +1065,29 @@ class ReporteTickets
 
     foreach ($queries as $key => $sql) {
       $resp["por_{$key}"] = $q($sql);
+    }
+
+    // Motivos de desistimiento: solo si la tarea tiene un campo de motivo. Si no existe,
+    // por_motivo_desistimiento = null y el frontend avisa que hace falta crearlo.
+    $campoMotivo = null;
+    foreach (['motivo_desistimiento', 'motivo_desistido', 'razon_desistimiento', 'causa_desistimiento', 'motivo_cierre', 'motivo'] as $col) {
+      if (self::hasColumn($db, $table, $col)) {
+        $campoMotivo = $col;
+        break;
+      }
+    }
+    $resp["motivo_desistimiento_campo"] = $campoMotivo;
+    $resp["por_motivo_desistimiento"] = null;
+    if ($campoMotivo !== null) {
+      $motivoExpr = "COALESCE(NULLIF(TRIM(p.`{$campoMotivo}`), ''), 'Sin motivo')";
+      $resp["por_motivo_desistimiento"] = $q("
+        SELECT MIN({$motivoExpr}) AS categoria, COUNT(*) AS total
+        FROM {$table} p
+        {$whereYear}
+          AND LOWER(TRIM(COALESCE(p.estado_comercial, ''))) LIKE 'desist%'
+        GROUP BY UPPER({$motivoExpr})
+        ORDER BY total DESC
+      ");
     }
 
     json($resp);
@@ -1124,10 +1157,37 @@ class ReporteTickets
     $themeEsc = $db->real_escape_string($typeConfig['theme']);
     $themeCond = "UPPER(TRIM(COALESCE(t.tema_ayuda, ''))) COLLATE utf8mb4_unicode_520_ci = '" .
       $themeEsc . "' COLLATE utf8mb4_unicode_520_ci";
+    // Funcionario elegido: todo el reporte (embudo, conversión, producción, por estado) es solo de esa persona.
+    $idEmp = trim((string) param('id_empleado', ''));
+    $empCond = $idEmp !== ''
+      ? " AND t.id_empleado COLLATE utf8mb4_unicode_520_ci = '" . $db->real_escape_string($idEmp) . "' COLLATE utf8mb4_unicode_520_ci"
+      : '';
+    $themeCond .= $empCond;
+
+    // Tarea -> estudio por tres vínculos (el estudio apunta a la tarea, la tarea apunta al estudio,
+    // o el mismo número de solicitud). UNION quita los pares repetidos y los conteos son por
+    // COUNT(DISTINCT t._ID), así que una tarea con el mismo estudio por dos vínculos cuenta una vez.
+    $paresEstudio = [
+      "SELECT CAST(TRIM(e0.id_ticket) AS CHAR) AS tid, e0._ID AS eid FROM " . $estudios . " e0
+        WHERE NULLIF(TRIM(COALESCE(e0.id_ticket, '')), '') IS NOT NULL",
+    ];
+    if (self::hasColumn($db, $tickets, 'id_estudio_aseguradora')) {
+      $paresEstudio[] = "SELECT CAST(t0._ID AS CHAR) AS tid, e0._ID AS eid FROM " . $tickets . " t0
+        JOIN " . $estudios . " e0 ON BINARY TRIM(t0.id_estudio_aseguradora) = BINARY CAST(e0._ID AS CHAR)
+        WHERE NULLIF(TRIM(COALESCE(t0.id_estudio_aseguradora, '')), '') IS NOT NULL";
+    }
+    if (self::hasColumn($db, $tickets, 'numero_solicitud') && self::hasColumn($db, $estudios, 'num_solicitud')) {
+      $paresEstudio[] = "SELECT CAST(t0._ID AS CHAR) AS tid, e0._ID AS eid FROM " . $tickets . " t0
+        JOIN " . $estudios . " e0 ON BINARY TRIM(t0.numero_solicitud) = BINARY TRIM(e0.num_solicitud)
+        WHERE NULLIF(TRIM(COALESCE(t0.numero_solicitud, '')), '') IS NOT NULL
+          AND NULLIF(TRIM(COALESCE(e0.num_solicitud, '')), '') IS NOT NULL
+          AND TRIM(t0.numero_solicitud) NOT IN ('0', 'N/A', 'NA', '-')";
+    }
     $joinStudy = "
+      LEFT JOIN (" . implode(' UNION ', $paresEstudio) . ") te
+        ON BINARY te.tid = BINARY CAST(t._ID AS CHAR)
       LEFT JOIN " . $estudios . " e
-        ON NULLIF(TRIM(COALESCE(e.id_ticket, '')), '') IS NOT NULL
-       AND BINARY TRIM(e.id_ticket) = BINARY CAST(t._ID AS CHAR)
+        ON e._ID = te.eid
     ";
     $joinContract = "
       LEFT JOIN " . $contratos . " c
@@ -1417,6 +1477,8 @@ class ReporteTickets
         'month_from' => $monthFrom,
         'month_to' => $monthTo,
         'tipo' => $tipo,
+        'id_empleado' => $idEmp !== '' ? $idEmp : null,
+        'vinculo_estudio' => count($paresEstudio),
       ],
     ]);
   }
@@ -1424,332 +1486,5 @@ class ReporteTickets
   public static function conversion()
   {
     self::conversionComercialV2();
-    return;
-
-    $db = db();
-    $year = (int) param('year', date('Y'));
-    $monthParam = param('month', null);
-    $monthFrom = param('month_from', null);
-    $monthTo = param('month_to', null);
-
-    if ($monthParam !== null && $monthParam !== '' && (int) $monthParam > 0) {
-      $month = max(1, min(12, (int) $monthParam));
-    } else {
-      $month = null;
-    }
-    if ($monthFrom !== null && $monthFrom !== '' && (int) $monthFrom > 0) {
-      $monthFrom = max(1, min(12, (int) $monthFrom));
-    } else {
-      $monthFrom = null;
-    }
-    if ($monthTo !== null && $monthTo !== '' && (int) $monthTo > 0) {
-      $monthTo = max(1, min(12, (int) $monthTo));
-    } else {
-      $monthTo = null;
-    }
-    if ($monthFrom !== null && $monthTo !== null && $monthFrom > $monthTo) {
-      $tmp = $monthFrom;
-      $monthFrom = $monthTo;
-      $monthTo = $tmp;
-    }
-    if ($monthFrom !== null && $monthTo !== null) {
-      $month = null;
-    }
-
-    $tableTickets = DB_PREFIX . 'jet_cct_tickets';
-    $tableEstudios = DB_PREFIX . 'jet_cct_estudios_aseguradoras';
-    $tableContratos = DB_PREFIX . 'jet_cct_contratos_arrendamiento';
-    $tableFuncionarios = DB_PREFIX . 'jet_cct_funcionarios';
-    $refFecha = self::buildDateExprSql("t.`fecha`");
-    $refFechaEntrega = self::buildDateExprSql("c.`fecha_entrega`");
-    $joinEstudio = "
-      LEFT JOIN {$tableEstudios} e
-        ON (
-          NULLIF(TRIM(COALESCE(e.id_ticket, '')), '') IS NOT NULL
-          AND CAST(e.id_ticket AS CHAR) = CAST(t._ID AS CHAR)
-        )
-        OR (
-          NULLIF(TRIM(COALESCE(t.id_estudio_aseguradora, '')), '') IS NOT NULL
-          AND CAST(t.id_estudio_aseguradora AS CHAR) = CAST(e._ID AS CHAR)
-        )
-        OR (
-          NULLIF(TRIM(COALESCE(t.numero_solicitud, '')), '') IS NOT NULL
-          AND NULLIF(TRIM(COALESCE(e.num_solicitud, '')), '') IS NOT NULL
-          AND TRIM(CAST(t.numero_solicitud AS CHAR)) COLLATE utf8mb4_unicode_520_ci =
-              TRIM(CAST(e.num_solicitud AS CHAR)) COLLATE utf8mb4_unicode_520_ci
-        )
-    ";
-    $joinContrato = "
-      LEFT JOIN {$tableContratos} c
-        ON NULLIF(TRIM(COALESCE(e.id_contrato_mandato_arrendamiento, '')), '') IS NOT NULL
-        AND CAST(e.id_contrato_mandato_arrendamiento AS CHAR) = CAST(c._ID AS CHAR)
-    ";
-    $joinFuncionario = "
-      LEFT JOIN {$tableFuncionarios} f
-        ON f.id_empleado COLLATE utf8mb4_unicode_520_ci =
-           t.id_empleado COLLATE utf8mb4_unicode_520_ci
-    ";
-    $temaArriendoCond = "UPPER(TRIM(COALESCE(t.tema_ayuda, ''))) COLLATE utf8mb4_unicode_520_ci = 'ARRIENDO' COLLATE utf8mb4_unicode_520_ci";
-    $ticketPeriodFilters = [
-      "{$refFecha} IS NOT NULL",
-      "YEAR({$refFecha}) = {$year}",
-    ];
-    $deliveryPeriodFilters = [
-      "{$refFechaEntrega} IS NOT NULL",
-      "YEAR({$refFechaEntrega}) = {$year}",
-    ];
-    if ($monthFrom !== null && $monthTo !== null) {
-      $ticketPeriodFilters[] = "MONTH({$refFecha}) BETWEEN {$monthFrom} AND {$monthTo}";
-      $deliveryPeriodFilters[] = "MONTH({$refFechaEntrega}) BETWEEN {$monthFrom} AND {$monthTo}";
-    } elseif ($month !== null) {
-      $ticketPeriodFilters[] = "MONTH({$refFecha}) = {$month}";
-      $deliveryPeriodFilters[] = "MONTH({$refFechaEntrega}) = {$month}";
-    }
-    $ticketPeriodCond = "(" . implode(' AND ', $ticketPeriodFilters) . ")";
-    $deliveryPeriodCond = "(" . implode(' AND ', $deliveryPeriodFilters) . ")";
-    $where = "WHERE {$temaArriendoCond} AND ({$ticketPeriodCond} OR {$deliveryPeriodCond})";
-    $entregadoCond = "(
-      c._ID IS NOT NULL
-      AND (
-        (c.fecha_entrega IS NOT NULL AND c.fecha_entrega > 0)
-        OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%vigente%'
-        OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%entregado%'
-      )
-    )";
-    $entregadoMismoPeriodoCond = "({$ticketPeriodCond} AND {$deliveryPeriodCond} AND {$entregadoCond})";
-    $entregadoMismoMesCond = "(
-      {$entregadoCond}
-      AND {$refFechaEntrega} IS NOT NULL
-      AND YEAR({$refFechaEntrega}) = YEAR({$refFecha})
-      AND MONTH({$refFechaEntrega}) = MONTH({$refFecha})
-    )";
-    $estadoTicketExpr = "LOWER(TRIM(COALESCE(t.estado, '')))";
-    $enProcesoCond = "{$estadoTicketExpr} IN ('en proceso', 'proceso')";
-    $cerradoCond = "{$estadoTicketExpr} = 'cerrado'";
-    $postergadoCond = "{$estadoTicketExpr} = 'postergado'";
-    $estadoComercialExpr = "COALESCE(NULLIF(TRIM(t.estado_comercial), ''), 'Sin estado')";
-    $estadoComercialKey = "UPPER(TRIM(COALESCE(t.estado_comercial, 'Sin estado')))";
-    $funcExpr = "COALESCE(NULLIF(f.nombre, ''), NULLIF(t.nombre_empleado, ''), NULLIF(t.id_empleado, ''), 'Sin funcionario')";
-    $funcKey = "UPPER(TRIM(COALESCE(NULLIF(t.id_empleado, ''), NULLIF(t.nombre_empleado, ''), 'Sin funcionario')))";
-
-    $q = function ($sql) use ($db) {
-      $res = $db->query($sql);
-      if (!$res) {
-        json(["error" => true, "detail" => $db->error, "query" => $sql], 500);
-      }
-      return fetch_all_assoc($res);
-    };
-
-    $sqlTotales = "
-      SELECT
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} THEN t._ID ELSE NULL END) AS total_tickets,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND e._ID IS NOT NULL THEN t._ID ELSE NULL END) AS tickets_con_estudio,
-        COUNT(DISTINCT CASE WHEN {$entregadoMismoPeriodoCond} THEN c._ID ELSE NULL END) AS entregados,
-        COUNT(DISTINCT CASE WHEN {$deliveryPeriodCond} AND {$entregadoCond} THEN c._ID ELSE NULL END) AS entregados_reales,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND {$enProcesoCond} THEN t._ID ELSE NULL END) AS en_proceso,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND {$cerradoCond} THEN t._ID ELSE NULL END) AS cerrados,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND {$postergadoCond} THEN t._ID ELSE NULL END) AS postergados
-      FROM {$tableTickets} t
-      {$joinEstudio}
-      {$joinContrato}
-      {$where}
-    ";
-
-    $sqlMensual = "
-      SELECT
-        month,
-        SUM(total_tickets) AS total_tickets,
-        SUM(tickets_con_estudio) AS tickets_con_estudio,
-        SUM(entregados) AS entregados,
-        SUM(entregados_reales) AS entregados_reales,
-        SUM(en_proceso) AS en_proceso,
-        SUM(cerrados) AS cerrados,
-        SUM(postergados) AS postergados
-      FROM (
-        SELECT
-          MONTH({$refFecha}) AS month,
-          COUNT(DISTINCT t._ID) AS total_tickets,
-          COUNT(DISTINCT CASE WHEN e._ID IS NOT NULL THEN t._ID ELSE NULL END) AS tickets_con_estudio,
-          COUNT(DISTINCT CASE WHEN {$entregadoMismoMesCond} THEN c._ID ELSE NULL END) AS entregados,
-          0 AS entregados_reales,
-          COUNT(DISTINCT CASE WHEN {$enProcesoCond} THEN t._ID ELSE NULL END) AS en_proceso,
-          COUNT(DISTINCT CASE WHEN {$cerradoCond} THEN t._ID ELSE NULL END) AS cerrados,
-          COUNT(DISTINCT CASE WHEN {$postergadoCond} THEN t._ID ELSE NULL END) AS postergados
-        FROM {$tableTickets} t
-        {$joinEstudio}
-        {$joinContrato}
-        WHERE {$temaArriendoCond} AND {$ticketPeriodCond}
-        GROUP BY month
-        UNION ALL
-        SELECT
-          MONTH({$refFechaEntrega}) AS month,
-          0 AS total_tickets,
-          0 AS tickets_con_estudio,
-          0 AS entregados,
-          COUNT(DISTINCT c._ID) AS entregados_reales,
-          0 AS en_proceso,
-          0 AS cerrados,
-          0 AS postergados
-        FROM {$tableTickets} t
-        {$joinEstudio}
-        {$joinContrato}
-        WHERE {$temaArriendoCond} AND {$deliveryPeriodCond} AND {$entregadoCond}
-        GROUP BY month
-      ) x
-      GROUP BY month
-      ORDER BY month ASC
-    ";
-
-    $sqlFuncionario = "
-      SELECT
-        MIN({$funcExpr}) AS funcionario,
-        MIN(COALESCE(NULLIF(t.id_empleado, ''), 'Sin asignar')) AS id_empleado,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} THEN t._ID ELSE NULL END) AS total_tickets,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND e._ID IS NOT NULL THEN t._ID ELSE NULL END) AS tickets_con_estudio,
-        COUNT(DISTINCT CASE WHEN {$entregadoMismoPeriodoCond} THEN c._ID ELSE NULL END) AS entregados,
-        COUNT(DISTINCT CASE WHEN {$deliveryPeriodCond} AND {$entregadoCond} THEN c._ID ELSE NULL END) AS entregados_reales,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND {$enProcesoCond} THEN t._ID ELSE NULL END) AS en_proceso,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND {$cerradoCond} THEN t._ID ELSE NULL END) AS cerrados,
-        COUNT(DISTINCT CASE WHEN {$ticketPeriodCond} AND {$postergadoCond} THEN t._ID ELSE NULL END) AS postergados
-      FROM {$tableTickets} t
-      {$joinEstudio}
-      {$joinContrato}
-      {$joinFuncionario}
-      {$where}
-      GROUP BY {$funcKey}
-      ORDER BY entregados DESC, tickets_con_estudio DESC, total_tickets DESC
-    ";
-
-    $sqlEstadoComercial = "
-      SELECT
-        MIN({$estadoComercialExpr}) AS categoria,
-        COUNT(DISTINCT t._ID) AS total_tickets,
-        COUNT(DISTINCT CASE WHEN e._ID IS NOT NULL THEN t._ID ELSE NULL END) AS tickets_con_estudio,
-        COUNT(DISTINCT CASE WHEN {$entregadoMismoPeriodoCond} THEN c._ID ELSE NULL END) AS entregados,
-        COUNT(DISTINCT CASE WHEN {$enProcesoCond} THEN t._ID ELSE NULL END) AS en_proceso,
-        COUNT(DISTINCT CASE WHEN {$cerradoCond} THEN t._ID ELSE NULL END) AS cerrados,
-        COUNT(DISTINCT CASE WHEN {$postergadoCond} THEN t._ID ELSE NULL END) AS postergados
-      FROM {$tableTickets} t
-      {$joinEstudio}
-      {$joinContrato}
-      WHERE {$temaArriendoCond} AND {$ticketPeriodCond}
-      GROUP BY {$estadoComercialKey}
-      ORDER BY total_tickets DESC, categoria ASC
-    ";
-
-    $sqlFuncionarioEstadoComercial = "
-      SELECT
-        MIN({$funcExpr}) AS funcionario,
-        MIN(COALESCE(NULLIF(t.id_empleado, ''), 'Sin asignar')) AS id_empleado,
-        MIN({$estadoComercialExpr}) AS categoria,
-        COUNT(DISTINCT t._ID) AS total_tickets,
-        COUNT(DISTINCT CASE WHEN e._ID IS NOT NULL THEN t._ID ELSE NULL END) AS tickets_con_estudio,
-        COUNT(DISTINCT CASE WHEN {$entregadoMismoPeriodoCond} THEN c._ID ELSE NULL END) AS entregados,
-        COUNT(DISTINCT CASE WHEN {$enProcesoCond} THEN t._ID ELSE NULL END) AS en_proceso,
-        COUNT(DISTINCT CASE WHEN {$cerradoCond} THEN t._ID ELSE NULL END) AS cerrados,
-        COUNT(DISTINCT CASE WHEN {$postergadoCond} THEN t._ID ELSE NULL END) AS postergados
-      FROM {$tableTickets} t
-      {$joinEstudio}
-      {$joinContrato}
-      {$joinFuncionario}
-      WHERE {$temaArriendoCond} AND {$ticketPeriodCond}
-      GROUP BY {$funcKey}, {$estadoComercialKey}
-      ORDER BY funcionario ASC, total_tickets DESC, categoria ASC
-    ";
-
-    $sqlDetalle = "
-      SELECT
-        t._ID AS ticket_id,
-        t.id_ticket,
-        t.numero_solicitud,
-        t.fecha,
-        t.id_empleado,
-        t.estado,
-        t.estado_comercial,
-        {$funcExpr} AS funcionario,
-        e._ID AS estudio_id,
-        e.num_solicitud,
-        e.id_contrato_mandato_arrendamiento,
-        e.estado AS estado_estudio,
-        e.estado_contrato,
-        c._ID AS contrato_id,
-        c.estado AS estado_contrato_real,
-        c.fecha_entrega
-      FROM {$tableTickets} t
-      {$joinEstudio}
-      {$joinContrato}
-      {$joinFuncionario}
-      {$where}
-      ORDER BY {$refFecha} DESC
-      LIMIT 5000
-    ";
-
-    $addRate = function ($row) {
-      $totalTickets = (int) ($row['total_tickets'] ?? 0);
-      $base = (int) ($row['tickets_con_estudio'] ?? 0);
-      $entregados = (int) ($row['entregados'] ?? 0);
-      $entregadosReales = (int) ($row['entregados_reales'] ?? 0);
-      $enProceso = (int) ($row['en_proceso'] ?? 0);
-      $cerrados = (int) ($row['cerrados'] ?? 0);
-      $postergados = (int) ($row['postergados'] ?? 0);
-      $row['total_tickets'] = $totalTickets;
-      $row['tickets_con_estudio'] = $base;
-      $row['entregados'] = $entregados;
-      $row['entregados_reales'] = $entregadosReales;
-      $row['en_proceso'] = $enProceso;
-      $row['cerrados'] = $cerrados;
-      $row['postergados'] = $postergados;
-      $row['no_entregados'] = max($base - $entregados, 0);
-      $row['sin_estudio'] = max($totalTickets - $base, 0);
-      $row['tasa_estudio'] = $totalTickets > 0 ? round(($base / $totalTickets) * 100, 2) : 0;
-      $row['tasa_conversion'] = $totalTickets > 0 ? round(($entregados / $totalTickets) * 100, 2) : 0;
-      $row['tasa_conversion_real'] = $totalTickets > 0 ? round(($entregadosReales / $totalTickets) * 100, 2) : 0;
-      $row['tasa_entrega_estudio'] = $base > 0 ? round(($entregados / $base) * 100, 2) : 0;
-      return $row;
-    };
-
-    $totalesRows = $q($sqlTotales);
-    $totales = $addRate($totalesRows[0] ?? ["total_tickets" => 0, "tickets_con_estudio" => 0, "entregados" => 0, "entregados_reales" => 0]);
-    $serieMensual = array_map($addRate, $q($sqlMensual));
-    $porFuncionario = array_map($addRate, $q($sqlFuncionario));
-    $funcionarioBaseMap = [];
-    foreach ($porFuncionario as $row) {
-      $key = (string)($row['id_empleado'] ?? '') . '|' . (string)($row['funcionario'] ?? '');
-      $funcionarioBaseMap[$key] = (int)($row['total_tickets'] ?? 0);
-    }
-    $estadoBase = max((int)($totales['total_tickets'] ?? 0), 0);
-    $porEstadoComercial = array_map(function ($row) use ($addRate, $estadoBase) {
-      $row = $addRate($row);
-      $row['participacion'] = $estadoBase > 0
-        ? round(((int)$row['total_tickets'] / $estadoBase) * 100, 2)
-        : 0;
-      return $row;
-    }, $q($sqlEstadoComercial));
-    $porFuncionarioEstadoComercial = array_map(function ($row) use ($addRate, $funcionarioBaseMap) {
-      $row = $addRate($row);
-      $key = (string)($row['id_empleado'] ?? '') . '|' . (string)($row['funcionario'] ?? '');
-      $funcionarioBase = (int)($funcionarioBaseMap[$key] ?? 0);
-      $row['participacion_funcionario'] = $funcionarioBase > 0
-        ? round(((int)$row['total_tickets'] / $funcionarioBase) * 100, 2)
-        : 0;
-      return $row;
-    }, $q($sqlFuncionarioEstadoComercial));
-
-    json([
-      "success" => true,
-      "year" => $year,
-      "totales" => $totales,
-      "serie_mensual" => $serieMensual,
-      "por_funcionario" => $porFuncionario,
-      "por_estado_comercial" => $porEstadoComercial,
-      "por_funcionario_estado_comercial" => $porFuncionarioEstadoComercial,
-      "detalle" => $q($sqlDetalle),
-      "filters" => [
-        "year" => $year,
-        "month" => $month,
-        "month_from" => $monthFrom,
-        "month_to" => $monthTo,
-      ],
-    ]);
   }
 }

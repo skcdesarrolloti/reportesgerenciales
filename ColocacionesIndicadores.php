@@ -102,6 +102,9 @@ class ColocacionesIndicadores
         'desistidos' => (int) ($f['desistidos'] ?? 0),
         'con_aprobado' => (int) ($f['con_aprobado'] ?? 0),
         'colocadas' => (int) ($f['colocadas'] ?? 0),
+        // Colocadas que ademas tienen estudio aprobado: base de «aprobadas que se colocan»
+        // (una tarea puede colocarse sin estudio aprobado registrado; esa no entra en la tasa).
+        'colocadas_aprobado' => (int) ($f['colocadas_aprobado'] ?? 0),
         'canon' => round((float) ($f['canon'] ?? 0)),
         'ingreso' => round((float) ($f['ingreso'] ?? 0)),
         'tarea_sum' => (int) ($f['tarea_sum'] ?? 0),
@@ -285,6 +288,7 @@ class ColocacionesIndicadores
                COUNT(*) AS tareas, SUM(y.estudios > 0) AS con_estudio, SUM(y.estudios) AS estudios,
                SUM(y.aprobados) AS aprobados, SUM(y.rechazados) AS rechazados, SUM(y.aplazados) AS aplazados,
                SUM(y.desistidos) AS desistidos, SUM(y.aprobados > 0) AS con_aprobado, SUM(y.colocada) AS colocadas,
+               SUM(y.colocada > 0 AND y.aprobados > 0) AS colocadas_aprobado,
                SUM(y.canon) AS canon, SUM(y.ingreso) AS ingreso,
                SUM(CASE WHEN y.dias BETWEEN 0 AND 365 THEN y.dias ELSE 0 END) AS tarea_sum,
                SUM(CASE WHEN y.dias BETWEEN 0 AND 365 THEN 1 ELSE 0 END) AS tarea_n
