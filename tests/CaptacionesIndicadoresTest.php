@@ -17,7 +17,7 @@ check('vacio es arriendo', 'arriendo', CaptacionesIndicadores::negocio(''));
 $c = CaptacionesIndicadores::armarCaptaciones([
   ['year' => '2026', 'month' => '3', 'funcionario_id' => ' 5 ', 'negocio' => 'Venta', 'total' => '2', 'canon' => null, 'venta' => '700000000.00'],
 ], ['5' => 'Ana']);
-check('captacion', ['year' => 2026, 'month' => 3, 'funcionario_id' => '5', 'funcionario' => 'Ana', 'negocio' => 'venta', 'total' => 2, 'canon' => 0.0, 'venta' => 700000000.0, 'colocables' => 0, 'maduras' => 0, 'en_plazo_col' => 0, 'colocadas' => 0, 'pedido_sum' => 0.0, 'logrado_sum' => 0.0, 'precio_n' => 0], $c[0]);
+check('captacion', ['year' => 2026, 'month' => 3, 'funcionario_id' => '5', 'funcionario' => 'Ana', 'negocio' => 'venta', 'total' => 2, 'canon' => 0.0, 'venta' => 700000000.0, 'colocables' => 0, 'maduras' => 0, 'en_plazo_col' => 0, 'colocadas' => 0, 'pedido_sum' => 0.0, 'logrado_sum' => 0.0, 'precio_n' => 0, 'vendibles' => 0, 'vendidas' => 0, 'dias_venta_sum' => 0], $c[0]);
 
 $col = CaptacionesIndicadores::armarCaptaciones([
   ['year' => '2026', 'month' => '4', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'total' => '5', 'canon' => '9000000', 'venta' => null, 'colocables' => '5', 'maduras' => '4', 'en_plazo_col' => '2', 'colocadas' => '3', 'pedido_sum' => '6000000', 'logrado_sum' => '5700000', 'precio_n' => '3'],
@@ -48,6 +48,19 @@ $k11 = $m['2026|11|7|Arriendo'];
 check('reciente no es madura', [1, 0, 0, 1], [$k11['colocables'], $k11['maduras'], $k11['en_plazo_col'], $k11['colocadas']]);
 $sum = CaptacionesIndicadores::sumarColocacion([['year' => '2026', 'month' => '3', 'funcionario_id' => '7', 'negocio' => 'Arriendo', 'total' => '3']], $m);
 check('sumar colocacion', 2, $sum[0]['colocadas']);
+
+// Venta de lo captado: el caso real (codigo 95470 publicado el 23-jun-2026, vendido el 31-ago-2026).
+$v = CaptacionesIndicadores::ventaCaptaciones([
+  ['codigo' => '95470', 'fecha' => '2026-06-23', 'funcionario_id' => '8', 'negocio' => 'Venta'],
+  ['codigo' => '91521', 'fecha' => '2026-06-02', 'funcionario_id' => '8', 'negocio' => 'Venta'],
+  ['codigo' => 'X-1', 'fecha' => '2026-06-10', 'funcionario_id' => '8', 'negocio' => 'Venta'],
+], [
+  ['id_inmueble' => ' 95470 ', 'fecha' => '2026-08-31'],
+  ['id_inmueble' => 'x-1', 'fecha' => '2026-01-05'],
+]);
+check('venta de lo captado', ['vendibles' => 3, 'vendidas' => 1, 'dias_venta_sum' => 69], $v['2026|6|8|Venta']);
+$sv = CaptacionesIndicadores::sumarColocacion([['year' => 2026, 'month' => 6, 'funcionario_id' => '8', 'negocio' => 'Venta', 'total' => 3]], $v);
+check('sumar venta', [3, 1], [$sv[0]['vendibles'], $sv[0]['vendidas']]);
 
 if (strpos(CaptacionesIndicadores::expresionPrecio('i.`precio_venta`'), "'\$'") === false) { fwrite(STDERR, "FALLA precio sin \$\n"); exit(1); }
 echo "OK CaptacionesIndicadoresTest\n";

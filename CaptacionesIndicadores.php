@@ -15,6 +15,11 @@
 //   logrado_sum / precio_n = canon captado frente al canon del primer contrato.
 //   El contrato se cruza como en ColocacionesIndicadores (id_inmueble_data =
 //   _ID del inmueble o id_inmueble = codigo), en PHP: colocacionCaptaciones.
+// venta de lo captado (captaciones de venta o arriendo/venta): vendibles = esas
+//   captaciones; vendidas = con una venta registrada en jet_cct_inmuebles_vendidos
+//   (id_inmueble = codigo) desde la fecha de captacion; dias_venta_sum = dias de
+//   captacion a venta. Es la misma tabla que ejecuta el presupuesto de ventas, y
+//   tiene ventas desde el 31-ago-2026: lo vendido antes no aparece. En PHP: ventaCaptaciones.
 // El canon captado no suma si pasa de CANON_MAXIMO (error de digitacion), ni el precio de
 // venta si queda fuera de VENTA_MINIMO..VENTA_MAXIMO.
 
@@ -28,6 +33,7 @@ class CaptacionesIndicadores
   const TABLA_TAREAS = 'wp_jet_cct_tickets';
   const DIAS_ESTANDAR = 30;
   const TABLA_CONTRATOS = 'wp_jet_cct_contratos_arrendamiento';
+  const TABLA_VENDIDOS = 'wp_jet_cct_inmuebles_vendidos';
   const DIAS_COLOCACION = 60;
   // Canon mayor a esto es un error de digitacion (p. ej. un precio de venta).
   const CANON_MAXIMO = 50000000;
@@ -106,6 +112,9 @@ class CaptacionesIndicadores
         'pedido_sum' => round((float) ($f['pedido_sum'] ?? 0)),
         'logrado_sum' => round((float) ($f['logrado_sum'] ?? 0)),
         'precio_n' => (int) ($f['precio_n'] ?? 0),
+        'vendibles' => (int) ($f['vendibles'] ?? 0),
+        'vendidas' => (int) ($f['vendidas'] ?? 0),
+        'dias_venta_sum' => (int) ($f['dias_venta_sum'] ?? 0),
       ];
     }
     return $out;
@@ -177,6 +186,40 @@ class CaptacionesIndicadores
           $s['logrado_sum'] += $logrado;
           $s['precio_n']++;
         }
+      }
+      $out[$clave] = $s;
+    }
+    return $out;
+  }
+
+  /**
+   * Cruza captaciones de venta con su primera venta registrada desde la fecha de
+   * captacion (id_inmueble de la venta = codigo del inmueble). Devuelve sumas por
+   * "year|month|funcionario|negocio": vendibles, vendidas y dias_venta_sum.
+   * $caps: [codigo, fecha, funcionario_id, negocio]; $ventas: [id_inmueble, fecha].
+   */
+  public static function ventaCaptaciones(array $caps, array $ventas): array
+  {
+    $porCodigo = [];
+    foreach ($ventas as $v) {
+      $cod = strtolower(trim((string) ($v['id_inmueble'] ?? '')));
+      $fecha = (string) ($v['fecha'] ?? '');
+      if ($cod !== '' && $fecha !== '') $porCodigo[$cod][] = $fecha;
+    }
+    $out = [];
+    foreach ($caps as $k) {
+      $fecha = (string) ($k['fecha'] ?? '');
+      if ($fecha === '') continue;
+      $primera = null;
+      foreach ($porCodigo[strtolower(trim((string) ($k['codigo'] ?? '')))] ?? [] as $f) {
+        if ($f >= $fecha && ($primera === null || $f < $primera)) $primera = $f;
+      }
+      $clave = (int) substr($fecha, 0, 4) . '|' . (int) substr($fecha, 5, 2) . '|' . trim((string) ($k['funcionario_id'] ?? '')) . '|' . (string) ($k['negocio'] ?? '');
+      $s = $out[$clave] ?? ['vendibles' => 0, 'vendidas' => 0, 'dias_venta_sum' => 0];
+      $s['vendibles']++;
+      if ($primera !== null) {
+        $s['vendidas']++;
+        $s['dias_venta_sum'] += (int) round((strtotime($primera) - strtotime($fecha)) / 86400);
       }
       $out[$clave] = $s;
     }
@@ -302,6 +345,27 @@ class CaptacionesIndicadores
         WHERE z.entrega >= '2022-01-01'
       ");
       $captaciones = self::sumarColocacion($captaciones, self::colocacionCaptaciones($porColocar, $contratos, date('Y-m-d')));
+    }
+
+    // Venta de lo captado: captaciones de venta frente a las ventas registradas (mismo cruce, en PHP).
+    $cv = self::columnas($db, self::TABLA_VENDIDOS);
+    if ($tieneI('codigo') && in_array('id_inmueble', $cv, true) && in_array('fecha', $cv, true)) {
+      $porVender = self::filas($db, "
+        SELECT y.* FROM (
+          SELECT TRIM(COALESCE(i.`codigo`, '')) AS codigo, DATE({$fechaI}) AS fecha, {$func} AS funcionario_id, {$negocio} AS negocio
+          FROM `" . self::TABLA_INMUEBLES . "` i
+          WHERE UPPER({$negocio}) LIKE '%VENTA%' {$nueva}
+        ) y
+        WHERE y.fecha >= '2022-01-01'
+      ");
+      $ventas = self::filas($db, "
+        SELECT z.* FROM (
+          SELECT TRIM(COALESCE(v.`id_inmueble`, '')) AS id_inmueble, DATE(" . self::expresionFecha("v.`fecha`") . ") AS fecha
+          FROM `" . self::TABLA_VENDIDOS . "` v
+        ) z
+        WHERE z.fecha IS NOT NULL
+      ");
+      $captaciones = self::sumarColocacion($captaciones, self::ventaCaptaciones($porVender, $ventas));
     }
 
     // Tarea -> inmueble desde todas las fuentes (VinculoTareaInmueble). El cruce se hace en PHP.
