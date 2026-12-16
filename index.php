@@ -3,6 +3,9 @@
 ini_set('display_startup_errors', 1);
 ini_set('display_errors', 1);
 error_reporting(E_ALL);
+// El hosting corre en UTC: sin esto, desde las 7 p. m. de Colombia date() ya da el día siguiente
+// (cortes «mismo día del año anterior», mes en curso, caché por periodo).
+date_default_timezone_set('America/Bogota');
 header('Content-Type: application/json; charset=utf-8');
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Others-Apps-Key, X-Reportes-Shared-Key");
