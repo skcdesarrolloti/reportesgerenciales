@@ -11,6 +11,7 @@ Thumbs.db
 # Respaldos de CompletarTicketInmuebles.php
 completar-ticket-inmuebles-*.csv
 corregir-medio-captacion-*.csv
+corregir-barrio-contratos-*.csv
 
 # Caché de respuestas de reportes lentos (RespuestaCache.php)
 cache/
