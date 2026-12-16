@@ -210,6 +210,10 @@ switch ($route) {
     if ($method !== 'POST') method_not_allowed('POST');
     Presupuestos::updateMultipleMonths();
     break;
+  case 'presupuestos/vincular':
+    if ($method !== 'POST') method_not_allowed('POST');
+    Presupuestos::vincular();
+    break;
   case 'presupuestos/delete':
     if ($method !== 'POST') method_not_allowed('POST');
     Presupuestos::eliminar();

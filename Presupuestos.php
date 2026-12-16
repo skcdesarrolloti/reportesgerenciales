@@ -667,6 +667,89 @@ class Presupuestos
       ENDPOINT: presupuestos/id
       Recupera presupuesto anual consolidado
   ===================================================== */
+  /**
+   * Presupuestos del origen que chocan con uno que el destino ya tiene (mismo año, área, tipo y cantidad/valor).
+   * Filas: [year, area, tipo_presupuesto, tipo_valor]. Devuelve las claves "año · área · tipo (valor)" repetidas.
+   */
+  public static function conflictosVinculo(array $origen, array $destino)
+  {
+    $clave = static function ($r) {
+      $n = static function ($t) {
+        return mb_strtolower(trim(preg_replace('/\s+/', ' ', (string)$t)), 'UTF-8');
+      };
+      $valor = (($r['tipo_valor'] ?? '') === 'valor') ? 'valor' : 'cantidad';
+      return trim((string)($r['year'] ?? '')) . '|' . $n($r['area'] ?? '') . '|' . $n($r['tipo_presupuesto'] ?? '') . '|' . $valor;
+    };
+    $enDestino = [];
+    foreach ($destino as $r) $enDestino[$clave($r)] = true;
+    $choques = [];
+    foreach ($origen as $r) {
+      $k = $clave($r);
+      if (isset($enDestino[$k])) {
+        $choques[$k] = trim((string)($r['year'] ?? '')) . ' · ' . trim((string)($r['area'] ?? '')) . ' · ' . trim((string)($r['tipo_presupuesto'] ?? '')) . ' (' . ((($r['tipo_valor'] ?? '') === 'valor') ? 'valor' : 'cantidad') . ')';
+      }
+    }
+    return array_values($choques);
+  }
+
+  /* =====================================================
+      ENDPOINT: vincular (POST)
+      Pasa los presupuestos de un id que NO está en el catálogo de funcionarios (p. ej. «Nuevo asesor 1»,
+      cargado por gerencia antes de registrar a la persona) a un funcionario del catálogo.
+      Parámetros: id_origen, id_destino y, opcional, year (si no, todos los años del origen).
+      No mezcla: si el destino ya tiene el mismo presupuesto (año, área, tipo, cantidad/valor), no cambia nada.
+  ===================================================== */
+  public static function vincular()
+  {
+    $db = db();
+    $table = self::table();
+    $funcTable = DB_PREFIX . 'jet_cct_funcionarios';
+    $origen = trim((string)param('id_origen', ''));
+    $destino = trim((string)param('id_destino', ''));
+    $year = (int)param('year', 0);
+
+    if ($origen === '' || $destino === '' || $origen === $destino) {
+      json(["error" => true, "message" => "Faltan id_origen e id_destino (distintos)."], 400);
+    }
+    $o = $db->real_escape_string($origen);
+    $d = $db->real_escape_string($destino);
+
+    // El origen no puede ser un funcionario real: así nunca se mueven por error los presupuestos de una persona.
+    $res = $db->query("SELECT 1 FROM {$funcTable} WHERE TRIM(id_empleado) = '{$o}' LIMIT 1");
+    if ($res && $res->num_rows > 0) {
+      json(["error" => true, "message" => "El id {$origen} es de un funcionario del catálogo: solo se vinculan presupuestos de asesores sin registrar."], 409);
+    }
+    $res = $db->query("SELECT TRIM(nombre) AS nombre, id_sucursal FROM {$funcTable} WHERE TRIM(id_empleado) = '{$d}' LIMIT 1");
+    $fila = $res ? $res->fetch_assoc() : null;
+    if (!$fila) json(["error" => true, "message" => "El funcionario {$destino} no está en el catálogo. Regístrelo primero."], 404);
+    $nombre = (string)$fila['nombre'];
+
+    $whereYear = $year > 0 ? " AND year = '{$year}'" : "";
+    $leer = static function ($id) use ($db, $table, $whereYear) {
+      $res = $db->query("SELECT DISTINCT year, area, tipo_presupuesto, tipo_valor FROM {$table} WHERE TRIM(id_empleado) = '{$id}'{$whereYear}");
+      return $res ? $res->fetch_all(MYSQLI_ASSOC) : [];
+    };
+    $filasOrigen = $leer($o);
+    if (!$filasOrigen) json(["error" => true, "message" => "No hay presupuestos con el id {$origen}" . ($year > 0 ? " en {$year}" : "") . "."], 404);
+    $choques = self::conflictosVinculo($filasOrigen, $leer($d));
+    if ($choques) {
+      json(["error" => true, "message" => "{$nombre} ya tiene estos presupuestos; no se vinculó nada para no sumarlos dos veces.", "conflictos" => $choques], 409);
+    }
+
+    $n = $db->real_escape_string($nombre);
+    $ok = $db->query("UPDATE {$table} SET id_empleado = '{$d}', nombre_funcionario = '{$n}' WHERE TRIM(id_empleado) = '{$o}'{$whereYear}");
+    if (!$ok) json(["error" => true, "detail" => $db->error], 500);
+    $movidas = $db->affected_rows;
+    $years = array_unique(array_map(static function ($r) { return (int)$r['year']; }, $filasOrigen));
+    json([
+      "success" => true,
+      "filas" => $movidas,
+      "nombre" => $nombre,
+      "years" => array_values($years),
+      "resumen_actualizado" => self::refrescarAnual(...$years),
+    ]);
+  }
+
   public static function getById()
   {
     $db  = db();
