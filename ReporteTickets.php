@@ -1106,8 +1106,8 @@ class ReporteTickets
     $typeConfig = [
       'theme' => 'ARRIENDO',
       'label' => 'Arriendo',
-      'outcome_label' => 'Negocios con cierre registrado',
-      'production_label' => 'Cierres registrados en el período',
+      'outcome_label' => 'Tareas con cierre realizado (contrato entregado)',
+      'production_label' => 'Cierres realizados en el período',
       'production_has_date' => true,
       'quality_note' => '',
     ];
@@ -1207,7 +1207,12 @@ class ReporteTickets
     ";
     $joins = $joinStudy . $joinContract . $joinClosure;
 
+    // negocios_cerrados = la tarea tiene CUALQUIER registro en Cierres (incluye los que se cayeron).
+    // El CIERRE de la pantalla es el realizado (contrato entregado): tareas_cierre_realizado. Decisión de
+    // gerencia (dic. 2026): en 2026, 172 tareas con registro, 139 realizadas (= las 139 entregadas), 5 aprobadas, 28 caídas.
     $outcomeCond = 'z._ID IS NOT NULL';
+    $closureRealizedCond = "UPPER(TRIM(COALESCE(z.estado, ''))) = 'REALIZADA'";
+    $closureApprovedCond = "UPPER(TRIM(COALESCE(z.estado, ''))) = 'APROBADA'";
     $deliveredCond = "(
       c._ID IS NOT NULL
       AND (
@@ -1242,6 +1247,8 @@ class ReporteTickets
       COUNT(DISTINCT CASE WHEN " . $approvedCond . " AND " . $deliveredCond . " THEN t._ID END) AS aprobados_colocados,
       COUNT(DISTINCT CASE WHEN " . $approvedCond . " AND NOT " . $deliveredCond . " AND NOT " . $ticketClosedCond . " THEN t._ID END) AS aprobados_abiertos,
       COUNT(DISTINCT CASE WHEN " . $outcomeCond . " THEN t._ID END) AS negocios_cerrados,
+      COUNT(DISTINCT CASE WHEN " . $closureRealizedCond . " THEN t._ID END) AS tareas_cierre_realizado,
+      COUNT(DISTINCT CASE WHEN " . $closureApprovedCond . " AND NOT " . $closureRealizedCond . " THEN t._ID END) AS tareas_cierre_aprobado,
       COUNT(DISTINCT CASE WHEN " . $deliveredCond . " THEN t._ID END) AS entregados,
       COUNT(DISTINCT CASE WHEN " . $enProcesoCond . " THEN t._ID END) AS en_proceso,
       COUNT(DISTINCT CASE WHEN " . $ticketClosedCond . " THEN t._ID END) AS tickets_cerrados,
@@ -1350,6 +1357,8 @@ class ReporteTickets
       $row['cierres_registrados'] = (int) ($row['cierres_registrados'] ?? 0);
       $row['cierres_aprobados'] = (int) ($row['cierres_aprobados'] ?? 0);
       $row['cierres_realizados'] = (int) ($row['cierres_realizados'] ?? 0);
+      $row['tareas_cierre_realizado'] = (int) ($row['tareas_cierre_realizado'] ?? 0);
+      $row['tareas_cierre_aprobado'] = (int) ($row['tareas_cierre_aprobado'] ?? 0);
       $row['sin_estudio'] = max($total - $studies, 0);
       $row['no_convertidos'] = max($total - $results, 0);
       $row['no_entregados'] = max($studies - $delivered, 0);
