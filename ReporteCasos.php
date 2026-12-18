@@ -19,7 +19,8 @@ require_once __DIR__ . '/TicketsSla.php';
  * - Tiempo máximo de cada tema: el de vencimientos de tareas y casos (TicketsSla, overdue_after, días hábiles) es
  *   lo más que puede pasar un caso SIN GESTIÓN (el «Al día / Atrasado» del panel), no un plazo para cerrarlo.
  *   A tiempo = cerrado sin pasar nunca su tiempo máximo sin gestión; tarde = lo pasó en algún tramo; vencido =
- *   abierto y hoy lleva más de su tiempo máximo sin gestión; en plazo = abierto, al día y sin tramos tarde.
+ *   abierto y hoy lleva más de su tiempo máximo sin gestión ni modificación (como el panel: cuenta la última
+ *   modificación del caso); en plazo = abierto, al día y sin tramos tarde.
  */
 class ReporteCasos
 {
@@ -167,12 +168,21 @@ class ReporteCasos
     $ds = $cierre === null ? null : SkcColombiaBusinessCalendar::elapsedDays($creado, $cierre);
     $da = $estado === 'cerrado' ? null : SkcColombiaBusinessCalendar::elapsedDays($creado, $ahora);
 
-    // Tramos sin gestión: creación → gestiones → cierre (o hoy, si sigue abierto).
+    // Tramos sin gestión: creación → gestiones → cierre (o hoy, si sigue abierto). En los abiertos, la última
+    // modificación del caso también cuenta como gestión, como el «Al día / Atrasado» del panel (CaseUpdateStatus:
+    // días desde cct_modified); de los cerrados no hay registro de sus modificaciones intermedias.
     $sg = null;
     $ug = null;
     if ($fin !== null) {
-      $sg = self::tramoMasLargo(array_merge([$creado], $g, [$fin]));
-      if ($estado !== 'cerrado') $ug = SkcColombiaBusinessCalendar::elapsedDays(end($g) ?: $creado, $ahora);
+      $puntos = array_merge([$creado], $g);
+      if ($estado !== 'cerrado') {
+        $modificado = self::ts($row['fecha_actualizacion'] ?? null) ?? self::ts($row['cct_modified'] ?? null);
+        if ($modificado !== null && $modificado > $creado && $modificado <= $ahora) $puntos[] = $modificado;
+        sort($puntos);
+        $ug = SkcColombiaBusinessCalendar::elapsedDays(end($puntos), $ahora);
+      }
+      $puntos[] = $fin;
+      $sg = self::tramoMasLargo($puntos);
     }
 
     if ($estado === 'cerrado') {
