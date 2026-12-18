@@ -495,6 +495,11 @@ return [
     'parametros' => ['mode' => 'preventiva (por defecto) o correctiva'],
     'respuesta' => 'success, mode, year, totales, mensual, estados, tipos_cotizacion, envio, casos, calidad, filters',
   ],
+  'reportes/mantenimiento/gastos' => [
+    'descripcion' => 'Gasto del mantenimiento por mes y tipo (preventiva o correctiva): reportes administrativos del técnico de mantenimiento, pagados o no, como el costo-beneficio del panel inmobiliario. Se compara con la administración de las cotizaciones aprobadas.',
+    'parametros' => [],
+    'respuesta' => 'success, year, tecnico, tecnico_encontrado, mensual (month, tipo, registros, servicio, transporte, total, pagado, en_cobro, sin_cobrar), sin_fecha',
+  ],
   'reportes/competencias' => [
     'descripcion' => 'Competidores (otras inmobiliarias) registrados en precaptaciones o avisos: por competidor, barrio, categoría y destinación.',
     'parametros' => ['tipo' => 'precaptaciones (por defecto) o avisos'],
@@ -518,7 +523,7 @@ return [
   'reportes/servicios-publicos' => [
     'descripcion' => 'Informe de revisiones de servicios públicos (luz, agua, gas) de los inmuebles: totales, series y resultados por tipo de servicio.',
     'parametros' => ['resultado' => 'Resultado de la revisión', 'search' => 'Texto a buscar (también q)'],
-    'respuesta' => 'success, year, totales, serie_mensual, serie_anual, por_funcionario, por_sucursal, por_tipo_inmueble, por_tipo_negocio, por_destinacion, por_barrio, por_estrato, por_resultado_luz, por_resultado_agua, por_resultado_gas, resultados, recientes',
+    'respuesta' => 'success, year, totales, serie_mensual, serie_anual, por_funcionario, serie_gestion y por_funcionario_gestion (total, durante, al_dia, mora, critico, sin_resultado; cada revisión cuenta por su peor servicio), por_sucursal, por_tipo_inmueble, por_tipo_negocio, por_destinacion, por_barrio, por_estrato, por_resultado_luz, por_resultado_agua, por_resultado_gas, resultados, recientes',
   ],
   'reportes/avisos-en-fachada' => [
     'descripcion' => 'Avisos en fachada de inmuebles públicos: estado de retoque (ok, alerta, vencido) y de instalación de avisos nuevos (a tiempo, atrasado), por funcionario y tipo.',

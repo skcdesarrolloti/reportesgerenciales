@@ -200,6 +200,54 @@ class ReporteServiciosPublicos
       ORDER BY total DESC
     ");
 
+    // Gestión contractual (dic. 2026): cada revisión se clasifica por su peor servicio, como el panel inmobiliario
+    // (MaintenanceMetricsReport::publicServices): crítico > mora (30 o 60 días) > al día; sin ningún resultado = sin resultado.
+    // «Durante la ocupación» (columna tipo) es la que cuenta para el cumplimiento; las demás son antes de la entrega.
+    $resServicio = function ($s) {
+      return "LOWER(COALESCE(p.resultado_tiempo_{$s}, ''))";
+    };
+    $alguno = function ($cond) use ($resServicio) {
+      return '(' . implode(' OR ', array_map(function ($s) use ($cond, $resServicio) {
+        return str_replace('{r}', $resServicio($s), $cond);
+      }, ['luz', 'agua', 'gas'])) . ')';
+    };
+    $criticoExpr = $alguno("{r} LIKE '%critic%'");
+    $moraExpr = "(NOT {$criticoExpr} AND " . $alguno("({r} LIKE '%30%' OR {r} LIKE '%60%')") . ")";
+    $alDiaExpr = "(NOT {$criticoExpr} AND NOT " . $alguno("({r} LIKE '%30%' OR {r} LIKE '%60%')") . " AND " . $alguno("REPLACE({r}, ' ', '') LIKE '%aldia%'") . ")";
+    $sinResultadoExpr = "(" . implode(' AND ', array_map(function ($s) use ($resServicio) {
+      return "TRIM({$resServicio($s)}) = ''";
+    }, ['luz', 'agua', 'gas'])) . ")";
+    $duranteExpr = "LOWER(COALESCE(p.tipo, '')) LIKE '%durante%'";
+    $camposGestion = "
+        COUNT(*) AS total,
+        SUM(CASE WHEN {$duranteExpr} THEN 1 ELSE 0 END) AS durante,
+        SUM(CASE WHEN {$alDiaExpr} THEN 1 ELSE 0 END) AS al_dia,
+        SUM(CASE WHEN {$moraExpr} THEN 1 ELSE 0 END) AS mora,
+        SUM(CASE WHEN {$criticoExpr} THEN 1 ELSE 0 END) AS critico,
+        SUM(CASE WHEN {$sinResultadoExpr} THEN 1 ELSE 0 END) AS sin_resultado";
+
+    $serieGestion = $q("
+      SELECT MONTH(FROM_UNIXTIME(p.`{$dateCol}`)) AS month, {$camposGestion}
+      FROM {$table} p
+      {$joinContrato}
+      {$where}
+      GROUP BY month
+      ORDER BY month ASC
+    ");
+
+    $porFuncionarioGestion = $q("
+      SELECT
+        COALESCE(NULLIF(TRIM(p.id_empleado), ''), '') AS id_empleado,
+        MIN(COALESCE(f.nombre, '')) AS nombre,
+        {$camposGestion}
+      FROM {$table} p
+      {$joinContrato}
+      {$joinFunc}
+      {$where}
+      GROUP BY COALESCE(NULLIF(TRIM(p.id_empleado), ''), '')
+      ORDER BY total DESC
+    ");
+
     $porSucursal = $q("
       SELECT COALESCE(c.sucursal, p.sucursal, 'Sin sucursal') AS sucursal,
         COUNT(*) AS total
@@ -314,6 +362,8 @@ class ReporteServiciosPublicos
       "serie_mensual" => $serieMensual,
       "serie_anual" => $serieAnual,
       "por_funcionario" => $porFuncionario,
+      "serie_gestion" => $serieGestion,
+      "por_funcionario_gestion" => $porFuncionarioGestion,
       "por_sucursal" => $porSucursal,
       "por_tipo_inmueble" => $porTipoInmueble,
       "por_tipo_negocio" => $porTipoNegocio,

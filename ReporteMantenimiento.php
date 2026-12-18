@@ -173,6 +173,116 @@ class ReporteMantenimiento
     json(array_merge(['success' => true, 'mes_num' => $mes, 'year' => $year], self::resumirAdministracion($filas)));
   }
 
+  /** Técnico cuyos reportes administrativos son el gasto del mantenimiento (como el panel inmobiliario). */
+  const TECNICO_MANTENIMIENTO = 'Alvaro Florez De Oro';
+
+  private static function nameKey(string $name): string
+  {
+    $name = strtr(mb_strtolower($name, 'UTF-8'), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+    return trim((string) preg_replace('/\s+/u', ' ', $name));
+  }
+
+  /** Pesos enteros de una columna guardada como "30933" o "30933.00". */
+  private static function stored($value): int
+  {
+    return max(0, (int) round((float) (preg_replace('/[^\d.\-]/', '', (string) $value) ?? '')));
+  }
+
+  /** Valor del servicio según la categoría del reporte (igual que AdministrativeReportsService::serviceValue). */
+  private static function serviceValue(array $row): int
+  {
+    $values = [
+      'valor_mantenimiento' => self::stored($row['valor_mantenimiento'] ?? 0),
+      'valor_otro' => self::stored($row['valor_otro'] ?? 0),
+      'valor_revision' => self::stored($row['valor_revision'] ?? 0),
+    ];
+    $categoria = mb_strtolower((string) ($row['categoria'] ?? ''), 'UTF-8');
+    $columna = str_contains($categoria, 'mantenimiento') ? 'valor_mantenimiento'
+      : ((str_contains($categoria, 'otro') || str_contains($categoria, 'adicional')) ? 'valor_otro' : 'valor_revision');
+    if ($values[$columna] > 0) return $values[$columna];
+    foreach ($values as $v) {
+      if ($v > 0) return $v;
+    }
+    return 0;
+  }
+
+  /**
+   * GET reportes/mantenimiento/gastos?year=Y
+   * Gasto del mantenimiento: reportes administrativos del técnico de mantenimiento cuya categoría es una revisión
+   * preventiva o correctiva, por mes de su fecha (o de creación), pagados o no. Mismas reglas que el costo-beneficio
+   * del panel inmobiliario (MaintenanceCostBenefitReport, scope mantenimiento). El ingreso (administración de las
+   * cotizaciones aprobadas) sale de reportes/mantenimiento.
+   */
+  public static function gastos(): void
+  {
+    $db = db();
+    $year = max(2000, min(2100, (int) param('year', date('Y'))));
+    $tabla = DB_PREFIX . 'jet_cct_reportes_administrativos';
+    $existe = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($tabla) . "'");
+    $mensual = [];
+    for ($m = 1; $m <= 12; $m++) {
+      foreach (['preventiva', 'correctiva'] as $tipo) {
+        $mensual["{$m}|{$tipo}"] = ['month' => $m, 'tipo' => $tipo, 'registros' => 0, 'servicio' => 0, 'transporte' => 0, 'total' => 0, 'pagado' => 0, 'en_cobro' => 0, 'sin_cobrar' => 0];
+      }
+    }
+    $sinFecha = ['registros' => 0, 'total' => 0];
+    $tecnicoEncontrado = false;
+    if ($existe && $existe->num_rows > 0) {
+      $func = DB_PREFIX . 'jet_cct_funcionarios';
+      $filas = self::query($db, "
+        SELECT r.*, f.nombre AS nombre_funcionario
+        FROM `{$tabla}` r
+        LEFT JOIN (SELECT TRIM(COALESCE(id_empleado, '')) AS emp, MAX(nombre) AS nombre FROM `{$func}` GROUP BY emp) f
+          ON f.emp = TRIM(COALESCE(r.id_empleado, ''))
+      ");
+      $tecnico = self::nameKey(self::TECNICO_MANTENIMIENTO);
+      $zona = new DateTimeZone('America/Bogota');
+      foreach ($filas as $row) {
+        $nombre = trim((string) ($row['nombre_funcionario'] ?? '')) ?: trim((string) ($row['creador'] ?? ''));
+        if (self::nameKey($nombre) !== $tecnico) continue;
+        $tecnicoEncontrado = true;
+        $categoria = self::nameKey((string) ($row['categoria'] ?? ''));
+        $tipo = str_contains($categoria, 'prevent') ? 'preventiva' : (str_contains($categoria, 'correctiva') ? 'correctiva' : null);
+        if ($tipo === null) continue;
+        $servicio = self::serviceValue($row);
+        $transporte = self::stored($row['transporte'] ?? 0);
+        $valor = self::stored($row['valor'] ?? 0);
+        $total = $valor > 0 ? $valor : $servicio + $transporte;
+        $ts = 0;
+        foreach ([$row['fecha'] ?? '', $row['cct_created'] ?? ''] as $f) {
+          $f = trim((string) $f);
+          if ($f === '') continue;
+          $ts = ctype_digit($f) ? (int) $f : (int) strtotime($f);
+          if ($ts > 9999999999) $ts = (int) floor($ts / 1000);
+          if ($ts > 0) break;
+        }
+        if ($ts <= 0) {
+          $sinFecha['registros']++;
+          $sinFecha['total'] += $total;
+          continue;
+        }
+        $fecha = (new DateTimeImmutable('@' . $ts))->setTimezone($zona);
+        if ((int) $fecha->format('Y') !== $year) continue;
+        $k = ((int) $fecha->format('n')) . '|' . $tipo;
+        $mensual[$k]['registros']++;
+        $mensual[$k]['servicio'] += $servicio;
+        $mensual[$k]['transporte'] += $transporte;
+        $mensual[$k]['total'] += $total;
+        $pagado = strcasecmp(trim((string) ($row['fue_pagado'] ?? '')), 'Si') === 0;
+        $exportado = strcasecmp(trim((string) ($row['exportado'] ?? '')), 'Si') === 0;
+        $mensual[$k][$pagado ? 'pagado' : ($exportado ? 'en_cobro' : 'sin_cobrar')] += $total;
+      }
+    }
+    json([
+      'success' => true,
+      'year' => $year,
+      'tecnico' => self::TECNICO_MANTENIMIENTO,
+      'tecnico_encontrado' => $tecnicoEncontrado,
+      'mensual' => array_values($mensual),
+      'sin_fecha' => $sinFecha,
+    ]);
+  }
+
   public static function estadisticas(): void
   {
     $db = db();

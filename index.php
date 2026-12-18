@@ -511,6 +511,11 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     ReporteMantenimiento::estadisticas();
     break;
+
+  case 'reportes/mantenimiento/gastos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReporteMantenimiento::gastos();
+    break;
   case 'reportes/competencias':
     if ($method !== 'GET') method_not_allowed('GET');
     ReporteCompetencias::estadisticas();
