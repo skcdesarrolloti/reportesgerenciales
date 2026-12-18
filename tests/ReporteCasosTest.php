@@ -76,6 +76,8 @@ check('modificado ayer: al día', 1, $modificado['ug']);
 check('modificado ayer, pero con un tramo tarde antes', 'tarde', $modificado['at']);
 $modificadoReciente = ReporteCasos::caso($base + ['estado' => 'En proceso', 'fecha_actualizacion' => '2026-03-03 08:00:00'], [], $config, $ts('2026-03-06 08:00:00'));
 check('modificado dentro del plazo: en plazo', 'en_plazo', $modificadoReciente['at']);
+$espera = ReporteCasos::caso($base + ['estado' => 'En proceso', 'estado_administrativo' => 'Postergado'], [], $config, $ahora);
+check('en espera no se juzga', 'espera', $espera['at']);
 $enPlazo = ReporteCasos::caso($base + ['estado' => 'En proceso'], [], $config, $ts('2026-03-04 08:00:00'));
 check('en plazo', 'en_plazo', $enPlazo['at']);
 check('sin fecha', null, ReporteCasos::caso(['tema_ayuda' => 'Ruta'], [], $config));

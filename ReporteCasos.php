@@ -20,7 +20,8 @@ require_once __DIR__ . '/TicketsSla.php';
  *   lo más que puede pasar un caso SIN GESTIÓN (el «Al día / Atrasado» del panel), no un plazo para cerrarlo.
  *   A tiempo = cerrado sin pasar nunca su tiempo máximo sin gestión; tarde = lo pasó en algún tramo; vencido =
  *   abierto y hoy lleva más de su tiempo máximo sin gestión ni modificación (como el panel: cuenta la última
- *   modificación del caso); en plazo = abierto, al día y sin tramos tarde.
+ *   modificación del caso); en plazo = abierto, al día y sin tramos tarde; espera = postergado o esperando a un
+ *   tercero (el panel lo saca de la gestión activa): no se juzga.
  */
 class ReporteCasos
 {
@@ -187,6 +188,9 @@ class ReporteCasos
 
     if ($estado === 'cerrado') {
       $at = $sg === null ? null : ($sg <= $plazo ? 'a_tiempo' : 'tarde');
+    } elseif ($estado === 'espera') {
+      // Postergado o esperando a un tercero: el panel lo saca de la gestión activa y no lo marca atrasado.
+      $at = 'espera';
     } elseif ($ug > $plazo) {
       $at = 'vencido';
     } else {
