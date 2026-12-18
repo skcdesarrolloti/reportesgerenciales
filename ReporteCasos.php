@@ -1,0 +1,283 @@
+<?php
+require_once __DIR__ . '/TicketsSla.php';
+
+/**
+ * GET reportes/casos?year=Y
+ * Casos de Gestión contractual (todo lo que no es tarea comercial) creados en el año, cada uno con sus tiempos ya
+ * calculados en días hábiles (lunes a sábado sin festivos, como el panel), y la foto de los casos abiertos hoy.
+ *
+ * Reglas (control-servicios-inmobiliarios):
+ * - Tabla wp_jet_cct_tickets, registros publicados. Creación = `fecha` (unix) o `cct_created`.
+ * - Origen: creador_por = Funcionario → creado en la app (panel); Propietario, Arrendatario, Copropiedad o Cliente →
+ *   Guardian (WhatsApp) o el portal web, que usan el mismo servicio; vacío → casos antiguos (JetForm).
+ * - Magnitud: magnitud_caso (critico, alto, medio, bajo; vacía = sin clasificar; casi solo en mantenimiento).
+ * - Primera respuesta: el primer registro de un funcionario en wp_jet_cct_historial_del_ticket (sin el «Caso
+ *   administrativo creado: …» automático). Los casos no guardan fecha de cierre: la de un caso cerrado es su
+ *   última actualización (fecha_actualizacion o cct_modified), como Métricas › Casos del panel.
+ * - Tiempo máximo de cada tema: el de vencimientos de tareas y casos (TicketsSla, overdue_after, días hábiles).
+ *   A tiempo = cerrado dentro del tiempo máximo; tarde = cerrado después; vencido = abierto y ya pasó el tiempo
+ *   máximo; en plazo = abierto y aún dentro.
+ */
+class ReporteCasos
+{
+  /** Temas de las tareas de Gestión comercial: no son casos. */
+  public const TEMAS_COMERCIALES = [
+    'arriendo', 'venta', 'arriendo o venta', 'arriendo y venta', 'avaluo', 'actualizacion', 'captacion', 'recaptacion', 'retoque',
+  ];
+
+  /** Grupo de cada tema (clave normalizada). Lo que no está aquí va a «otros». */
+  public const GRUPOS = [
+    'mantenimiento' => [
+      'reparaciones necesarias', 'reparaciones locativas', 'mejoras utiles', 'reparaciones voluntarias',
+      'reparaciones antes de la entrega', 'reparaciones antes del recibo',
+    ],
+    'preventiva' => ['revision preventiva'],
+    'entregas' => ['entrega de inmuebles', 'recibo de inmuebles'],
+    'contractual' => [
+      'solicitud contractual', 'solicitudes contractuales', 'retencion de contrato', 'no prorroga de contrato', 'terminacion de contrato',
+    ],
+    'servicios' => ['solicitud de servicios publicos', 'servicio publico critico'],
+    'juridico' => ['procesos juridicos', 'proceso juridico'],
+    'contable' => ['contable y tributaria', 'certificaciones tributarias'],
+  ];
+
+  private const CERRADOS = ['cerrado', 'resuelto', 'finalizado', 'desistido'];
+  private const EN_ESPERA = ['postergado', 'en espera de respuesta'];
+  private const MAGNITUDES = ['critico', 'alto', 'medio', 'bajo'];
+
+  public static function clave(?string $texto): string
+  {
+    $t = mb_strtolower(trim((string) $texto), 'UTF-8');
+    $t = strtr($t, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+    return trim((string) preg_replace('/\s+/', ' ', $t));
+  }
+
+  public static function esComercial(?string $tema): bool
+  {
+    return in_array(self::clave($tema), self::TEMAS_COMERCIALES, true);
+  }
+
+  public static function grupo(?string $tema): string
+  {
+    $k = self::clave($tema);
+    foreach (self::GRUPOS as $grupo => $temas) {
+      if (in_array($k, $temas, true)) return $grupo;
+      // Variantes con texto adicional («Revisión preventiva 2026», «Reparaciones necesarias urgentes»…).
+      foreach ($temas as $t) if (strpos($k, $t) === 0) return $grupo;
+    }
+    return 'otros';
+  }
+
+  /** app (creado por un funcionario en el panel), guardian (Guardian o portal web) o sin_dato (casos antiguos). */
+  public static function origen(?string $creadorPor): string
+  {
+    $k = self::clave($creadorPor);
+    if ($k === '') return 'sin_dato';
+    return $k === 'funcionario' ? 'app' : 'guardian';
+  }
+
+  /** abierto, espera (postergado o esperando respuesta de un tercero) o cerrado. */
+  public static function estado(?string $estado, ?string $administrativo): string
+  {
+    $e = self::clave($estado);
+    $a = self::clave($administrativo);
+    if (in_array($e, self::CERRADOS, true) || in_array($a, self::CERRADOS, true)) return 'cerrado';
+    if (in_array($e, self::EN_ESPERA, true) || in_array($a, self::EN_ESPERA, true)) return 'espera';
+    return 'abierto';
+  }
+
+  public static function magnitud(?string $m): string
+  {
+    $k = self::clave($m);
+    return in_array($k, self::MAGNITUDES, true) ? $k : '';
+  }
+
+  /** Unix de un campo (unix en s o ms, o fecha de texto en hora de Bogotá); null si no sirve. */
+  public static function ts($valor): ?int
+  {
+    return SkcColombiaBusinessCalendar::timestamp($valor);
+  }
+
+  /**
+   * Un caso → fila compacta con sus tiempos. $primera = unix de la primera respuesta de un funcionario (o null).
+   * Campos: id, m (mes de creación), y (año), tema, g (grupo), o (origen), q (quién lo creó), mag, e (estado),
+   * emp (responsable), p (tiempo máximo, días hábiles), dr (días a la primera respuesta), ds (días a la solución),
+   * da (días que lleva abierto, solo abiertos), at (a_tiempo | tarde | vencido | en_plazo).
+   */
+  public static function caso(array $row, ?int $primera, array $config, ?int $ahora = null): ?array
+  {
+    $creado = self::ts($row['fecha'] ?? null) ?? self::ts($row['cct_created'] ?? null);
+    if ($creado === null) return null;
+    $ahora = $ahora ?? time();
+    $tema = trim((string) ($row['tema_ayuda'] ?? ''));
+    $estado = self::estado($row['estado'] ?? '', $row['estado_administrativo'] ?? '');
+    $plazo = (int) TicketsSla::calculateState($tema, 0, $config)['due_days'];
+    $fecha = (new DateTimeImmutable('@' . $creado))->setTimezone(new DateTimeZone('America/Bogota'));
+
+    $ds = null;
+    $da = null;
+    if ($estado === 'cerrado') {
+      $cierre = self::ts($row['fecha_actualizacion'] ?? null) ?? self::ts($row['cct_modified'] ?? null);
+      if ($cierre !== null && $cierre >= $creado) $ds = SkcColombiaBusinessCalendar::elapsedDays($creado, $cierre);
+      // Cerrado sin respuesta registrada: el cierre es su respuesta.
+      if ($primera === null && $cierre !== null && $cierre >= $creado) $primera = $cierre;
+    } else {
+      $da = SkcColombiaBusinessCalendar::elapsedDays($creado, $ahora);
+    }
+    $dr = $primera === null ? null : ($primera <= $creado ? 0 : SkcColombiaBusinessCalendar::elapsedDays($creado, $primera));
+
+    if ($estado === 'cerrado') {
+      $at = $ds === null ? null : ($ds <= $plazo ? 'a_tiempo' : 'tarde');
+    } else {
+      $at = $da > $plazo ? 'vencido' : 'en_plazo';
+    }
+
+    return [
+      'id' => (int) ($row['_ID'] ?? 0),
+      'y' => (int) $fecha->format('Y'),
+      'm' => (int) $fecha->format('n'),
+      'tema' => $tema === '' ? 'Sin tema' : $tema,
+      'g' => self::grupo($tema),
+      'o' => self::origen($row['creador_por'] ?? ''),
+      'q' => trim((string) ($row['creador_por'] ?? '')),
+      'mag' => self::magnitud($row['magnitud_caso'] ?? ''),
+      'e' => $estado,
+      'emp' => trim((string) ($row['id_empleado'] ?? '')),
+      'p' => $plazo,
+      'dr' => $dr,
+      'ds' => $ds,
+      'da' => $da,
+      'at' => $at,
+    ];
+  }
+
+  /** Foto de los casos abiertos hoy (de cualquier año), con los más antiguos. */
+  public static function abiertosHoy(array $casos): array
+  {
+    $foto = ['total' => 0, 'abiertos' => 0, 'espera' => 0, 'vencidos' => 0, 'sin_respuesta' => 0, 'mas_30' => 0, 'por_grupo' => [], 'por_funcionario' => []];
+    $lista = [];
+    foreach ($casos as $c) {
+      if ($c['e'] === 'cerrado') continue;
+      $foto['total']++;
+      $foto[$c['e'] === 'espera' ? 'espera' : 'abiertos']++;
+      $vencido = $c['at'] === 'vencido' ? 1 : 0;
+      $sinResp = $c['dr'] === null ? 1 : 0;
+      $foto['vencidos'] += $vencido;
+      $foto['sin_respuesta'] += $sinResp;
+      $foto['mas_30'] += $c['da'] > 30 ? 1 : 0;
+      foreach ([['por_grupo', $c['g']], ['por_funcionario', $c['emp']]] as [$campo, $k]) {
+        if (!isset($foto[$campo][$k])) $foto[$campo][$k] = ['total' => 0, 'vencidos' => 0, 'sin_respuesta' => 0, 'dias' => 0];
+        $foto[$campo][$k]['total']++;
+        $foto[$campo][$k]['vencidos'] += $vencido;
+        $foto[$campo][$k]['sin_respuesta'] += $sinResp;
+        $foto[$campo][$k]['dias'] += (int) $c['da'];
+      }
+      $lista[] = $c;
+    }
+    usort($lista, fn ($a, $b) => $b['da'] <=> $a['da']);
+    $foto['mas_antiguos'] = array_slice($lista, 0, 30);
+    foreach (['por_grupo', 'por_funcionario'] as $campo) {
+      $foto[$campo] = array_map(fn ($k, $v) => ['id' => (string) $k] + $v, array_keys($foto[$campo]), array_values($foto[$campo]));
+    }
+    return $foto;
+  }
+
+  private static function filas(mysqli $db, string $sql): array
+  {
+    $res = $db->query($sql);
+    if (!$res) return [];
+    $out = [];
+    while ($row = $res->fetch_assoc()) $out[] = $row;
+    return $out;
+  }
+
+  /** Unix de la primera respuesta de un funcionario por caso (_ID → unix). */
+  private static function primerasRespuestas(mysqli $db, array $ids): array
+  {
+    $hist = DB_PREFIX . 'jet_cct_historial_del_ticket';
+    $existe = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($hist) . "'");
+    if (!$existe || $existe->num_rows === 0 || !$ids) return [];
+    $out = [];
+    foreach (array_chunk(array_values(array_unique(array_map('intval', $ids))), 800) as $parte) {
+      $lista = implode(',', $parte);
+      $rows = self::filas($db, "
+        SELECT CAST(h.id_ticket AS UNSIGNED) AS id, h.fecha, h.cct_created
+        FROM `{$hist}` h
+        WHERE CAST(h.id_ticket AS UNSIGNED) IN ({$lista})
+          AND TRIM(COALESCE(h.id_empleado, '')) <> ''
+          AND CAST(COALESCE(h.cct_author_id, 0) AS UNSIGNED) <> 0
+          AND COALESCE(h.respuesta, '') NOT LIKE 'Caso administrativo creado:%'
+      ");
+      foreach ($rows as $r) {
+        $ts = self::ts($r['fecha'] ?? null) ?? self::ts($r['cct_created'] ?? null);
+        if ($ts === null) continue;
+        $id = (int) $r['id'];
+        if (!isset($out[$id]) || $ts < $out[$id]) $out[$id] = $ts;
+      }
+    }
+    return $out;
+  }
+
+  public static function estadisticas(): void
+  {
+    $db = db();
+    $year = max(2000, min(2100, (int) param('year', date('Y'))));
+    $tabla = DB_PREFIX . 'jet_cct_tickets';
+    $cols = [];
+    foreach (self::filas($db, "SHOW COLUMNS FROM `{$tabla}`") as $c) $cols[$c['Field']] = true;
+    $campo = fn ($c) => isset($cols[$c]) ? "t.`{$c}`" : "NULL";
+
+    $zona = new DateTimeZone('America/Bogota');
+    $desde = (new DateTimeImmutable("{$year}-01-01 00:00:00", $zona))->getTimestamp();
+    $hasta = (new DateTimeImmutable(($year + 1) . "-01-01 00:00:00", $zona))->getTimestamp();
+    $fechaUnix = "CASE WHEN TRIM(CAST(t.`fecha` AS CHAR)) REGEXP '^[0-9]{9,13}$'
+      THEN IF(CAST(t.`fecha` AS UNSIGNED) > 9999999999, CAST(t.`fecha` AS UNSIGNED) DIV 1000, CAST(t.`fecha` AS UNSIGNED)) ELSE NULL END";
+    $creadoUnix = "COALESCE({$fechaUnix}, UNIX_TIMESTAMP(t.`cct_created`))";
+    $cerrado = "(LOWER(TRIM(COALESCE(t.`estado`, ''))) IN ('cerrado','resuelto','finalizado','desistido')
+      OR LOWER(TRIM(COALESCE(t.`estado_administrativo`, ''))) IN ('cerrado','resuelto','finalizado','desistido'))";
+
+    // Los del año (por fecha de creación) y los abiertos de cualquier año (para la foto de hoy).
+    $rows = self::filas($db, "
+      SELECT t.`_ID`, t.`fecha`, t.`cct_created`, t.`fecha_actualizacion`, t.`cct_modified`, t.`estado`,
+        t.`estado_administrativo`, t.`tema_ayuda`, t.`id_empleado`, {$campo('creador_por')} AS creador_por,
+        {$campo('magnitud_caso')} AS magnitud_caso
+      FROM `{$tabla}` t
+      WHERE LOWER(TRIM(COALESCE(t.`cct_status`, 'publish'))) = 'publish'
+        AND ((({$creadoUnix}) >= {$desde} AND ({$creadoUnix}) < {$hasta}) OR NOT {$cerrado})
+    ");
+    $rows = array_values(array_filter($rows, fn ($r) => !self::esComercial($r['tema_ayuda'] ?? '')));
+    $primeras = self::primerasRespuestas($db, array_column($rows, '_ID'));
+    $config = TicketsSla::getConfig($db);
+    $ahora = time();
+
+    $delAnio = [];
+    $abiertos = [];
+    foreach ($rows as $r) {
+      $c = self::caso($r, $primeras[(int) $r['_ID']] ?? null, $config, $ahora);
+      if ($c === null) continue;
+      if ($c['y'] === $year) $delAnio[] = $c;
+      if ($c['e'] !== 'cerrado') $abiertos[] = $c;
+    }
+
+    $ids = array_values(array_unique(array_filter(array_merge(array_column($delAnio, 'emp'), array_column($abiertos, 'emp')))));
+    $funcionarios = [];
+    if ($ids) {
+      $func = DB_PREFIX . 'jet_cct_funcionarios';
+      $lista = implode(',', array_map(fn ($i) => "'" . $db->real_escape_string($i) . "'", $ids));
+      foreach (self::filas($db, "SELECT TRIM(id_empleado) AS id, MAX(nombre) AS nombre FROM `{$func}` WHERE TRIM(id_empleado) IN ({$lista}) GROUP BY TRIM(id_empleado)") as $f) {
+        $funcionarios[] = ['id' => (string) $f['id'], 'nombre' => trim((string) $f['nombre'])];
+      }
+    }
+
+    json([
+      'success' => true,
+      'year' => $year,
+      'version' => 1,
+      'calendario' => 'Días hábiles: lunes a sábado sin festivos de Colombia (días completos de 24 h).',
+      'casos' => $delAnio,
+      'abiertos_hoy' => self::abiertosHoy($abiertos),
+      'funcionarios' => $funcionarios,
+      'plazos' => $config['topics'] ?? [],
+    ]);
+  }
+}
