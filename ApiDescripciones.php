@@ -1,0 +1,861 @@
+<?php
+// ApiDescripciones.php - Textos de la documentación de la API (los usa ApiCatalogo.php).
+// Rutas, métodos y parámetros se leen solos del código; aquí solo va lo que el código no dice.
+return [
+  // ===== Documentación de la API =====
+  'api/version' => [
+    'descripcion' => 'Versión registrada del contrato de la API, huella actual de las rutas y si hay cambios sin registrar.',
+    'respuesta' => 'success, nombre, version, huella, huella_registrada, al_dia, registrada_el, total_rutas, sin_registrar',
+  ],
+  'api/catalogo' => [
+    'descripcion' => 'Catálogo completo de la API en JSON: cada ruta con grupo, métodos, si escribe datos, parámetros (leídos del código), descripción y quién la consume.',
+    'respuesta' => 'success, nombre, estado, convenciones, consumidores, cartera, historial, rutas[] (ruta, grupo, metodos, escribe, descripcion, parametros[], fijos, respuesta, manejador, usada_por)',
+  ],
+  'api/docs' => [
+    'descripcion' => 'Página HTML legible con la documentación de la API (la misma información de api/catalogo).',
+    'respuesta' => 'HTML (no JSON)',
+  ],
+
+  // ===== Informe financiero =====
+  'reportes/financiero' => [
+    'descripcion' => 'Créditos colocados a propietarios e ingresos por intereses (cuenta 42100502) e incumplimiento de contratos (cuenta 42100501), mes a mes, del año pedido y del anterior. Lee las cifras de cartera (finanzas_otros_indicadores_mensual área 3 y cuentas_proyeccion_mensual área 1): primero por la API de cartera (financiero/resumen, si CARTERA_API_CLAVE está configurada) y, si no, en su base de datos; si no conecta responde 503.',
+    'parametros' => ['year' => 'Año del informe (por defecto el actual; también trae year-1). Entre 2000 y el año siguiente al actual.'],
+    'respuesta' => 'success=true, error=false, year, previous_year, credits{label, source, area_id, updated_at, monthly[] (year, month, budget_count, placed_count, budget_value, placed_value)}, income{label, account_code, account_label, catalog_label, source, area_id, updated_at, monthly[] (year, month, budget, income)}, breach_income{mismo formato que income}, connection_source (cartera_api o la conexión usada), aviso_cartera_api (si la API falló)',
+  ],
+
+  // ===== Áreas =====
+  'areas/list' => [
+    'descripcion' => 'Lista las áreas de presupuesto (tabla jet_cct_areas_presupuesto), sin repetidos y ordenadas por nombre.',
+    'respuesta' => 'success, areas[] (_ID, nombre_area, descripcion, _origen y demás columnas de la tabla)',
+  ],
+  'areas/create' => [
+    'descripcion' => 'Crea un área de presupuesto. No valida duplicados (para eso está presupuestos/catalogo/area-guardar).',
+    'parametros' => ['nombre_area' => 'Nombre del área (obligatorio)'],
+    'respuesta' => 'success, message, _ID (HTTP 201)',
+  ],
+  'areas/update' => [
+    'descripcion' => 'Actualiza nombre o descripción de un área. No propaga el cambio de nombre a los presupuestos que la usan (presupuestos/catalogo/area-guardar sí lo hace).',
+    'parametros' => ['_ID' => '_ID del área (también se acepta id)'],
+    'respuesta' => 'success, message',
+  ],
+  'areas/delete' => [
+    'descripcion' => 'Elimina un área por _ID sin comprobar si tiene tipos o presupuestos (presupuestos/catalogo/area-eliminar sí lo comprueba).',
+    'parametros' => ['_ID' => '_ID del área (también se acepta id)'],
+    'respuesta' => 'success, message',
+  ],
+
+  // ===== Contexto macroeconómico =====
+  'macro/schema/status' => [
+    'descripcion' => 'Mantenimiento: indica si existen las tablas de indicadores y valores macroeconómicos y si hace falta crearlas.',
+    'parametros' => ['area_id' => 'Área económica a usar (si no, se busca por area_nombre)', 'area_nombre' => 'Nombre del área económica (por defecto «Gestion Economica»)'],
+    'respuesta' => 'success, schema{indicadores_table, valores_table, has_indicadores_table, has_valores_table, needs_setup}, area{id, nombre}, indicadores_count',
+  ],
+  'macro/schema/setup' => [
+    'descripcion' => 'Mantenimiento: crea las tablas del contexto macroeconómico y carga la semilla de indicadores.',
+    'parametros' => ['area_id' => 'Área económica a usar', 'area_nombre' => 'Nombre del área económica (por defecto «Gestion Economica»)'],
+    'respuesta' => 'success, message, area_id, seed',
+  ],
+  'macro/indicadores/list' => [
+    'descripcion' => 'Lista los indicadores macroeconómicos (IPC, tasas, etc.) del área económica, con su configuración y textos académicos.',
+    'parametros' => ['include_inactive' => '1 para incluir los inactivos', 'area_id' => 'Área económica', 'area_nombre' => 'Nombre del área económica'],
+    'respuesta' => 'success, area_id, indicadores[] (needs_setup=true si faltan las tablas)',
+  ],
+  'macro/indicadores/seed' => [
+    'descripcion' => 'Mantenimiento: carga o completa la semilla de indicadores macroeconómicos (la misma del módulo de cartera).',
+    'parametros' => ['area_id' => 'Área económica', 'area_nombre' => 'Nombre del área económica'],
+    'respuesta' => 'success, area_id, seed',
+  ],
+  'macro/indicadores/update' => [
+    'descripcion' => 'Actualiza los textos académicos y de alerta de un indicador macroeconómico.',
+    'parametros' => ['indicador_id' => 'Id del indicador (también indicator_id)'],
+    'respuesta' => 'success, message, indicador',
+  ],
+  'macro/valores/list' => [
+    'descripcion' => 'Valores históricos de un indicador macroeconómico, con textos ejecutivos, contenido académico y estadísticas.',
+    'parametros' => ['indicador_id' => 'Id del indicador (obligatorio)', 'limit' => 'Máximo de periodos (por defecto 120)'],
+    'respuesta' => 'success, valores[], indicador, exec_texts, academic, stats',
+  ],
+  'macro/valores/upsert' => [
+    'descripcion' => 'Crea o reemplaza el valor de un indicador macroeconómico en un periodo (mes o trimestre).',
+    'parametros' => ['indicador_id' => 'Id del indicador', 'periodo_anio' => 'Año del periodo', 'periodo_mes' => 'Mes 1-12 (indicadores mensuales)', 'periodo_trimestre' => 'Trimestre 1-4 (indicadores trimestrales)', 'valor' => 'Valor numérico', 'fuente_url' => 'Enlace a la fuente'],
+    'respuesta' => 'success, message, payload{indicador_id, periodo_anio, periodo_mes, periodo_trimestre, periodo_orden, valor}',
+  ],
+  'macro/sync/indicator' => [
+    'descripcion' => 'Descarga de su fuente externa y guarda los valores de un indicador macroeconómico.',
+    'parametros' => ['indicator_id' => 'Id del indicador', 'codigo' => 'Código del indicador (alternativa al id)'],
+    'respuesta' => 'success, area_id, indicator_id, codigo, nombre, status, detail, sync',
+  ],
+  'macro/sync/all' => [
+    'descripcion' => 'Descarga de sus fuentes externas y guarda los valores de todos los indicadores macroeconómicos activos.',
+    'respuesta' => 'success, area_id, summary{total, ok, warning, error}, results[]',
+  ],
+  'macro/migrate/from-cartera' => [
+    'descripcion' => 'Mantenimiento: copia indicadores y valores macroeconómicos desde la base de datos antigua de cartera. Acepta credenciales de base de datos por parámetro.',
+    'parametros' => ['source_area_id' => 'Área de origen en cartera', 'source_area_nombre' => 'Nombre del área de origen (por defecto «Gestion Economica»)', 'legacy_db_host' => 'Host de la BD de cartera (si no, se usan las de entorno o config)', 'legacy_db_user' => 'Usuario de la BD de cartera', 'legacy_db_pass' => 'Clave de la BD de cartera', 'legacy_db_name' => 'Nombre de la BD de cartera', 'legacy_db_port' => 'Puerto (por defecto 3306)'],
+    'respuesta' => 'success, message, payload',
+  ],
+
+  // ===== Tipos =====
+  'tipos/list' => [
+    'descripcion' => 'Lista los tipos de indicador (tipos de presupuesto) de todas las áreas, sin repetidos (mismo nombre y área).',
+    'respuesta' => 'success, tipos[] (_ID, nombre_tipo, descripcion, area: nombre del área, y demás columnas de jet_cct_tipos_presupuesto)',
+  ],
+  'tipos/area' => [
+    'descripcion' => 'Lista los tipos de indicador de un área.',
+    'parametros' => ['area' => 'Nombre exacto del área (obligatorio)'],
+    'respuesta' => 'success, tipos[]',
+  ],
+  'tipos/create' => [
+    'descripcion' => 'Crea un tipo de indicador. No valida duplicados (presupuestos/catalogo/tipo-guardar sí).',
+    'parametros' => ['nombre_tipo' => 'Nombre del tipo (obligatorio)', 'area' => 'Nombre del área a la que pertenece'],
+    'respuesta' => 'success, message, _ID (HTTP 201)',
+  ],
+  'tipos/update' => [
+    'descripcion' => 'Actualiza nombre, descripción o área de un tipo. No propaga el cambio a los presupuestos (presupuestos/catalogo/tipo-guardar sí).',
+    'parametros' => ['_ID' => '_ID del tipo (también id)'],
+    'respuesta' => 'success, message',
+  ],
+  'tipos/delete' => [
+    'descripcion' => 'Elimina un tipo por _ID sin comprobar si tiene presupuestos (presupuestos/catalogo/tipo-eliminar sí lo comprueba).',
+    'parametros' => ['_ID' => '_ID del tipo (también id)'],
+    'respuesta' => 'success, message',
+  ],
+
+  // ===== Presupuestos (metas) =====
+  'presupuestos/id' => [
+    'descripcion' => 'Un presupuesto anual (funcionario + año + área + tipo + cantidad/valor) armado a partir de una de sus filas mensuales, con los 12 meses.',
+    'parametros' => ['_ID' => '_ID de cualquiera de las 12 filas mensuales del presupuesto'],
+    'respuesta' => 'success, presupuesto{_ID, id_empleado, id_sucursal, nombre_funcionario, year, id_area, id_tipo, area, tipo_presupuesto, tipo_valor, currency, mes_1 … mes_12}',
+  ],
+  'presupuestos/list' => [
+    'descripcion' => 'Lista las metas (presupuestos) mensuales por funcionario, área e indicador: una fila por mes. Todos los filtros son opcionales; sin filtros devuelve toda la tabla.',
+    'parametros' => [
+      'year' => 'Año de las metas',
+      'id_empleado' => 'id_empleado del funcionario (numérico)',
+      'id_sucursal' => 'Sucursal',
+      'id_area' => 'Id del área (tiene prioridad sobre area)',
+      'area' => 'Nombre del área (se resuelve a id_area si existe; también compara el nombre guardado)',
+      'id_tipo' => 'Id del tipo de indicador (tiene prioridad sobre tipo_presupuesto)',
+      'tipo_presupuesto' => 'Nombre del tipo de indicador',
+      'tipo_valor' => 'cantidad o valor',
+      'debug_sql' => '1 para añadir _debug con la consulta SQL',
+    ],
+    'respuesta' => 'success, presupuestos[] (_ID, id_empleado, id_sucursal, nombre_funcionario, year, month 1-12, id_area, id_tipo, area, tipo_presupuesto, tipo_valor, cantidad, amount, currency, value: cantidad o amount según tipo_valor), ordenadas por área, tipo y mes',
+  ],
+  'presupuestos/resumen-general' => [
+    'descripcion' => 'Totales de metas de un año por área, por tipo, por funcionario y por mes. Suma en un mismo total metas en cantidad y en pesos.',
+    'parametros' => ['year' => 'Año (por defecto el actual)', 'debug_sql' => '1 para añadir _debug'],
+    'respuesta' => 'success, year, totales_area{area: total}, totales_tipo{tipo: total}, totales_funcionario{"id||nombre": total}, totales_mensuales{1..12}, total_global',
+  ],
+  'presupuestos/create' => [
+    'descripcion' => 'Crea (o reemplaza si ya existe) la meta anual de un funcionario para un área e indicador: borra las 12 filas existentes del mismo funcionario + año + área + tipo + cantidad/valor e inserta 12 nuevas. Recalcula el resumen anual. Cuerpo JSON o formulario.',
+    'parametros' => [
+      'id_empleado' => 'id_empleado del funcionario (obligatorio)',
+      'year' => 'Año de la meta (por defecto el actual)',
+      'id_area' => 'Id del área (o area con el nombre). Se exige área',
+      'area' => 'Nombre del área (si no se envía id_area)',
+      'id_tipo' => 'Id del tipo de indicador (o tipo_presupuesto con el nombre). Se exige tipo',
+      'tipo_presupuesto' => 'Nombre del tipo de indicador (si no se envía id_tipo)',
+      'tipo_valor' => 'cantidad (por defecto) o valor: dice si mes_N va a la columna cantidad o amount',
+      'mes_1' => 'Meta de enero; igual mes_2 … mes_12 (vacío = 0)',
+      'id_sucursal' => 'Sucursal del funcionario',
+      'nombre_funcionario' => 'Nombre que se guarda con la meta',
+      'currency' => 'Moneda (por defecto COP)',
+    ],
+    'respuesta' => 'success, insertados (12), reemplazado (true si ya existía y se sustituyó), resumen_actualizado',
+  ],
+  'presupuestos/update' => [
+    'descripcion' => 'Cambia los datos base (funcionario, sucursal, año, área, tipo, moneda) de las 12 filas de un presupuesto. No cambia los valores mensuales.',
+    'parametros' => ['_ID' => '_ID de una de las filas del presupuesto (obligatorio)'],
+    'respuesta' => 'success, message, affected_rows, resumen_actualizado',
+  ],
+  'presupuestos/update-month' => [
+    'descripcion' => 'Cambia el valor de un mes de un presupuesto (columna cantidad o amount según su tipo_valor) y recalcula el resumen anual.',
+    'parametros' => ['_ID' => '_ID de una fila del presupuesto', 'value' => 'Nuevo valor', 'month' => 'Mes 1-12 a cambiar (por defecto el de la fila _ID)'],
+    'respuesta' => 'success, message, col, month, value, year, resumen_actualizado',
+  ],
+  'presupuestos/update-multiple-months' => [
+    'descripcion' => 'Cambia varios meses de varios presupuestos en una sola petición y recalcula el resumen anual.',
+    'parametros' => ['_IDs' => 'Texto JSON con la lista de _ID, p. ej. [12,15]', 'meses' => 'Texto JSON {mes: valor}, p. ej. {"1":10,"2":12}'],
+    'respuesta' => 'success, message, actualizado, errores[], resumen_actualizado',
+  ],
+  'presupuestos/vincular' => [
+    'descripcion' => 'Pasa los presupuestos de un id de asesor no registrado (origen) a un funcionario del catálogo (destino). No mezcla: si el destino ya tiene el mismo presupuesto responde 409 y no cambia nada.',
+    'parametros' => ['id_origen' => 'id_empleado sin registrar en funcionarios', 'id_destino' => 'id_empleado de un funcionario del catálogo', 'year' => 'Solo ese año (0 o vacío = todos)'],
+    'respuesta' => 'success, filas, nombre, years[], resumen_actualizado (409: conflictos[])',
+  ],
+  'presupuestos/delete' => [
+    'descripcion' => 'Elimina un presupuesto completo: borra las 12 filas mensuales del mismo funcionario + año + área + tipo + cantidad/valor, sin confirmación. Recalcula el resumen anual.',
+    'parametros' => ['_ID' => '_ID de una de las filas del presupuesto'],
+    'respuesta' => 'success, message, resumen_actualizado',
+  ],
+  'presupuestos/resumen' => [
+    'descripcion' => 'Resumen anual de metas por área y tipo (tabla jet_cct_presupuestos_anuales): calculadas desde el detalle o ajustes manuales que las reemplazan.',
+    'parametros' => ['year' => 'Año (por defecto el actual)'],
+    'respuesta' => 'success, year, resumen[] (year, id_area, id_tipo, area, tipo_presupuesto, tipo_valor, currency, origen: sistema|manual, meses{1..12}, total, agregacion: suma|saldo|porcentaje, reemplaza_calculado)',
+  ],
+  'presupuestos/resumen/manual-create' => [
+    'descripcion' => 'Crea o reemplaza un ajuste manual del total de un área + tipo + cantidad/valor en el resumen anual (sustituye al calculado).',
+    'parametros' => ['year' => 'Año', 'id_area' => 'Id del área (o area)', 'id_tipo' => 'Id del tipo (o tipo_presupuesto)', 'tipo_valor' => 'cantidad o valor', 'mes_1' => 'Valor de enero; igual mes_2 … mes_12'],
+    'respuesta' => 'success, message, resumen_actualizado',
+  ],
+  'presupuestos/catalogo' => [
+    'descripcion' => 'Catálogo de áreas con sus tipos de indicador y cuántos presupuestos usa cada uno (incluye áreas y tipos que solo existen en presupuestos).',
+    'respuesta' => 'success, areas[] (_ID, nombre_area, descripcion, presupuestos, en_catalogo, tipos[] (_ID, nombre_tipo, descripcion, area, presupuestos, anos[]))',
+  ],
+  'presupuestos/catalogo/area-guardar' => [
+    'descripcion' => 'Crea un área o la renombra; al renombrar actualiza también sus tipos, presupuestos y resumen anual. No permite nombres repetidos (409).',
+    'parametros' => ['_ID' => '_ID del área a renombrar (vacío = crear)', 'nombre_area' => 'Nombre', 'descripcion' => 'Descripción'],
+    'respuesta' => 'success, message, _ID (al crear)',
+  ],
+  'presupuestos/catalogo/area-eliminar' => [
+    'descripcion' => 'Elimina un área solo si no tiene tipos ni presupuestos (si no, 409). «Consolidado empresa» no se puede eliminar.',
+    'parametros' => ['_ID' => '_ID del área'],
+    'respuesta' => 'success, message',
+  ],
+  'presupuestos/catalogo/tipo-guardar' => [
+    'descripcion' => 'Crea un tipo de indicador o lo renombra/mueve de área; al hacerlo actualiza también sus presupuestos y el resumen anual. No permite el mismo tipo dos veces en un área (409).',
+    'parametros' => ['_ID' => '_ID del tipo (vacío = crear)', 'nombre_tipo' => 'Nombre', 'area' => 'Nombre del área', 'descripcion' => 'Descripción'],
+    'respuesta' => 'success, message, _ID (al crear)',
+  ],
+  'presupuestos/catalogo/tipo-eliminar' => [
+    'descripcion' => 'Elimina un tipo de indicador solo si no tiene presupuestos (si no, 409).',
+    'parametros' => ['_ID' => '_ID del tipo'],
+    'respuesta' => 'success, message',
+  ],
+  'presupuestos/resumen/manual-delete' => [
+    'descripcion' => 'Elimina el ajuste manual de un área + tipo + cantidad/valor del resumen anual; vuelve a regir el total calculado.',
+    'parametros' => ['year' => 'Año (obligatorio)', 'area' => 'Nombre del área (obligatorio)', 'tipo_presupuesto' => 'Nombre del tipo (obligatorio)', 'tipo_valor' => 'cantidad o valor'],
+    'respuesta' => 'success, message, resumen_actualizado',
+  ],
+  'presupuestos/resumen/sync' => [
+    'descripcion' => 'Mantenimiento: recalcula el resumen anual de un año desde el detalle. Ya no hace falta: se recalcula solo al guardar; se deja por compatibilidad.',
+    'parametros' => ['year' => 'Año a regenerar (obligatorio)'],
+    'respuesta' => 'success, message',
+  ],
+
+  // ===== Gestión inmobiliaria =====
+  'gestion-inmobiliaria/list' => [
+    'descripcion' => 'Lista todas las variables de gestión inmobiliaria (tabla jet_cct_gestion_inmobiliaria), por año y nombre.',
+    'respuesta' => 'success, items[]',
+  ],
+  'gestion-inmobiliaria/variables' => [
+    'descripcion' => 'Nombres distintos de variables de gestión inmobiliaria.',
+    'respuesta' => 'success, variables[]',
+  ],
+  'gestion-inmobiliaria/tipos' => [
+    'descripcion' => 'Tipos distintos de variables de gestión inmobiliaria.',
+    'respuesta' => 'success, tipos[]',
+  ],
+  'gestion-inmobiliaria/years' => [
+    'descripcion' => 'Años con variables de gestión inmobiliaria.',
+    'respuesta' => 'success, years[]',
+  ],
+  'gestion-inmobiliaria/valores' => [
+    'descripcion' => 'Valores distintos registrados en las variables de gestión inmobiliaria.',
+    'respuesta' => 'success, valores[]',
+  ],
+  'gestion-inmobiliaria/create' => [
+    'descripcion' => 'Crea una variable de gestión inmobiliaria.',
+    'respuesta' => 'success, message, _ID',
+  ],
+  'gestion-inmobiliaria/update' => [
+    'descripcion' => 'Actualiza una variable de gestión inmobiliaria.',
+    'parametros' => ['_ID' => '_ID de la variable'],
+    'respuesta' => 'success, message',
+  ],
+  'gestion-inmobiliaria/delete' => [
+    'descripcion' => 'Elimina una variable de gestión inmobiliaria por _ID, sin confirmación.',
+    'parametros' => ['_ID' => '_ID de la variable'],
+    'respuesta' => 'success, message',
+  ],
+
+  // ===== Ejecución =====
+  'ejecucion/anual' => [
+    'descripcion' => 'Meta, ejecutado y cumplimiento del año completo de un tipo de indicador (empresa o un funcionario).',
+    'parametros' => ['year' => 'Año (obligatorio)', 'tipo' => 'Tipo de indicador, p. ej. Precaptaciones (por defecto), Captaciones, Numero de negocios; ver ejecucion/tipos-catalogo', 'tipo_valor' => 'cantidad o valor (vacío = el que define el tipo)', 'id_empleado' => 'Solo ese funcionario', 'area' => 'Área de operación a filtrar', 'categoria' => 'Categoría (si el tipo la admite)'],
+    'respuesta' => 'success, year, tipo, meta, ejecutado, cumplimiento (%)',
+  ],
+  'ejecucion/mensual' => [
+    'descripcion' => 'Meta (de presupuestos) y resultado real mes a mes de un tipo de indicador, para la empresa o un funcionario, con cumplimiento mensual y acumulado y el detalle de registros de cada mes.',
+    'parametros' => [
+      'year' => 'Año (obligatorio; sin él responde 400)',
+      'tipo' => 'Tipo de indicador tal como está en ejecucion/tipos-catalogo (p. ej. Precaptaciones, Captaciones, Numero de negocios, Estudios a la aseguradora, Desocupaciones del Mes en Numeros). Por defecto Precaptaciones',
+      'tipo_valor' => 'cantidad (conteo de registros) o valor (suma en pesos si el tipo lo permite). Vacío = el que define el tipo',
+      'id_empleado' => 'Solo ese funcionario: filtra la meta y el ejecutado',
+      'area' => 'Área de operación a filtrar (meta y ejecutado)',
+      'categoria' => 'Categoría del registro (si el tipo tiene campo de categoría)',
+      'debug_sql' => '1 para añadir _debug con las consultas',
+    ],
+    'respuesta' => 'success, tipo, items[12] (month, meta, ejecutado, cumplimiento % o null si no hay meta, cumplimiento_acumulado, detalle[] registros del mes), meta_total, ejecutado_total, cumplimiento_total. Error: error=true, message, tipo (400 si falta year o el tipo no existe)',
+  ],
+  'ejecucion/funcionarios' => [
+    'descripcion' => 'Ejecutado del año por funcionario para un tipo de indicador (sin metas). En Oferta inmobiliaria en cantidad es un saldo al mes de corte.',
+    'parametros' => ['year' => 'Año (obligatorio)', 'tipo' => 'Tipo de indicador (por defecto Precaptaciones)', 'tipo_valor' => 'cantidad o valor', 'area' => 'Área de operación', 'categoria' => 'Categoría'],
+    'respuesta' => 'success, tipo, items[] (funcionario, ejecutado), es_saldo, mes_corte',
+  ],
+  'ejecucion/funcionario-mensual' => [
+    'descripcion' => 'Ejecutado mes a mes de un funcionario para un tipo de indicador (sin metas).',
+    'parametros' => ['year' => 'Año (obligatorio)', 'id_empleado' => 'Funcionario (obligatorio)', 'tipo' => 'Tipo de indicador (por defecto Precaptaciones)', 'tipo_valor' => 'cantidad o valor'],
+    'respuesta' => 'success, tipo, items[] (month, ejecutado)',
+  ],
+  'ejecucion/sucursales' => [
+    'descripcion' => 'Ejecutado del año por sucursal para un tipo de indicador (solo tipos con campo de sucursal).',
+    'parametros' => ['year' => 'Año (obligatorio)', 'tipo' => 'Tipo de indicador', 'tipo_valor' => 'cantidad o valor'],
+    'respuesta' => 'success, tipo, items[] (sucursal, ejecutado)',
+  ],
+  'ejecucion/semanas' => [
+    'descripcion' => 'Ejecutado del año por semana ISO para un tipo de indicador.',
+    'parametros' => ['year' => 'Año (obligatorio)', 'tipo' => 'Tipo de indicador', 'tipo_valor' => 'cantidad o valor'],
+    'respuesta' => 'success, tipo, items[] (semana, ejecutado)',
+  ],
+  'ejecucion/tipos-catalogo' => [
+    'descripcion' => 'Tipos de indicador que sabe calcular la ejecución, con su área, si admiten cantidad y valor y su origen.',
+    'parametros' => ['full' => '1 para incluir la configuración completa de cada tipo', 'include_disabled' => '1 para incluir los deshabilitados'],
+    'respuesta' => 'success, items[] (tipo, label, area, tipo_presupuesto, permite_cantidad, permite_valor, enabled, origen, config si full=1)',
+  ],
+  'ejecucion/tipos-config' => [
+    'descripcion' => 'Mantenimiento: configuración de los tipos de ejecución (la fija en el código y la efectiva).',
+    'respuesta' => 'success, defaults[], overrides[], effective[], mode, runtime_use_saved, using_saved_only, has_saved_config',
+  ],
+  'ejecucion/visibilidad-tipos' => [
+    'descripcion' => 'Visibilidad de cada tipo de indicador en las vistas de empresa y funcionario, y qué roles o cargos lo ven.',
+    'respuesta' => 'success, items[] (tipo, showInEmpresa, showInFuncionario, rolesPermitidos, cargosPermitidos, idsCargoPermitidos, tipoValorFijo), origen',
+  ],
+  'ejecucion/visibilidad-tipos/save' => [
+    'descripcion' => 'Guarda (reemplaza completa) la visibilidad de los tipos de indicador. Cuerpo JSON {items: [...]} o la lista directa.',
+    'parametros' => ['items' => 'Lista de {tipo, showInEmpresa, showInFuncionario, rolesPermitidos[], cargosPermitidos[], idsCargoPermitidos[], tipoValorFijo}'],
+    'respuesta' => 'success, items[], origen',
+  ],
+  'ejecucion/tipos-config/save' => [
+    'descripcion' => 'Alias antiguo de ejecucion/visibilidad-tipos/save: guarda la visibilidad de los tipos de indicador.',
+    'parametros' => ['items' => 'Lista de {tipo, showInEmpresa, showInFuncionario, rolesPermitidos[], cargosPermitidos[], idsCargoPermitidos[], tipoValorFijo}'],
+    'respuesta' => 'success, items[], origen',
+  ],
+  'ejecucion/snapshot-mes' => [
+    'descripcion' => 'Saldo acumulado al cierre de un mes (todo lo registrado hasta ese día) frente a la meta de ese mes. Para indicadores de inventario como Oferta inmobiliaria.',
+    'parametros' => ['year' => 'Año (obligatorio)', 'mes' => 'Mes 1-12 (obligatorio)', 'tipo' => 'Tipo de indicador (por defecto Oferta Inmobiliaria)', 'tipo_valor' => 'cantidad o valor', 'id_empleado' => 'Solo ese funcionario', 'area' => 'Área de operación'],
+    'respuesta' => 'success, year, mes, tipo, id_empleado, area, meta, ejecutado, cumplimiento',
+  ],
+
+  // ===== Llamadas =====
+  'llamadas/estadisticas' => [
+    'descripcion' => 'Estadísticas de llamadas recibidas: totales, tickets creados y merecidos, distribución por motivo, medio, tipo de inmueble, destinación y funcionario, y series mensuales e históricas. Respuesta en caché 15 minutos.',
+    'parametros' => ['year' => 'Año (por defecto el actual)', 'month' => 'Un solo mes', 'month_from' => 'Mes inicial del rango', 'month_to' => 'Mes final del rango', 'ligero' => '1 para devolver solo lo de Gestión comercial (sin filtros ni series históricas)', 'include_advanced' => 'Incluir secciones avanzadas', 'sin_cache' => '1 para recalcular sin usar la caché'],
+    'respuesta' => 'success, year, data{total_llamadas, tickets_creados, tickets_merecian, tickets_entregados, tickets_perdidas, serie_mensual, serie_acumulado, por_motivo, por_medio, por_tipo_inmueble, por_destinacion, por_funcionario, dropdown_*, serie_anual_*, …}',
+  ],
+
+  // ===== Informes =====
+  'reportes/precaptaciones/proceso' => [
+    'descripcion' => 'Esfuerzo y estado del proceso de llamadas de precaptaciones (tablas de control-servicios-comerciales): estados, llamadas hechas y horas hasta la primera llamada, por año, mes y funcionario.',
+    'respuesta' => 'hay_proceso, hay_gestiones, generado, estados[], llamadas[], primera[] (sin clave success)',
+  ],
+  'reportes/precaptaciones/conversion' => [
+    'descripcion' => 'Conversión de precaptaciones a tarea, contacto y publicación, por año, mes y funcionario (responsable del proceso y quien la registró).',
+    'respuesta' => 'regla, regla_contacto, regla_publicada, generado, validacion_contacto, filas[] (por responsable), filas_registro[] (por quien la registró) (sin clave success)',
+  ],
+  'reportes/precaptaciones' => [
+    'descripcion' => 'Informe de precaptaciones: total, series mensual y anual y distribución por funcionario, tipo, categoría, sucursal, barrio, contacto, ticket, razones de no captación, procedencia y destinación.',
+    'parametros' => ['year' => 'Año (por defecto el actual)', 'month_from' => 'Mes inicial', 'month_to' => 'Mes final', 'day_to' => 'Corta el último mes en ese día (comparar con el mismo corte del año anterior)'],
+    'respuesta' => 'success, year, total_year, serie_mensual, serie_anual, por_funcionario, por_tipo_por_mes, por_categoria, por_sucursal, por_contactado, por_tiene_ticket, por_merece_ticket, efectividad_precaptacion, por_razones_no, por_procedencia, por_destinacion …',
+  ],
+  'reportes/colocaciones/indicadores' => [
+    'descripcion' => 'Datos para Eficiencia y Efectividad de Colocaciones (arriendo): contratos entregados por año, mes y funcionario con canon, días en vitrina, canon pedido frente a logrado y días de aprobación a entrega; inmuebles publicados y colocados; embudo tarea, estudio, aprobación y colocación por medio. Sin filtros: trae todo el histórico (embudo desde 2024, publicados desde 2022).',
+    'respuesta' => 'success=true, dias_estandar (60), dias_aprobado (15), generado, colocaciones[] (year, month, funcionario_id, funcionario, total, canon, admin, vitrina_sum, vitrina_n, en_plazo, pedido_sum, logrado_sum, precio_n, aprob_sum, aprob_n, aprob_plazo, medio, fuente, tarea_ym, medio_igual, ingreso, tarea_sum, tarea_n, maduro6, caido6, maduro12, caido12), publicados[] (year, month, publicados, colocados, en_plazo), embudo_medio[] (year, month, medio, funcionario_id, funcionario, tareas, con_estudio, estudios, aprobados, rechazados, aplazados, desistidos, con_aprobado, colocadas, colocadas_aprobado, canon, ingreso, tarea_sum, tarea_n). Sin clave success; error: error=true, message, detail (500)',
+  ],
+  'reportes/captaciones/indicadores' => [
+    'descripcion' => 'Datos para Eficacia, Eficiencia, Efectividad y Productividad de Captación: captaciones nuevas por año, mes, funcionario y negocio con canon y venta, colocación y venta de lo captado, y tareas de captación que terminaron en inmueble. Sin filtros: todo el histórico.',
+    'respuesta' => 'dias_estandar (30), dias_colocacion (60), generado, captaciones[], tareas[], vinculos_fuentes[] (sin clave success)',
+  ],
+  'reportes/captaciones' => [
+    'descripcion' => 'Informe de captaciones: inmuebles captados (jet_cct_inmuebles, por fecha_publicacion), por defecto solo tipo_captacion = Nueva, con series y distribución por funcionario, tipo, negocio, barrio, procedencia, estrato, destinación y rangos de valor.',
+    'parametros' => [
+      'year' => 'Año (por defecto el actual)',
+      'month' => 'Un solo mes 1-12 (equivale a month_from = month_to)',
+      'month_from' => 'Mes inicial del rango',
+      'month_to' => 'Mes final del rango (en el mes en curso corta en el día de hoy)',
+      'day_to' => 'Corta el último mes del rango en ese día',
+      'id_empleado' => 'Funcionario que captó (columna id_funcionario)',
+      'tipo_inmueble' => 'Tipo de inmueble',
+      'tipo_negocio' => 'Arriendo, Venta o Arriendo/Venta (también categoria)',
+      'tipo_captacion' => 'Por defecto Nueva; enviar otro valor para cambiarlo',
+      'estado' => 'Estado del inmueble (opcional)',
+    ],
+    'respuesta' => 'success, year, month, total_year, serie_mensual[] (month, total), serie_anual[] (year, total), por_funcionario[] (func_key, funcionario, func_id, total), por_tipo, por_tipo_por_mes, por_categoria, por_categoria_por_mes, por_extra, por_barrio, por_procedencia, por_estrato, por_destinacion (y sus _por_mes), por_valor_arriendo, por_valor_venta (y _por_mes), valor_por_mes[] (month, canon, canon_n, venta, venta_n), extra_label',
+  ],
+  'reportes/actualizaciones' => [
+    'descripcion' => 'Informe de actualizaciones de inmuebles: total, series y distribución por funcionario, estado, tipo, categoría, destinación y observación. Con tipo=despublicaciones da el informe de despublicaciones.',
+    'parametros' => ['tipo' => 'actualizaciones (por defecto) o despublicaciones', 'year' => 'Año (por defecto el actual)', 'month' => 'Mes (0 = todo el año)'],
+    'respuesta' => 'success, total_year, serie_mensual, serie_anual, por_funcionario, por_estado, por_tipo, por_categoria, por_destinacion, por_observacion, por_inmueble, por_funcionario_mes, por_funcionario_inmueble',
+  ],
+  'reportes/despublicaciones' => [
+    'descripcion' => 'Informe de despublicaciones de inmuebles (el mismo de reportes/actualizaciones con tipo=despublicaciones), con agrupación por inmueble y por dueño.',
+    'parametros' => ['year' => 'Año (por defecto el actual)', 'month' => 'Mes (0 = todo el año)'],
+    'respuesta' => 'success, total_year, serie_mensual, serie_anual, por_funcionario, por_estado, por_tipo, por_categoria, por_destinacion, por_inmueble, por_funcionario_inmueble …',
+  ],
+  'reportes/oferta' => [
+    'descripcion' => 'Informe de oferta inmobiliaria (inventario publicado): series, acumulado, composición por tipo, negocio, destinación, barrio, procedencia, estrato y valor, inventario y antigüedad actual.',
+    'parametros' => ['year' => 'Año o all para todo el histórico', 'cutoff_year' => 'Año de corte del inventario', 'cutoff_month' => 'Mes de corte del inventario', 'solo_activos' => '1 para contar solo inmuebles a cargo de funcionarios activos (cuadra con la foto diaria)'],
+    'respuesta' => 'success, total_year, serie_mensual, serie_anual, serie_acumulado, por_funcionario, por_tipo_inmueble, por_tipo_negocio, por_destinacion, por_barrio, por_procedencia, por_estrato, por_valor_*, *_historico, por_estado, antiguedad_actual, inventario_actual',
+  ],
+  'reportes/avisos' => [
+    'descripcion' => 'Informe de avisos (retoques y nuevos): total, series mensual, anual y acumulada y distribución por funcionario y otros grupos.',
+    'parametros' => ['year' => 'Año (por defecto el actual)', 'month' => 'Mes (0 = todo el año)', 'tipo_aviso' => 'Nuevo o Retoque'],
+    'respuesta' => 'success, total_year, serie_mensual, serie_anual, serie_acumulado, por_funcionario, filters, por_<grupo>',
+  ],
+  'reportes/tickets' => [
+    'descripcion' => 'Informe de tickets (tareas): totales, series, distribución por estado, tema, departamento, medio y funcionario, atrasos y, si se pide, cumplimiento de SLA.',
+    'parametros' => ['temas' => 'Lista de temas separada por comas (o tema)', 'estados' => 'Lista de estados (o estado)', 'departamentos' => 'Lista de departamentos (o departamento)', 'creadores_por' => 'Lista de creadores (o creador_por)', 'exclude_temas' => 'Temas a excluir, separados por comas', 'include_cumplimiento' => '1 para calcular el cumplimiento de SLA', 'cumplimiento_all_years' => '1 para cumplimiento de todos los años', 'cumplimiento_limit' => 'Máximo de filas de detalle de cumplimiento (200)'],
+    'respuesta' => 'success, total_year, serie_mensual, serie_anual, por_funcionario, por_funcionario_estado, filters, atrasos_*, abiertas_stock_total, postergadas_stock_total, sla_config, cumplimiento* (si se pide), por_motivo_desistimiento, por_<grupo>',
+  ],
+  'reportes/tickets/cerrar' => [
+    'descripcion' => 'Cierra un ticket: pone estado = Cerrado y, si se envían, sus estados comercial y administrativo.',
+    'parametros' => ['_ID' => '_ID del ticket (también id_ticket, ticket_id o id)', 'estado_comercial' => 'Nuevo estado comercial', 'estado_administrativo' => 'Nuevo estado administrativo'],
+    'respuesta' => 'success, message, ticket{_ID, id_ticket, estado, estado_comercial, estado_administrativo}',
+  ],
+  'reportes/tickets/conversion' => [
+    'descripcion' => 'Conversión de tareas de Arriendo (tema ARRIENDO) en estudio, aprobación, colocación y cierre: embudo por cohorte de tareas creadas en el periodo, producción del periodo (cierres y entregas) y desgloses. Respuesta en caché (15 min si el periodo incluye el mes en curso, 6 h si está cerrado).',
+    'parametros' => [
+      'year' => 'Año (por defecto el actual)',
+      'month' => 'Un solo mes (se ignora si llegan month_from y month_to)',
+      'month_from' => 'Mes inicial del rango',
+      'month_to' => 'Mes final del rango',
+      'id_empleado' => 'Solo las tareas de ese funcionario (todo el informe)',
+      'sin_cache' => '1 para recalcular sin usar la caché',
+    ],
+    'respuesta' => 'success, year, tipo (arriendo), totales{total_tickets, tickets_con_estudio, tickets_con_estudio_aprobado, aprobados_colocados, aprobados_abiertos, negocios_cerrados, entregados, en_proceso, tickets_cerrados, postergados, cierres_registrados, cierres_aprobados, cierres_realizados, produccion_resultados, produccion_entregas, tasa_estudio, tasa_conversion, tasa_conversion_real, tasa_entrega …}, serie_mensual[] (month + mismas claves), por_funcionario[] (funcionario, id_empleado + mismas claves), por_estado_comercial, por_funcionario_estado_comercial, motivos_embudo, detalle[], meta{tipo_label, outcome_label, production_label, cohort_definition, provisional_months}, filters',
+  ],
+  'reportes/seguimiento-tickets' => [
+    'descripcion' => 'Informe de seguimientos registrados a tickets: series, por coordinador, por empleado, por ticket y los más recientes.',
+    'parametros' => ['all_years' => '1 para todos los años', 'id_coordinador' => 'Coordinador que hizo el seguimiento', 'id_ticket' => 'Un ticket'],
+    'respuesta' => 'success, year, month, month_from, month_to, total_year, total_tickets_seguidos, serie_mensual, serie_anual, serie_anual_base, por_coordinador, por_empleado, seguimientos_registrados, por_ticket, recientes',
+  ],
+  'reportes/log-llamadas' => [
+    'descripcion' => 'Registro de llamadas (jet_cct_log_llamadas) de un año o mes, con totales por motivo.',
+    'parametros' => ['id_funcionario' => 'Funcionario (también id_empleado)', 'month' => 'Mes (0 = todo el año)'],
+    'respuesta' => 'success, year, month, id_funcionario, data[], total_llamadas, por_motivo',
+  ],
+  'reportes/estudios-aseguradoras' => [
+    'descripcion' => 'Informe de estudios a la aseguradora (jet_cct_estudios_aseguradoras, por fecha del estudio): totales por resultado, tasa de aprobación, valores, tiempos de respuesta, aprobados que llegaron a contrato, motivos y desgloses por funcionario, estado, aseguradora, sucursal, creador, medio y estado del contrato.',
+    'parametros' => [
+      'year' => 'Año (por defecto el actual)',
+      'month' => 'Un solo mes (se ignora si llegan month_from y month_to)',
+      'month_from' => 'Mes inicial del rango',
+      'month_to' => 'Mes final del rango',
+      'id_empleado' => 'Funcionario responsable',
+      'estado' => 'Estado del estudio (Aprobado, Rechazado, Aplazado…)',
+      'aseguradora' => 'Aseguradora',
+      'sucursal' => 'Sucursal',
+      'creador' => 'Quien creó el estudio',
+      'estado_contrato' => 'Estado del contrato ligado',
+      'medio' => 'Medio de llegada',
+      'filtro_tickets' => 'con_tickets o sin_tickets (lista de tickets)',
+      'include_acumulado' => '1 para añadir pendientes acumulados de todos los años',
+    ],
+    'respuesta' => 'success, year, total_year, serie_mensual[] (month, total …), serie_anual, por_funcionario[] (funcionario, id_empleado, total, aprobados, rechazados, aplazados, desistidos, esperando, entregados, aprobados_caidos, valor_total, horas_suma, horas_n), serie_estado_mes, filters, por_estado / por_aseguradora / por_sucursal / por_creador / por_medio / por_estado_contrato[] (categoria, total, valor_total), totales{total, aprobados, aplazados, desaprobados, desistidos, pendientes, respondidos, tasa_aprobacion, tasa_aprobacion_sobre_total, aprobados_entregados, aprobados_desistidos, porcentaje_aprobados_entregados, porcentaje_aprobados_desistidos}, aprobados_contrato_por_funcionario[], valores{valor_total, valor_promedio}, totales_estado[], tiempos{horas_promedio, horas_min, horas_max, horas_mediana, horas_suma, respondidos_con_fecha}, por_aseguradora_resultado, motivos_rechazo, motivos, tickets[], pendientes_acumulado y pendientes_entrega_acumulado (solo con include_acumulado=1)',
+  ],
+  'reportes/contratos' => [
+    'descripcion' => 'Informe de contratos de arrendamiento: series, estado calculado (vigente, expirado, pendiente, desistido), duración, tipología, destinación, estrato, barrio, medio, afianzamiento, copropiedades y valores nuevos y expirados.',
+    'parametros' => ['fecha_base' => 'Fecha de referencia del contrato: general (entrega o inicio) u otra', 'gestion_inmueble' => 'Tipo de gestión del inmueble', 'day_to' => 'Corta el último mes en ese día'],
+    'respuesta' => 'success, year, total_year, serie_mensual, serie_anual, serie_estado_mes, estado_calculado, *_porcentaje, copropiedades_*, valores_nuevos_por_mes, valores_expirados_por_mes, totales_valores, promedios, filtros_aplicados, contratos, totales',
+  ],
+  'reportes/contratos/ocupaciones' => [
+    'descripcion' => 'Ocupaciones: contratos de arrendamiento entregados (fecha de entrega o de inicio), con totales, series, tabla anual de nuevos frente a expirados, desgloses, listado y registros con datos pendientes.',
+    'parametros' => ['year' => 'Año (vacío = todos los años)', 'destinacion_inmueble' => 'Destinación'],
+    'respuesta' => 'success, modo, year, totales{total_eventos, total_valor, promedio_valor}, serie_mensual_eventos, serie_anual_eventos, tabla_anual, por_tipo_inmueble, por_destinacion, por_sucursal, catalogos, listado[], resumen_pendientes, listado_pendientes[]',
+  ],
+  'reportes/contratos/desocupaciones' => [
+    'descripcion' => 'Desocupaciones: contratos de arrendamiento recibidos o desistidos (fecha de recibo o, si no hay, fin de contrato), con totales y canon, series, tabla anual de nuevos frente a expirados, desgloses, listado (hasta 250) y registros con datos pendientes.',
+    'parametros' => [
+      'year' => 'Año del evento (vacío = todos los años)',
+      'id_empleado' => 'Funcionario del contrato',
+      'tipo_inmueble' => 'Tipo de inmueble',
+      'destinacion_inmueble' => 'Destinación del inmueble',
+      'sucursal' => 'Sucursal',
+    ],
+    'respuesta' => 'success, modo (desocupaciones), year, totales{total_eventos, total_valor (canon), promedio_valor}, serie_mensual_eventos[] (month, total, total_valor), serie_anual_eventos[] (year, total, total_valor), tabla_anual[] (year, contratos_nuevos, valor_nuevos, contratos_expirados, valor_expirados …), por_tipo_inmueble / por_destinacion / por_sucursal (con porcentaje), catalogos{tipo_inmueble, destinacion_inmueble, sucursal}, listado[] (_ID, contrato, arrendatario, direccion, id_empleado, sucursal, tipo_inmueble, destinacion_inmueble, estado, valor_canon, fecha_evento unix), resumen_pendientes, listado_pendientes[] (mismas claves + errores[])',
+  ],
+  'reportes/contratos/consolidacion' => [
+    'descripcion' => 'Consolidación del estado actual de los contratos: arrendados, por desocupar y desocupados, con resumen y registros.',
+    'respuesta' => 'success, fuente_db, resumen, arrendados_actuales, arrendados_por_desocupar, desocupados, registros[]',
+  ],
+  'reportes/contratos/consolidacion/actualizar-pendientes' => [
+    'descripcion' => 'Corrige en lote campos faltantes o inválidos de contratos de arrendamiento (fechas, canon, contrato, arrendatario, tipo, destinación, sucursal).',
+    'parametros' => ['items' => 'Lista de {_ID, campos: {campo: valor}} (JSON o texto JSON)', 'solo_faltantes' => 'true (por defecto): solo llena campos vacíos o inválidos'],
+    'respuesta' => 'success, resumen{total_items, actualizados, sin_cambios, errores}, detalle[]',
+  ],
+  'reportes/cotizaciones' => [
+    'descripcion' => 'Informe de cotizaciones enviadas a clientes: totales, tickets únicos, series, por funcionario, sucursal, destinatario y ticket, e inmuebles y estudios por consultor.',
+    'parametros' => ['all_years' => '1 para todos los años', 'tipo' => 'Tipo de cotización', 'id_ticket' => 'Un ticket'],
+    'respuesta' => 'success, year, total_year, tickets_unicos_year, total_cotizaciones, serie_mensual, serie_anual, por_funcionario, por_sucursal, por_destinatario, por_ticket, recientes, inmuebles_stats, inmuebles_por_consultor, estudios_por_consultor, estudios_stats',
+  ],
+  'reportes/mantenimiento' => [
+    'descripcion' => 'Informe de revisiones de mantenimiento preventivas o correctivas: totales, serie mensual, estados, cotizaciones, envío, casos y calidad.',
+    'parametros' => ['mode' => 'preventiva (por defecto) o correctiva'],
+    'respuesta' => 'success, mode, year, totales, mensual, estados, tipos_cotizacion, envio, casos, calidad, filters',
+  ],
+  'reportes/competencias' => [
+    'descripcion' => 'Competidores (otras inmobiliarias) registrados en precaptaciones o avisos: por competidor, barrio, categoría y destinación.',
+    'parametros' => ['tipo' => 'precaptaciones (por defecto) o avisos'],
+    'respuesta' => 'success, tipo, year, total_competencias, competidores, por_barrio, por_categoria, por_destinacion, matriz_barrio',
+  ],
+  'reportes/tickets/actualizaciones' => [
+    'descripcion' => 'Estado de actualización de los tickets activos: al día frente a vencidos (5 o más días hábiles sin gestión), por estado, funcionario, seguimiento y departamento.',
+    'parametros' => ['seguimiento_state' => 'Estado de seguimiento', 'encargado_seg' => 'Encargado del seguimiento', 'antiguedad' => 'Días mínimos de antigüedad o all (por defecto)'],
+    'respuesta' => 'success, year, month, total_year, total_activos, al_dia, porcentaje_al_dia, porcentaje_vencido, serie_mensual, serie_anual, por_estado_com, por_estado_adm, por_funcionario, por_seguimiento, por_encargado, resumen_empleados, resumen_departamentos, dropdown_departamento',
+  ],
+  'reportes/club-pph' => [
+    'descripcion' => 'Informe de afiliados del Club PPH: series, membresía, activos, funcionario, barrio, copropiedad, recientes y captaciones con procedencia Club PPH.',
+    'parametros' => ['search' => 'Texto a buscar (también q)', 'tiene_tarjeta' => 'Si o No'],
+    'respuesta' => 'year, filters, serie_mensual, serie_anual, por_membresia, por_activo, por_funcionario, por_barrio, por_copropiedad, recientes, captaciones_pph',
+  ],
+  'reportes/fondo-club-pph' => [
+    'descripcion' => 'Informe del fondo del Club PPH: miembros, puntos, movimientos del fondo, aportes de la empresa e historial.',
+    'parametros' => ['search' => 'Texto a buscar (también q)', 'tipo_punto' => 'Tipo de punto o movimiento'],
+    'respuesta' => 'year, filters, totales, totales_resumen, totales_fondo, totales_historial, serie_mensual_miembros, serie_anual_miembros, serie_mensual_fondo, por_membresia, por_tipo_punto, por_actor_fondo, puntos_pasados_por_aliado, aporte_empresa_por_historial, miembros_recientes, movimientos_fondo_recientes, historial_reciente …',
+  ],
+  'reportes/servicios-publicos' => [
+    'descripcion' => 'Informe de revisiones de servicios públicos (luz, agua, gas) de los inmuebles: totales, series y resultados por tipo de servicio.',
+    'parametros' => ['resultado' => 'Resultado de la revisión', 'search' => 'Texto a buscar (también q)'],
+    'respuesta' => 'success, year, totales, serie_mensual, serie_anual, por_funcionario, por_sucursal, por_tipo_inmueble, por_tipo_negocio, por_destinacion, por_barrio, por_estrato, por_resultado_luz, por_resultado_agua, por_resultado_gas, resultados, recientes',
+  ],
+  'reportes/avisos-en-fachada' => [
+    'descripcion' => 'Avisos en fachada de inmuebles públicos: estado de retoque (ok, alerta, vencido) y de instalación de avisos nuevos (a tiempo, atrasado), por funcionario y tipo.',
+    'parametros' => ['ruta' => 'Ruta de recorrido'],
+    'respuesta' => 'success, retoque{estadisticas, resumen_empleados, resumen_tipos}, nuevo{estadisticas, resumen_empleados, resumen_tipos}',
+  ],
+  'reportes/avisos-en-fachada/filtros' => [
+    'descripcion' => 'Opciones de filtro del informe de avisos en fachada.',
+    'respuesta' => 'success, tipo_inmueble[], destinacion[], ruta[]',
+  ],
+  'reportes/avisos-en-fachada/listar' => [
+    'descripcion' => 'Listado de inmuebles del informe de avisos en fachada con su estado y días.',
+    'parametros' => ['tipo_aviso' => 'retoque o nuevo (vacío = ambos)', 'ruta' => 'Ruta de recorrido'],
+    'respuesta' => 'success, data[] (codigo, tipo_inmueble, tipo_negocio, funcionario, barrio, direccion, ruta, destinacion, es_retoque, es_nuevo, estado, dias, max)',
+  ],
+  'reportes/pendientes-actualizacion' => [
+    'descripcion' => 'Inmuebles pendientes de actualizar (en alerta o vencidos según días desde la última actualización y el tipo de negocio), con resumen por funcionario y tipo.',
+    'parametros' => ['estado' => 'Alerta o Vencido', 'tipo_negocio' => 'Tipo de negocio'],
+    'respuesta' => 'success, estadisticas, resumen_pendientes_totales{alerta, vencido, total_pendientes}, detalles, resumen_empleados, resumen_tipos',
+  ],
+  'reportes/pendientes-actualizacion/listar' => [
+    'descripcion' => 'Listado paginado de inmuebles pendientes de actualizar.',
+    'parametros' => ['estado' => 'Vencido (por defecto) o Alerta', 'limit' => 'Tamaño de página (50)', 'offset' => 'Desplazamiento'],
+    'respuesta' => 'success, estado, total, limit, offset, data[]',
+  ],
+
+  // ===== Reporte semanal =====
+  'reporte-semanal/tickets-por-funcionario' => [
+    'descripcion' => 'Tickets de la semana por funcionario, con catálogos de filtro y atrasos.',
+    'parametros' => ['start_date' => 'Fecha inicial Y-m-d (por defecto hace 7 días)', 'end_date' => 'Fecha final Y-m-d (por defecto hoy)', 'tema_ayuda' => 'Tema del ticket'],
+    'respuesta' => 'data, rango, start_date, end_date, catalogos, resumen, atrasos_total',
+  ],
+  'reporte-semanal/precaptaciones-arriendo' => [
+    'descripcion' => 'Precaptaciones de arriendo de la semana por funcionario.',
+    'parametros' => ['start_date' => 'Fecha inicial Y-m-d (por defecto hace 7 días)', 'end_date' => 'Fecha final Y-m-d (por defecto hoy)'],
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/precaptaciones' => [
+    'descripcion' => 'Alias de reporte-semanal/precaptaciones-arriendo.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/actualizaciones-arriendo' => [
+    'descripcion' => 'Actualizaciones y recaptaciones de inmuebles en arriendo de la semana, con pendientes por funcionario.',
+    'parametros' => ['start_date' => 'Fecha inicial Y-m-d', 'end_date' => 'Fecha final Y-m-d'],
+    'respuesta' => 'data, rango, start_date, end_date, resumen, pendientes_funcionarios',
+  ],
+  'reporte-semanal/actualizaciones' => [
+    'descripcion' => 'Alias de reporte-semanal/actualizaciones-arriendo.',
+    'respuesta' => 'data, rango, start_date, end_date, resumen, pendientes_funcionarios',
+  ],
+  'reporte-semanal/retoques-avisos' => [
+    'descripcion' => 'Retoques de avisos de la semana por funcionario.',
+    'parametros' => ['start_date' => 'Fecha inicial Y-m-d', 'end_date' => 'Fecha final Y-m-d'],
+    'respuesta' => 'data, rango, start_date, end_date, resumen, resumen_funcionarios',
+  ],
+  'reporte-semanal/retoques-detalle' => [
+    'descripcion' => 'Detalle de los inmuebles retocados en la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/avisos-nuevos' => [
+    'descripcion' => 'Avisos nuevos (tipo_aviso = Nuevo) de la semana por funcionario.',
+    'respuesta' => 'data, rango, start_date, end_date, resumen, resumen_funcionarios',
+  ],
+  'reporte-semanal/avisos-nuevos-detalle' => [
+    'descripcion' => 'Detalle de los avisos nuevos de la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/captaciones-arriendo' => [
+    'descripcion' => 'Captaciones en arriendo de la semana por funcionario.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/captaciones' => [
+    'descripcion' => 'Alias de reporte-semanal/captaciones-arriendo.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/captaciones-detalle' => [
+    'descripcion' => 'Detalle de los inmuebles captados en la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/llamadas-totales-arriendo' => [
+    'descripcion' => 'Llamadas totales de arriendo de la semana por funcionario.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/llamadas-totales' => [
+    'descripcion' => 'Alias de reporte-semanal/llamadas-totales-arriendo.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/llamadas-captacion-arriendo' => [
+    'descripcion' => 'Llamadas de captación en arriendo de la semana por funcionario.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/llamadas-captacion' => [
+    'descripcion' => 'Alias de reporte-semanal/llamadas-captacion-arriendo.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/tickets-captacion-arriendo' => [
+    'descripcion' => 'Revisión de tickets de captación en arriendo de la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/tickets-captacion' => [
+    'descripcion' => 'Alias de reporte-semanal/tickets-captacion-arriendo.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/auditoria-avisos-nuevos' => [
+    'descripcion' => 'Auditoría de avisos nuevos de captación en arriendo: inmuebles publicados en la semana con su información.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/seguimiento-tickets' => [
+    'descripcion' => 'Seguimientos de tickets registrados en la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/corregir-seguimiento-empleado' => [
+    'descripcion' => 'Mantenimiento: llena el id_empleado vacío de los seguimientos de tickets con el funcionario del ticket.',
+    'respuesta' => 'updated, remaining',
+  ],
+  'reporte-semanal/cotizaciones-inmuebles' => [
+    'descripcion' => 'Cotizaciones de la semana y cuántos inmuebles se enviaron en cada una (meta: 3 o más).',
+    'respuesta' => 'data, inmuebles_stats, total_inmuebles_refs, avg_inmuebles_por_cotizacion, cotizaciones_3_plus, pct_cumplimiento, rango, start_date, end_date',
+  ],
+  'reporte-semanal/club-pph' => [
+    'descripcion' => 'Afiliaciones al Club PPH de la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/contratos-arrendamiento' => [
+    'descripcion' => 'Contratos de arrendamiento de la semana, con detalle.',
+    'respuesta' => 'data, detalle, rango, start_date, end_date',
+  ],
+  'reporte-semanal/estudios-aseguradoras' => [
+    'descripcion' => 'Estudios a la aseguradora de la semana.',
+    'respuesta' => 'data, rango, start_date, end_date',
+  ],
+  'reporte-semanal/debug' => [
+    'descripcion' => 'Mantenimiento: depuración del reporte semanal; muestra los parámetros recibidos y lo que se busca en las tablas.',
+    'respuesta' => 'debug',
+  ],
+  'reporte-semanal/diagnostico' => [
+    'descripcion' => 'Mantenimiento: diagnóstico de qué datos existen en las tablas para la semana de start_date.',
+    'parametros' => ['start_date' => 'Cualquier fecha de la semana (Y-m-d); se toma de lunes a domingo'],
+    'respuesta' => 'diagnostico',
+  ],
+
+  // ===== Funcionarios y acceso =====
+  'funcionarios/list' => [
+    'descripcion' => 'Lista los funcionarios (tabla jet_cct_funcionarios) con el nombre de su cargo. Por defecto solo los activos. Devuelve todas las columnas de la tabla, menos la clave de acceso de otras apps (pass_others_apss).',
+    'parametros' => [
+      'include_inactive' => '1 para incluir los inactivos',
+      'roles' => 'Roles separados por comas, p. ej. Comercial,Servicio al cliente (solo por GET)',
+      'compensacion' => '1 (antiguo): solo roles Servicio al cliente, Comercial y Gerencia (solo por GET; se ignora si llega roles)',
+      'id_cargo' => 'Uno o varios ids de cargo separados por comas',
+    ],
+    'respuesta' => 'success, funcionarios[] (_ID, id_empleado, nombre, activo Si/No, rol, id_cargo, nombre_cargo y demás columnas), ordenados por nombre',
+  ],
+  'funcionarios/reporte-config' => [
+    'descripcion' => 'Configuración del selector de funcionarios del reporte: todos o una selección de ids.',
+    'respuesta' => 'mode (all o selected), ids[]',
+  ],
+  'funcionarios/reporte-config/save' => [
+    'descripcion' => 'Guarda la configuración del selector de funcionarios del reporte. Cuerpo JSON {mode: all|selected, ids: [..]}.',
+    'respuesta' => 'success, mode, ids[]',
+  ],
+  'funcionarios/cargos' => [
+    'descripcion' => 'Cargos de los funcionarios (nombres e ids), para filtros y configuración de acceso.',
+    'respuesta' => 'success, cargos[], cargos_items[]',
+  ],
+  'acceso/enlace' => [
+    'descripcion' => 'Valida el enlace firmado que llega desde el panel y entrega una sesión para Reportes gerenciales.',
+    'parametros' => ['token' => 'Token firmado del enlace'],
+    'respuesta' => 'success, activo, sesion y los datos del perfil si es válido; activo=false si el control de acceso está apagado; 401/403 con message si no',
+  ],
+  'acceso/estado' => [
+    'descripcion' => 'Si el control de acceso está activo y, con una sesión válida, el perfil del usuario y las secciones que puede ver.',
+    'parametros' => ['sesion' => 'Sesión (también por cabecera Authorization: Bearer)'],
+    'respuesta' => 'success, activo, perfil',
+  ],
+  'acceso/config' => [
+    'descripcion' => 'Solo administradores: cargos, cuántos funcionarios tiene cada uno y la visibilidad guardada.',
+    'parametros' => ['sesion' => 'Sesión de administrador (también Authorization: Bearer)'],
+    'respuesta' => 'success, cargos[] (id_cargo, nombre, funcionarios, claves, admin, updated_at), admins_config',
+  ],
+  'acceso/config/save' => [
+    'descripcion' => 'Solo administradores: guarda qué secciones ve un cargo y si es administrador.',
+    'parametros' => ['id_cargo' => 'Cargo', 'claves' => 'Lista de claves de sección visibles', 'admin' => '1 si el cargo es administrador', 'sesion' => 'Sesión de administrador'],
+    'respuesta' => 'success, id_cargo, claves, admin',
+  ],
+  'funcionarios/others-apps/login' => [
+    'descripcion' => 'Inicio de sesión de otras aplicaciones (p. ej. cartera) con el usuario y clave guardados en el funcionario. Si el servidor define OTHERS_APPS_SHARED_KEY exige la cabecera X-Others-Apps-Key.',
+    'parametros' => ['user' => 'Usuario (columna user_others_apss)', 'pass' => 'Clave'],
+    'respuesta' => 'success, auth, ok, funcionario_row_id, id_empleado, nombre, cargo, user (si falla: success=false, message)',
+  ],
+  'funcionarios/globales' => [
+    'descripcion' => 'Grupos de funcionarios globales: un id que agrupa varios funcionarios.',
+    'parametros' => ['all' => '1 para incluir los inactivos'],
+    'respuesta' => 'success, groups[], mapa',
+  ],
+  'funcionarios/globales/save' => [
+    'descripcion' => 'Crea o actualiza un grupo de funcionarios globales.',
+    'parametros' => ['id_empleado_global' => 'Id del grupo', 'ids_funcionarios' => 'Ids de los funcionarios (lista, JSON o separados por comas; también ids o funcionarios)', 'activo' => 'Si o No'],
+    'respuesta' => 'success, group, id_empleado_global, nombre_global, activo, ids_funcionarios',
+  ],
+  'funcionarios/globales/delete' => [
+    'descripcion' => 'Desactiva un grupo de funcionarios globales o, con hard=1, lo borra.',
+    'parametros' => ['id_empleado_global' => 'Id del grupo', 'hard' => '1 para borrar en lugar de desactivar'],
+    'respuesta' => 'success, id_empleado_global, mode (soft o hard)',
+  ],
+
+  // ===== Historial =====
+  'historial' => [
+    'descripcion' => 'Historial diario guardado (fotos del día) de cumplimiento por funcionario: avisos, actualizaciones, tickets o revisiones pendientes.',
+    'parametros' => ['tipo' => 'avisos (por defecto), actualizaciones, tickets o pendientes_revisiones', 'fecha_inicio' => 'Y-m-d (por defecto el día 1 del mes)', 'fecha_fin' => 'Y-m-d (por defecto hoy)', 'fecha_ref' => 'Solo la foto de esa fecha', 'fallback_forward' => '1 para usar la foto siguiente si no hay de esa fecha', 'casos_al_dia' => '1 (tickets) para contar los casos al día'],
+    'respuesta' => 'success, tipo, fecha_inicio, fecha_fin, fecha_ref, fecha_snapshot_ref, total_registros, data[]',
+  ],
+  'historial/live' => [
+    'descripcion' => 'Cumplimiento calculado en vivo (hoy) de un funcionario, con el mismo formato del historial.',
+    'parametros' => ['tipo' => 'avisos (por defecto) o actualizaciones', 'id_empleado' => 'Funcionario (obligatorio)'],
+    'respuesta' => 'success, tipo, live, fecha_ref, total_registros, data[]',
+  ],
+
+  // ===== Compensación =====
+  'compensacion/calcular' => [
+    'descripcion' => 'Calcula una compensación con el motor SKC (carpeta ../skc del servidor). Recibe los datos del cálculo por GET, formulario o JSON y devuelve lo que responda el motor.',
+    'respuesta' => 'Respuesta del motor SKC; error: ok=false, error',
+  ],
+  'compensacion/datos-consultor' => [
+    'descripcion' => 'Metas (presupuestos) y resultados del mes de un consultor para la compensación, con sus fuentes.',
+    'parametros' => ['id_empleado' => '_ID del funcionario (se resuelve a su id_empleado)', 'mes' => 'Mes abreviado: ene, feb, mar … (por defecto ene)', 'nombre_funcionario' => 'Nombre de respaldo'],
+    'respuesta' => 'success, id_empleado, nombre_consultor, mes, mes_num, year, presupuestos, resultados, fuentes, debug',
+  ],
+  'compensacion/variables' => [
+    'descripcion' => 'GET: variables de compensación de un perfil. POST: las guarda (cuerpo JSON {perfil, variables}).',
+    'parametros' => ['perfil' => 'Perfil de compensación (por defecto consultor)', 'variables' => 'POST: lista de variables a guardar'],
+    'respuesta' => 'success, perfil, variables',
+  ],
+  'compensacion/resultado' => [
+    'descripcion' => 'Guarda el resultado de la compensación de un funcionario en un mes (valores, variables, desgloses y PDF en base64). Reemplaza el del mismo funcionario, perfil, año y mes.',
+    'parametros' => ['mes_num' => 'Mes 1-12', 'pdf_base64' => 'PDF del resultado en base64'],
+    'respuesta' => 'success, id_empleado, perfil, year, mes_num',
+  ],
+  'compensacion/historial' => [
+    'descripcion' => 'Compensaciones guardadas de un funcionario (sin el PDF).',
+    'parametros' => ['perfil' => 'Perfil (por defecto consultor)', 'year' => 'Año (0 = todos)'],
+    'respuesta' => 'success, historial[]',
+  ],
+  'compensacion/informe-anual' => [
+    'descripcion' => 'Compensaciones guardadas de todos los funcionarios de un año (sin PDF), con su nombre; el consolidado se arma en el frontend.',
+    'parametros' => ['mes_num' => 'Solo ese mes', 'perfil' => 'Solo ese perfil'],
+    'respuesta' => 'success, year, mes_num, resultados[]',
+  ],
+  'compensacion/resumen' => [
+    'descripcion' => 'Alias de compensacion/informe-anual (normalmente con mes_num para un solo mes).',
+    'parametros' => ['mes_num' => 'Mes 1-12', 'perfil' => 'Solo ese perfil'],
+    'respuesta' => 'success, year, mes_num, resultados[]',
+  ],
+  'compensacion/resultado-pdf' => [
+    'descripcion' => 'Descarga el PDF guardado de una compensación (por id o por funcionario, perfil, año y mes).',
+    'parametros' => ['id' => 'Id del resultado', 'mes_num' => 'Mes 1-12'],
+    'respuesta' => 'PDF (application/pdf); error en JSON: success=false, message',
+  ],
+  'compensacion/base-real' => [
+    'descripcion' => 'Base real de compensación de un consultor (o de todos si no se envía id_empleado) en un mes: administración y derechos de los contratos entregados, desocupaciones y comparación con el modelo ideal.',
+    'parametros' => ['mes' => 'Mes 1-12', 'id_empleado' => 'Consultor (vacío = global)'],
+    'respuesta' => 'base_real, admin_mensual, derechos_mes, canon_total, produccion, colocacion_total_mes, afectacion, vr_a_valorar, num_contratos, contratos[], num_desocupaciones, desocupaciones[], detalle_real, detalle_ideal, mes, year, scope, rango …',
+  ],
+  'compensacion/servicios-arrendatario-indicadores' => [
+    'descripcion' => 'Presupuesto y resultado del mes de los indicadores de cartera para el perfil servicios al arrendatario: facturación, recaudo total, saldo de cartera, recaudo a primera fecha e incumplimiento de contratos, con sus razones. Lee finanzas_otros_indicadores_mensual primero en la API de cartera (compensacion/indicadores, si CARTERA_API_CLAVE está configurada), luego en la base de datos de cartera y, si no hay datos, en la local.',
+    'parametros' => [
+      'year' => 'Año (por defecto el actual; mínimo 2000)',
+      'mes_num' => 'Mes 1-12 (por defecto el actual)',
+      'area_id' => 'Área de finanzas a leer (vacío = se elige sola o se suman todas)',
+    ],
+    'respuesta' => 'success, area_id (aplicada), area_id_solicitada, year, mes_num, source_table, indicadores{facturacion_total, recaudo_total, saldo_cartera_fin_mes, recaudo_primera_fecha, incumplimiento_contratos: {presupuesto, resultado}}, ratios{efectividad_recaudo_total_pct, saldo_cartera_facturacion_pct, efectividad_recaudo_primera_fecha_pct}, origen_datos (cartera_api_area, cartera_api_area_auto, cartera_api_all_areas, area_solicitada, area_auto, all_areas o <fuente>_area…), coverage_score, resultado_fallback_desde_presupuesto (si aplica), warning. Error 400: success=false, message',
+  ],
+  'compensacion/parametros' => [
+    'descripcion' => 'GET: parámetros globales del modelo de compensación (prestaciones, techos, fuentes y visibilidad de tipos). POST: guarda los que lleguen en el cuerpo JSON (cada clave por separado).',
+    'parametros' => ['prestaciones' => 'POST: lista {key, label, pct, cuando}', 'techos' => 'POST: {default_por_perfil, por_cargo}', 'fuentes' => 'POST: lista de fuentes de ejecución por variable'],
+    'respuesta' => 'success, prestaciones, techos, fuentes, visibilidad_tipos',
+  ],
+  'compensacion/revisiones-stats' => [
+    'descripcion' => 'Cumplimiento de revisiones preventivas y de servicios públicos del mes (realizadas a tiempo, tarde y pendientes) para la compensación del auxiliar contractual.',
+    'parametros' => ['mes_num' => 'Mes 1-12'],
+    'respuesta' => 'success, mes_num, year, version, fecha_corte, pendientes_preventiva, pendientes_servicios, por_mes_preventiva, por_mes_servicios …',
+  ],
+  'compensacion/administracion-mantenimiento' => [
+    'descripcion' => 'Administración ganada en el mes por cotizaciones de mantenimiento aceptadas (aprobadas o finalizadas).',
+    'parametros' => ['mes_num' => 'Mes 1-12 (por defecto el actual)'],
+    'respuesta' => 'success, mes_num, year y el resumen de administración',
+  ],
+  'compensacion/aux-servicios-configuracion' => [
+    'descripcion' => 'Configuración vigente de la liquidación de auxiliares de servicios inmobiliarios (factores, valor de transporte y umbrales de wp_jet_cct_confi_sistema).',
+    'respuesta' => 'success, configuracion',
+  ],
+  'compensacion/aux-servicios-escalas' => [
+    'descripcion' => 'Escalas de ajuste por cumplimiento de avisos y precaptaciones, con el valor unitario resultante en cada rango.',
+    'respuesta' => 'success, configuracion, escalas{avisos, precaptaciones}',
+  ],
+  'compensacion/aux-servicios-liquidacion' => [
+    'descripcion' => 'GET: calcula la liquidación mensual de un auxiliar de servicios por avisos y precaptaciones. POST: guarda la liquidación (cuerpo JSON con los valores calculados y el PDF).',
+    'parametros' => ['funcionario_id' => 'GET: funcionario (obligatorio)', 'mes_num' => 'Mes 1-12 (obligatorio)', 'id_empleado' => 'POST: funcionario'],
+    'respuesta' => 'GET: success, funcionario_id, mes{mes_num, mes_abrev, year}, cantidad_avisos_funcionario, tasa_global_avisos_empresa, cumplimiento_avisos, valor_unitario_aviso, total_avisos, cantidad_precaptaciones_funcionario, tasa_global_precaptaciones_empresa, cumplimiento_precaptaciones, valor_unitario_precaptacion, total_precaptaciones, total_pagar …',
+  ],
+  'compensacion/aux-servicios-historial' => [
+    'descripcion' => 'Liquidaciones guardadas de un auxiliar de servicios.',
+    'parametros' => ['funcionario_id' => 'Funcionario', 'year' => 'Año (0 = todos)'],
+    'respuesta' => 'success, historial[]',
+  ],
+  'compensacion/aux-servicios-pdf' => [
+    'descripcion' => 'Descarga el PDF guardado de una liquidación de auxiliar de servicios.',
+    'parametros' => ['id' => 'Id de la liquidación', 'funcionario_id' => 'Funcionario (si no se envía id)'],
+    'respuesta' => 'PDF (application/pdf); error en JSON: success=false, message',
+  ],
+  'compensacion/regenerar-snapshot-tickets' => [
+    'descripcion' => 'Mantenimiento: regenera la foto del historial de tickets de una fecha (todos o un funcionario). Si el servidor define una clave compartida, la exige.',
+    'parametros' => ['fecha' => 'Fecha Y-m-d (obligatoria)', 'force' => '1 para sobrescribir aunque ya exista', 'id_empleado' => 'Solo ese funcionario', 'shared_key' => 'Clave compartida (o cabecera X-Reportes-Shared-Key / X-Others-Apps-Key)'],
+    'respuesta' => 'success, fecha, id_empleado, total_encontrados, actualizados, omitidos, errores, detalles',
+  ],
+  'compensacion/regenerar-snapshot-operativo' => [
+    'descripcion' => 'Mantenimiento: ejecuta CapturaHistorial.php para regenerar la foto de una fecha sin tickets (avisos, retoques, actualizaciones y revisiones).',
+    'parametros' => ['fecha' => 'Fecha Y-m-d (obligatoria)', 'shared_key' => 'Clave compartida (o cabecera)'],
+    'respuesta' => 'success, fecha, modo, exit_code, command, output[], message',
+  ],
+  'compensacion/regenerar-snapshot-avisos' => [
+    'descripcion' => 'Mantenimiento: regenera solo la foto de avisos de una fecha (CapturaHistorial.php --only-avisos).',
+    'parametros' => ['fecha' => 'Fecha Y-m-d (obligatoria)', 'shared_key' => 'Clave compartida (o cabecera)'],
+    'respuesta' => 'success, fecha, modo, exit_code, command, output[]',
+  ],
+  'compensacion/regenerar-snapshot-actualizaciones' => [
+    'descripcion' => 'Mantenimiento: regenera solo la foto de actualizaciones de una fecha (CapturaHistorial.php --only-actualizaciones).',
+    'parametros' => ['fecha' => 'Fecha Y-m-d (obligatoria)', 'shared_key' => 'Clave compartida (o cabecera)'],
+    'respuesta' => 'success, fecha, modo, exit_code, command, output[]',
+  ],
+  'compensacion/regenerar-snapshot-revisiones' => [
+    'descripcion' => 'Mantenimiento: regenera solo la foto de revisiones de una fecha (CapturaHistorial.php --only-revisiones).',
+    'parametros' => ['fecha' => 'Fecha Y-m-d (obligatoria)', 'shared_key' => 'Clave compartida (o cabecera)'],
+    'respuesta' => 'success, fecha, modo, exit_code, command, output[]',
+  ],
+
+  // ===== Barrios =====
+  'barrios/listar' => [
+    'descripcion' => 'Lista de barrios distintos (tabla jet_cct_barrios) para filtros.',
+    'respuesta' => 'success, items[] (barrio), total',
+  ],
+];

@@ -12,6 +12,17 @@ class ReporteFinanciero
       json(['error' => true, 'message' => 'El año solicitado no es válido.'], 422);
     }
 
+    // Primero la API de cartera (mismas consultas, sin sus credenciales de base de datos).
+    // Sin clave o si falla, se lee su base de datos como antes.
+    $avisoCartera = null;
+    if (class_exists('CarteraApi') && CarteraApi::configurada()) {
+      try {
+        json(self::desdeCarteraApi($year));
+      } catch (Throwable $e) {
+        $avisoCartera = 'API de cartera no disponible (' . $e->getMessage() . '); se leyó su base de datos.';
+      }
+    }
+
     $connection = self::connectFinanzasDb();
     if ($connection === null) {
       json([
@@ -31,45 +42,86 @@ class ReporteFinanciero
       $breachIncome = self::incomeRows($db, $year, self::BREACH_ACCOUNT_CODE);
       $breachCatalog = self::accountCatalog($db, self::BREACH_ACCOUNT_CODE);
 
-      json([
-        'error' => false,
-        'year' => $year,
-        'previous_year' => $year - 1,
-        'credits' => [
-          'label' => 'Créditos colocados',
-          'source' => 'finanzas_otros_indicadores_mensual',
-          'area_id' => 3,
-          'updated_at' => self::latestUpdate($db, 'finanzas_otros_indicadores_mensual'),
-          'monthly' => $credits,
-        ],
-        'income' => [
-          'label' => 'Ingresos por colocaciones de créditos',
-          'account_code' => self::INTEREST_ACCOUNT_CODE,
-          'account_label' => 'Intereses remuneratorios',
-          'catalog_label' => $incomeCatalog['nombre'] ?? null,
-          'source' => 'cuentas_proyeccion_mensual',
-          'area_id' => 1,
-          'updated_at' => self::latestUpdate($db, 'cuentas_proyeccion_mensual'),
-          'monthly' => $income,
-        ],
-        'breach_income' => [
-          'label' => 'Ingresos por incumplimiento de contrato',
-          'account_code' => self::BREACH_ACCOUNT_CODE,
-          'account_label' => 'Incumplimiento de contratos',
-          'catalog_label' => $breachCatalog['nombre'] ?? null,
-          'source' => 'cuentas_proyeccion_mensual',
-          'area_id' => 1,
-          'updated_at' => self::latestUpdate($db, 'cuentas_proyeccion_mensual'),
-          'monthly' => $breachIncome,
-        ],
+      json(($avisoCartera ? ['aviso_cartera_api' => $avisoCartera] : []) + self::armar($year, [
+        'credits' => $credits,
+        'credits_updated_at' => self::latestUpdate($db, 'finanzas_otros_indicadores_mensual'),
+        'income' => $income,
+        'income_label' => $incomeCatalog['nombre'] ?? null,
+        'breach_income' => $breachIncome,
+        'breach_label' => $breachCatalog['nombre'] ?? null,
+        'accounts_updated_at' => self::latestUpdate($db, 'cuentas_proyeccion_mensual'),
         'connection_source' => $connection['source'],
-      ]);
+      ]));
     } catch (Throwable $e) {
       error_log('[ReporteFinanciero] ' . $e->getMessage());
       json(['error' => true, 'message' => 'No fue posible consultar el informe financiero.'], 500);
     } finally {
       $db->close();
     }
+  }
+
+  /** Lee las mismas cifras de la API de cartera (ruta financiero/resumen). */
+  public static function desdeCarteraApi(int $year): array
+  {
+    $r = CarteraApi::get('financiero/resumen', [
+      'anio' => $year,
+      'cuentas' => self::INTEREST_ACCOUNT_CODE . ',' . self::BREACH_ACCOUNT_CODE,
+    ]);
+    $cuentas = is_array($r['cuentas'] ?? null) ? $r['cuentas'] : [];
+    $interes = $cuentas[self::INTEREST_ACCOUNT_CODE] ?? null;
+    $incumplimiento = $cuentas[self::BREACH_ACCOUNT_CODE] ?? null;
+    if (!is_array($r['creditos'] ?? null) || !is_array($interes['filas'] ?? null) || !is_array($incumplimiento['filas'] ?? null)) {
+      throw new RuntimeException('respuesta incompleta');
+    }
+    return self::armar($year, [
+      'credits' => self::numericRows($r['creditos']),
+      'credits_updated_at' => $r['creditos_actualizado'] ?? null,
+      'income' => self::numericRows($interes['filas']),
+      'income_label' => $interes['nombre'] ?? null,
+      'breach_income' => self::numericRows($incumplimiento['filas']),
+      'breach_label' => $incumplimiento['nombre'] ?? null,
+      'accounts_updated_at' => $r['cuentas_actualizado'] ?? null,
+      'connection_source' => 'cartera_api',
+    ]);
+  }
+
+  /** Respuesta de reportes/financiero, igual venga de la API o de la base de datos de cartera. */
+  public static function armar(int $year, array $d): array
+  {
+    return [
+      'success' => true,
+      'error' => false,
+      'year' => $year,
+      'previous_year' => $year - 1,
+      'credits' => [
+        'label' => 'Créditos colocados',
+        'source' => 'finanzas_otros_indicadores_mensual',
+        'area_id' => 3,
+        'updated_at' => $d['credits_updated_at'],
+        'monthly' => $d['credits'],
+      ],
+      'income' => [
+        'label' => 'Ingresos por colocaciones de créditos',
+        'account_code' => self::INTEREST_ACCOUNT_CODE,
+        'account_label' => 'Intereses remuneratorios',
+        'catalog_label' => $d['income_label'],
+        'source' => 'cuentas_proyeccion_mensual',
+        'area_id' => 1,
+        'updated_at' => $d['accounts_updated_at'],
+        'monthly' => $d['income'],
+      ],
+      'breach_income' => [
+        'label' => 'Ingresos por incumplimiento de contrato',
+        'account_code' => self::BREACH_ACCOUNT_CODE,
+        'account_label' => 'Incumplimiento de contratos',
+        'catalog_label' => $d['breach_label'],
+        'source' => 'cuentas_proyeccion_mensual',
+        'area_id' => 1,
+        'updated_at' => $d['accounts_updated_at'],
+        'monthly' => $d['breach_income'],
+      ],
+      'connection_source' => $d['connection_source'],
+    ];
   }
 
   private static function creditRows(mysqli $db, int $year): array

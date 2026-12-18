@@ -36,7 +36,7 @@ class ColocacionesIndicadores
   public static function estadisticas()
   {
     try {
-      json(self::calcular(db()));
+      json(['success' => true] + self::calcular(db()));
     } catch (\Throwable $e) {
       json(["error" => true, "message" => "Error calculando los indicadores de colocaciones", "detail" => $e->getMessage()], 500);
     }

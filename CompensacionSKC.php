@@ -1839,9 +1839,73 @@ class CompensacionSKC
     $origen = 'all_areas';
     $sourceWarning = $apiWarning;
 
-    // 1) Prioridad: BD de cartera (fuente oficial de los modulos de recaudos).
+    // 0) Prioridad: API de cartera (CarteraApi.php). Hace en cartera las mismas consultas
+    // que el paso 1, sin que reportes necesite las credenciales de su base de datos.
+    // Sin clave configurada o si falla, se sigue con el paso 1 como antes.
+    $leidoDeApiCartera = false;
+    if (class_exists('CarteraApi') && CarteraApi::configurada()) {
+      try {
+        $respuestaCartera = CarteraApi::get('compensacion/indicadores', ['anio' => $year, 'mes' => $mesNum]);
+        $filasPorArea = [];
+        foreach ((array) ($respuestaCartera['por_area'] ?? []) as $bloque) {
+          $idArea = (int) ($bloque['area_id'] ?? 0);
+          if ($idArea > 0) $filasPorArea[$idArea] = is_array($bloque['filas'] ?? null) ? $bloque['filas'] : [];
+        }
+        $filasTodas = is_array($respuestaCartera['todas'] ?? null) ? $respuestaCartera['todas'] : [];
+        $leidoDeApiCartera = true;
+
+        if ($areaSolicitada !== null && $areaSolicitada > 0 && !empty($filasPorArea[$areaSolicitada])) {
+          $rows = $filasPorArea[$areaSolicitada];
+          $areaAplicada = $areaSolicitada;
+          $origen = 'cartera_api_area';
+        }
+        if (empty($rows) && $areaSolicitada === null) {
+          // Misma elección que el paso 1: mayor cobertura, luego mayor resultado, luego más filas.
+          $bestArea = null;
+          $bestRows = [];
+          $bestCoverage = -1;
+          $bestResultado = -1.0;
+          $bestCount = -1;
+          foreach ($filasPorArea as $candArea => $candRows) {
+            if (empty($candRows)) continue;
+            $candMetrics = $buildMetrics($candRows);
+            $coverage = (int) ($candMetrics['coverage'] ?? 0);
+            $candResultado = 0.0;
+            foreach ((array) ($candMetrics['indicadores'] ?? []) as $rowMetric) {
+              if (is_array($rowMetric)) $candResultado += (float) ($rowMetric['resultado'] ?? 0.0);
+            }
+            $countRows = count($candRows);
+            if (
+              $coverage > $bestCoverage ||
+              ($coverage === $bestCoverage && ($candResultado > $bestResultado || ($candResultado === $bestResultado && $countRows > $bestCount)))
+            ) {
+              $bestCoverage = $coverage;
+              $bestResultado = $candResultado;
+              $bestCount = $countRows;
+              $bestArea = $candArea;
+              $bestRows = $candRows;
+            }
+          }
+          if ($bestArea !== null && !empty($bestRows)) {
+            $rows = $bestRows;
+            $areaAplicada = $bestArea;
+            $origen = 'cartera_api_area_auto';
+          }
+        }
+        if (empty($rows) && !empty($filasTodas)) {
+          $rows = $filasTodas;
+          $areaAplicada = null;
+          $origen = 'cartera_api_all_areas';
+        }
+      } catch (\Throwable $e) {
+        $leidoDeApiCartera = false;
+        $sourceWarning = trim(($sourceWarning !== '' ? ($sourceWarning . ' ') : '') . 'API de cartera no disponible (' . $e->getMessage() . '); se leyó su base de datos.');
+      }
+    }
+
+    // 1) BD de cartera (fuente oficial de los modulos de recaudos), si no se leyó de la API.
     // Si falla o no hay datos, se usa fallback a la tabla local de este backend.
-    try {
+    if (!$leidoDeApiCartera) try {
       $legacyInfo = self::connectServiciosCarteraDb($table);
       if (is_array($legacyInfo) && (($legacyInfo['db'] ?? null) instanceof \mysqli)) {
         /** @var \mysqli $legacyDb */
@@ -3130,169 +3194,6 @@ class CompensacionSKC
     ];
   }
 
-  private static function fetchServiciosArrendatarioFromCarteraApi(int $year, int $mesNum, ?int $areaId): ?array
-  {
-    $bases = [];
-    $seen = [];
-    $addBase = static function (string $url) use (&$bases, &$seen): void {
-      $u = trim($url);
-      if ($u === '') return;
-      if (isset($seen[$u])) return;
-      $seen[$u] = true;
-      $bases[] = $u;
-    };
-
-    $addBase((string)(getenv('CARTERA_SERVICIOS_API_URL') ?: ''));
-    $addBase((string)(getenv('REPORTES_CARTERA_SERVICIOS_API_URL') ?: ''));
-
-    $host = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
-    if ($host !== '') {
-      $addBase('https://' . $host . '/finanzas/public/api/recaudos/compensacion-servicios');
-      $addBase('https://' . $host . '/public/api/recaudos/compensacion-servicios');
-    }
-
-    $addBase('https://finanzas.skcinmobiliaria.com/public/api/recaudos/compensacion-servicios');
-    $addBase('https://skcinmobiliaria.com/finanzas/public/api/recaudos/compensacion-servicios');
-
-    if ($bases === []) {
-      return null;
-    }
-
-    $params = [
-      'anio' => $year,
-      'mes_num' => $mesNum,
-    ];
-    if ($areaId !== null && $areaId > 0) {
-      $params['area_id'] = $areaId;
-    }
-    $query = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
-
-    $headers = [
-      'Accept: application/json',
-      'X-Requested-With: XMLHttpRequest',
-    ];
-    $sharedKey = trim((string)(
-      getenv('REPORTES_GERENCIALES_SHARED_KEY')
-      ?: getenv('CARTERA_SERVICE_SHARED_KEY')
-      ?: getenv('OTHERS_APPS_SHARED_KEY')
-      ?: ''
-    ));
-    if ($sharedKey !== '') {
-      $headers[] = 'X-Others-Apps-Key: ' . $sharedKey;
-      $headers[] = 'X-Reportes-Shared-Key: ' . $sharedKey;
-    }
-
-    $attempts = [];
-    foreach ($bases as $base) {
-      $url = $base . (strpos($base, '?') === false ? '?' : '&') . $query;
-      $res = self::httpGetJson($url, $headers);
-
-      $data = is_array($res['data'] ?? null) ? $res['data'] : null;
-      $status = (int)($res['status'] ?? 0);
-      $snippet = trim((string)($res['snippet'] ?? ''));
-      $attempts[] = [
-        'url' => $url,
-        'status' => $status,
-        'ok_json' => is_array($data),
-        'snippet' => $snippet,
-      ];
-
-      if (!is_array($data)) {
-        continue;
-      }
-
-      if (array_key_exists('ok', $data) && !array_key_exists('success', $data)) {
-        $data['success'] = (bool)$data['ok'];
-      }
-      if (!empty($data['success'])) {
-        $data['endpoint'] = $url;
-        if (!isset($data['source'])) {
-          $data['source'] = 'cartera_recaudos_api';
-        }
-        return $data;
-      }
-    }
-
-    return [
-      'success' => false,
-      'warning' => 'No se pudo consumir API de cartera para servicios arrendatario.',
-      'attempts' => $attempts,
-    ];
-  }
-
-  private static function httpGetJson(string $url, array $headers = []): array
-  {
-    $timeout = 20;
-    if (function_exists('curl_init')) {
-      $ch = curl_init($url);
-      curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT => $timeout,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_MAXREDIRS => 3,
-        CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_ENCODING => '',
-        CURLOPT_USERAGENT => 'Reportes-Gerenciales-Backend/CompensacionSKC',
-      ]);
-      $raw = curl_exec($ch);
-      $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-      curl_close($ch);
-      if (!is_string($raw)) {
-        return ['status' => $status, 'data' => null, 'snippet' => ''];
-      }
-      $snippet = substr(trim($raw), 0, 220);
-      return [
-        'status' => $status,
-        'data' => self::decodeJsonLenient($raw),
-        'snippet' => $snippet,
-      ];
-    }
-
-    $ctx = stream_context_create([
-      'http' => [
-        'method' => 'GET',
-        'header' => implode("\r\n", $headers) . "\r\n",
-        'timeout' => $timeout,
-        'ignore_errors' => true,
-      ],
-    ]);
-    $raw = @file_get_contents($url, false, $ctx);
-    $status = 0;
-    if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', (string)$http_response_header[0], $m) === 1) {
-      $status = (int)$m[1];
-    }
-    if (!is_string($raw)) {
-      return ['status' => $status, 'data' => null, 'snippet' => ''];
-    }
-    $snippet = substr(trim($raw), 0, 220);
-    return [
-      'status' => $status,
-      'data' => self::decodeJsonLenient($raw),
-      'snippet' => $snippet,
-    ];
-  }
-
-  private static function decodeJsonLenient(string $raw): ?array
-  {
-    $text = trim($raw);
-    if ($text === '') return null;
-    if (strncmp($text, "\xEF\xBB\xBF", 3) === 0) {
-      $text = substr($text, 3);
-    }
-    $decoded = json_decode($text, true);
-    if (is_array($decoded)) return $decoded;
-
-    $first = strpos($text, '{');
-    $last = strrpos($text, '}');
-    if ($first === false || $last === false || $last <= $first) {
-      return null;
-    }
-    $candidate = substr($text, $first, ($last - $first + 1));
-    $decoded = json_decode($candidate, true);
-    return is_array($decoded) ? $decoded : null;
-  }
-
   private static function connectServiciosCarteraDb(string $requiredTable = ''): ?array
   {
     $defaultDbName = trim((string)(getenv('CARTERA_DB_NAME') ?: ''));
@@ -3361,13 +3262,8 @@ class CompensacionSKC
       'port' => (int)(getenv('LEGACY_DB_PORT') !== false ? getenv('LEGACY_DB_PORT') : 3306),
     ], 'env_legacy');
 
-    $addCandidate([
-      'host' => (string)param('cartera_db_host', ''),
-      'user' => (string)param('cartera_db_user', ''),
-      'pass' => (string)param('cartera_db_pass', ''),
-      'name' => (string)param('cartera_db_name', ''),
-      'port' => (int)param('cartera_db_port', 3306),
-    ], 'request_params');
+    // Ya no se aceptan credenciales enviadas por parámetros de la petición (cartera_db_*):
+    // cualquiera podía hacer que el servidor se conectara a otra base de datos.
 
     $addCandidate([
       'host' => (defined('FINANZAS_MD_DB_HOST') ? FINANZAS_MD_DB_HOST : ''),

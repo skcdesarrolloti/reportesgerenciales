@@ -59,6 +59,8 @@ require_once __DIR__ . '/AuxServiciosLiquidacion.php';
 require_once __DIR__ . '/MacroContexto.php';
 require_once __DIR__ . '/ReporteFinanciero.php';
 require_once __DIR__ . '/RespuestaCache.php';
+require_once __DIR__ . '/CarteraApi.php';
+require_once __DIR__ . '/ApiCatalogo.php';
 
 
 
@@ -71,6 +73,25 @@ if ($route === '' && isset($_GET['r'])) {
 }
 
 switch ($route) {
+  // =======================
+  // DOCUMENTACION DE LA API (ApiCatalogo.php)
+  // Se genera de este archivo: al agregar o cambiar una ruta, la documentación cambia sola.
+  // =======================
+  case 'api/version':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ApiCatalogo::responderVersion();
+    break;
+
+  case 'api/catalogo':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ApiCatalogo::responderCatalogo();
+    break;
+
+  case 'api/docs':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ApiCatalogo::responderDocs();
+    break;
+
   case 'reportes/financiero':
     if ($method !== 'GET') method_not_allowed('GET');
     ReporteFinanciero::resumen();

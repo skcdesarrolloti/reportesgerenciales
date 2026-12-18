@@ -493,6 +493,9 @@ class Funcionarios
     }
 
     $rows = fetch_all_assoc($res);
+    // La API es abierta: nunca devolver la clave de acceso de otras apps (la usa solo el login).
+    foreach ($rows as &$row) unset($row['pass_others_apss']);
+    unset($row);
 
     json([
       "success"      => true,

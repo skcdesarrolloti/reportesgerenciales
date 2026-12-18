@@ -34,6 +34,12 @@ define('LEGACY_DB_USER', 'CAMBIAR');
 define('LEGACY_DB_PASS', 'CAMBIAR');
 define('LEGACY_DB_NAME', 'CAMBIAR');
 
+// API de cartera (CarteraApi.php): Compensación y reportes/financiero la usan antes que la base de datos de cartera.
+// La misma clave va en cartera, en su db.md, como «reportes_clave = ...». Mínimo 24 caracteres.
+// Vacía = no se usa la API y se sigue leyendo la base de datos de cartera.
+define('CARTERA_API_CLAVE', '');
+// define('CARTERA_API_URL', 'https://finanzas.skcinmobiliaria.com/public/api/reportes/index.php');
+
 // Acceso por cargos (AccesoReportes.php). Clave secreta compartida con los paneles comercial e inmobiliario
 // (en ellos va como REPORTES_ENLACE_SECRET en su .env). Mínimo 32 caracteres. Vacía = acceso apagado (todo visible).
 define('REPORTES_ENLACE_SECRET', '');

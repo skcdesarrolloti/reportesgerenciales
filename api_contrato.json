@@ -1,0 +1,1736 @@
+{
+    "version": "1.0.0",
+    "fecha": "2026-12-18",
+    "huella": "3e51b07f384f",
+    "historial": [
+        {
+            "version": "1.0.0",
+            "fecha": "2026-12-18",
+            "huella": "3e51b07f384f",
+            "resumen": "Primera versión documentada: catálogo, documentación (api/docs) y versión (api/version) generados del código; Compensación y reportes/financiero leen primero la API de cartera; funcionarios/list ya no devuelve pass_others_apss; Compensación ya no acepta credenciales de BD por parámetro; colocaciones/indicadores y financiero responden success=true.",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        }
+    ],
+    "rutas": {
+        "acceso/config": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "sesion"
+            ]
+        },
+        "acceso/config/save": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "admin",
+                "claves",
+                "id_cargo",
+                "sesion"
+            ]
+        },
+        "acceso/enlace": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "token"
+            ]
+        },
+        "acceso/estado": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "sesion"
+            ]
+        },
+        "api/catalogo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "api/docs": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "api/version": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "areas/create": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "descripcion",
+                "nombre_area"
+            ]
+        },
+        "areas/delete": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "id"
+            ]
+        },
+        "areas/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "areas/update": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "descripcion",
+                "id",
+                "nombre_area"
+            ]
+        },
+        "barrios/listar": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "compensacion/administracion-mantenimiento": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "mes_num",
+                "year"
+            ]
+        },
+        "compensacion/aux-servicios-configuracion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "compensacion/aux-servicios-escalas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "compensacion/aux-servicios-historial": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "funcionario_id",
+                "year"
+            ]
+        },
+        "compensacion/aux-servicios-liquidacion": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "cantidad_avisos_funcionario",
+                "cantidad_precaptaciones_funcionario",
+                "configuracion_usada",
+                "cumplimiento_avisos",
+                "cumplimiento_precaptaciones",
+                "funcionario_id",
+                "id_empleado",
+                "mes_abrev",
+                "mes_num",
+                "pdf_base64",
+                "pdf_filename",
+                "tasa_global_avisos_empresa",
+                "tasa_global_precaptaciones_empresa",
+                "total_avisos",
+                "total_pagar",
+                "total_precaptaciones",
+                "valor_unitario_aviso",
+                "valor_unitario_precaptacion",
+                "year"
+            ]
+        },
+        "compensacion/aux-servicios-pdf": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "funcionario_id",
+                "id",
+                "mes_num",
+                "year"
+            ]
+        },
+        "compensacion/base-real": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id_empleado",
+                "mes",
+                "year"
+            ]
+        },
+        "compensacion/calcular": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": []
+        },
+        "compensacion/datos-consultor": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id_empleado",
+                "mes",
+                "nombre_funcionario",
+                "year"
+            ]
+        },
+        "compensacion/historial": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id_empleado",
+                "perfil",
+                "year"
+            ]
+        },
+        "compensacion/informe-anual": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "mes_num",
+                "perfil",
+                "year"
+            ]
+        },
+        "compensacion/parametros": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "fuentes",
+                "prestaciones",
+                "techos"
+            ]
+        },
+        "compensacion/regenerar-snapshot-actualizaciones": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "fecha",
+                "shared_key"
+            ]
+        },
+        "compensacion/regenerar-snapshot-avisos": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "fecha",
+                "shared_key"
+            ]
+        },
+        "compensacion/regenerar-snapshot-operativo": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "fecha",
+                "shared_key"
+            ]
+        },
+        "compensacion/regenerar-snapshot-revisiones": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "fecha",
+                "shared_key"
+            ]
+        },
+        "compensacion/regenerar-snapshot-tickets": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "fecha",
+                "force",
+                "id_empleado",
+                "shared_key"
+            ]
+        },
+        "compensacion/resultado": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "base_colocacion",
+                "base_desglose",
+                "castigo",
+                "devoluciones_terceros",
+                "id_empleado",
+                "mes_abrev",
+                "mes_num",
+                "minutos_tardanza",
+                "pdf_base64",
+                "pdf_filename",
+                "pdf_mejora_texto",
+                "perfil",
+                "prestaciones_desglose",
+                "tabla_origen",
+                "tasa_bruta",
+                "tasa_final",
+                "techo",
+                "valor_compensar",
+                "valor_neto_pago",
+                "valor_provision_prestaciones",
+                "variables",
+                "year"
+            ]
+        },
+        "compensacion/resultado-pdf": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id",
+                "id_empleado",
+                "mes_num",
+                "perfil",
+                "year"
+            ]
+        },
+        "compensacion/resumen": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "mes_num",
+                "perfil",
+                "year"
+            ]
+        },
+        "compensacion/revisiones-stats": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "mes_num",
+                "year"
+            ]
+        },
+        "compensacion/servicios-arrendatario-indicadores": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area_id",
+                "mes_num",
+                "year"
+            ]
+        },
+        "compensacion/variables": {
+            "metodos": [
+                "GET",
+                "POST"
+            ],
+            "parametros": [
+                "perfil",
+                "variables"
+            ]
+        },
+        "ejecucion/anual": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area",
+                "categoria",
+                "id_empleado",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/funcionario-mensual": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria",
+                "id_empleado",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/funcionarios": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area",
+                "categoria",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/mensual": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area",
+                "categoria",
+                "debug_sql",
+                "id_empleado",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/semanas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria",
+                "debug_sql",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/snapshot-mes": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area",
+                "id_empleado",
+                "mes",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/sucursales": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria",
+                "debug_sql",
+                "tipo",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "ejecucion/tipos-catalogo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "full",
+                "include_disabled"
+            ]
+        },
+        "ejecucion/tipos-config": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "ejecucion/tipos-config/save": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "items"
+            ]
+        },
+        "ejecucion/visibilidad-tipos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "ejecucion/visibilidad-tipos/save": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "items"
+            ]
+        },
+        "funcionarios/cargos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "funcionarios/globales": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "all"
+            ]
+        },
+        "funcionarios/globales/delete": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "hard",
+                "id_empleado_global"
+            ]
+        },
+        "funcionarios/globales/save": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "activo",
+                "funcionarios",
+                "id_empleado_global",
+                "ids",
+                "ids_funcionarios",
+                "nombre_global"
+            ]
+        },
+        "funcionarios/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "compensacion",
+                "id_cargo",
+                "include_inactive",
+                "roles"
+            ]
+        },
+        "funcionarios/others-apps/login": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "pass",
+                "user"
+            ]
+        },
+        "funcionarios/reporte-config": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "funcionarios/reporte-config/save": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": []
+        },
+        "gestion-inmobiliaria/create": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "nombre_variable",
+                "porcentaje_participacion",
+                "tipo",
+                "valor",
+                "valor_year",
+                "year"
+            ]
+        },
+        "gestion-inmobiliaria/delete": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID"
+            ]
+        },
+        "gestion-inmobiliaria/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "gestion-inmobiliaria/tipos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "gestion-inmobiliaria/update": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "nombre_variable",
+                "porcentaje_participacion",
+                "tipo",
+                "valor",
+                "valor_year",
+                "year"
+            ]
+        },
+        "gestion-inmobiliaria/valores": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "gestion-inmobiliaria/variables": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "gestion-inmobiliaria/years": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "historial": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "casos_al_dia",
+                "categoria",
+                "departamento",
+                "departamentos",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "fallback_forward",
+                "fecha_fin",
+                "fecha_inicio",
+                "fecha_ref",
+                "id_empleado",
+                "medio",
+                "tema",
+                "temas",
+                "tipo",
+                "tipo_inmueble"
+            ]
+        },
+        "historial/live": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria",
+                "id_empleado",
+                "tipo",
+                "tipo_inmueble"
+            ]
+        },
+        "llamadas/estadisticas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion_inmueble",
+                "id_empleado",
+                "include_advanced",
+                "ligero",
+                "medio",
+                "merece_ticket",
+                "month",
+                "month_from",
+                "month_to",
+                "motivo",
+                "presupuesto",
+                "sin_cache",
+                "tipo_inmueble",
+                "year"
+            ]
+        },
+        "macro/indicadores/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre",
+                "include_inactive"
+            ]
+        },
+        "macro/indicadores/seed": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre"
+            ]
+        },
+        "macro/indicadores/update": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "indicador_id",
+                "indicator_id"
+            ]
+        },
+        "macro/migrate/from-cartera": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre",
+                "legacy_db_host",
+                "legacy_db_name",
+                "legacy_db_pass",
+                "legacy_db_port",
+                "legacy_db_user",
+                "source_area_id",
+                "source_area_nombre"
+            ]
+        },
+        "macro/schema/setup": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre"
+            ]
+        },
+        "macro/schema/status": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre"
+            ]
+        },
+        "macro/sync/all": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre"
+            ]
+        },
+        "macro/sync/indicator": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area_id",
+                "area_nombre",
+                "codigo",
+                "indicator_id"
+            ]
+        },
+        "macro/valores/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "indicador_id",
+                "limit"
+            ]
+        },
+        "macro/valores/upsert": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "fuente_detalle",
+                "fuente_url",
+                "indicador_id",
+                "observaciones",
+                "periodo_anio",
+                "periodo_mes",
+                "periodo_trimestre",
+                "valor"
+            ]
+        },
+        "presupuestos/catalogo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "presupuestos/catalogo/area-eliminar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID"
+            ]
+        },
+        "presupuestos/catalogo/area-guardar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "descripcion",
+                "nombre_area"
+            ]
+        },
+        "presupuestos/catalogo/tipo-eliminar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID"
+            ]
+        },
+        "presupuestos/catalogo/tipo-guardar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "area",
+                "descripcion",
+                "nombre_tipo"
+            ]
+        },
+        "presupuestos/create": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area",
+                "currency",
+                "id_area",
+                "id_empleado",
+                "id_sucursal",
+                "id_tipo",
+                "nombre_funcionario",
+                "tipo_presupuesto",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "presupuestos/delete": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID"
+            ]
+        },
+        "presupuestos/id": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "_ID"
+            ]
+        },
+        "presupuestos/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area",
+                "debug_sql",
+                "id_area",
+                "id_empleado",
+                "id_sucursal",
+                "id_tipo",
+                "tipo_presupuesto",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "presupuestos/resumen": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
+        "presupuestos/resumen-general": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "debug_sql",
+                "year"
+            ]
+        },
+        "presupuestos/resumen/manual-create": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area",
+                "currency",
+                "id_area",
+                "id_tipo",
+                "tipo_presupuesto",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "presupuestos/resumen/manual-delete": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area",
+                "tipo_presupuesto",
+                "tipo_valor",
+                "year"
+            ]
+        },
+        "presupuestos/resumen/sync": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
+        "presupuestos/update": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "area",
+                "currency",
+                "id_area",
+                "id_empleado",
+                "id_sucursal",
+                "id_tipo",
+                "nombre_funcionario",
+                "tipo_presupuesto",
+                "year"
+            ]
+        },
+        "presupuestos/update-month": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "month",
+                "value"
+            ]
+        },
+        "presupuestos/update-multiple-months": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_IDs",
+                "meses"
+            ]
+        },
+        "presupuestos/vincular": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "id_destino",
+                "id_origen",
+                "year"
+            ]
+        },
+        "reporte-semanal/actualizaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/actualizaciones-arriendo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/auditoria-avisos-nuevos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/avisos-nuevos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/avisos-nuevos-detalle": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/captaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/captaciones-arriendo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/captaciones-detalle": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/club-pph": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/contratos-arrendamiento": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/corregir-seguimiento-empleado": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": []
+        },
+        "reporte-semanal/cotizaciones-inmuebles": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/debug": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/diagnostico": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "start_date"
+            ]
+        },
+        "reporte-semanal/estudios-aseguradoras": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/llamadas-captacion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/llamadas-captacion-arriendo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/llamadas-totales": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/llamadas-totales-arriendo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/precaptaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/precaptaciones-arriendo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/retoques-avisos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/retoques-detalle": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/seguimiento-tickets": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/tickets-captacion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/tickets-captacion-arriendo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "start_date"
+            ]
+        },
+        "reporte-semanal/tickets-por-funcionario": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "end_date",
+                "estado_administrativo",
+                "estado_comercial",
+                "start_date",
+                "tema_ayuda"
+            ]
+        },
+        "reportes/actualizaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria_publicacion",
+                "destinacion_publicacion",
+                "estado",
+                "id_empleado",
+                "month",
+                "tipo",
+                "tipo_publicacion",
+                "year"
+            ]
+        },
+        "reportes/avisos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id_empleado",
+                "month",
+                "tipo_aviso",
+                "year"
+            ]
+        },
+        "reportes/avisos-en-fachada": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion",
+                "id_empleado",
+                "ruta",
+                "tipo_aviso",
+                "tipo_inmueble",
+                "tipo_negocio"
+            ]
+        },
+        "reportes/avisos-en-fachada/filtros": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion",
+                "id_empleado",
+                "ruta",
+                "tipo_aviso",
+                "tipo_inmueble",
+                "tipo_negocio"
+            ]
+        },
+        "reportes/avisos-en-fachada/listar": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion",
+                "id_empleado",
+                "ruta",
+                "tipo_aviso",
+                "tipo_inmueble",
+                "tipo_negocio"
+            ]
+        },
+        "reportes/captaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria",
+                "day_to",
+                "estado",
+                "estrato",
+                "id_empleado",
+                "month",
+                "month_from",
+                "month_to",
+                "procedencia",
+                "tipo_captacion",
+                "tipo_inmueble",
+                "tipo_negocio",
+                "year"
+            ]
+        },
+        "reportes/captaciones/indicadores": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "reportes/club-pph": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "activo",
+                "barrio",
+                "id_empleado",
+                "membresia",
+                "month",
+                "month_from",
+                "month_to",
+                "q",
+                "search",
+                "sexo",
+                "tiene_tarjeta",
+                "year"
+            ]
+        },
+        "reportes/colocaciones/indicadores": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "reportes/competencias": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "tipo",
+                "year"
+            ]
+        },
+        "reportes/contratos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "day_to",
+                "destinacion_inmueble",
+                "estado",
+                "estrato",
+                "fecha_base",
+                "gestion_inmueble",
+                "id_empleado",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "tipo_inmueble",
+                "year"
+            ]
+        },
+        "reportes/contratos/consolidacion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion_inmueble",
+                "id_empleado",
+                "sucursal",
+                "tipo_inmueble"
+            ]
+        },
+        "reportes/contratos/consolidacion/actualizar-pendientes": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "items",
+                "solo_faltantes"
+            ]
+        },
+        "reportes/contratos/desocupaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion_inmueble",
+                "id_empleado",
+                "sucursal",
+                "tipo_inmueble",
+                "year"
+            ]
+        },
+        "reportes/contratos/ocupaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "destinacion_inmueble",
+                "id_empleado",
+                "sucursal",
+                "tipo_inmueble",
+                "year"
+            ]
+        },
+        "reportes/cotizaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "all_years",
+                "id_empleado",
+                "id_ticket",
+                "sucursal",
+                "tipo",
+                "year"
+            ]
+        },
+        "reportes/despublicaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "categoria_publicacion",
+                "destinacion_publicacion",
+                "estado",
+                "id_empleado",
+                "month",
+                "tipo_publicacion",
+                "year"
+            ]
+        },
+        "reportes/estudios-aseguradoras": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "aseguradora",
+                "creador",
+                "estado",
+                "estado_contrato",
+                "filtro_tickets",
+                "id_empleado",
+                "include_acumulado",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "sucursal",
+                "year"
+            ]
+        },
+        "reportes/financiero": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
+        "reportes/fondo-club-pph": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "activo",
+                "barrio",
+                "id_empleado",
+                "membresia",
+                "month",
+                "month_from",
+                "month_to",
+                "q",
+                "search",
+                "sexo",
+                "tiene_tarjeta",
+                "tipo_punto",
+                "year"
+            ]
+        },
+        "reportes/log-llamadas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id_empleado",
+                "id_funcionario",
+                "month",
+                "year"
+            ]
+        },
+        "reportes/mantenimiento": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "mode",
+                "month",
+                "month_from",
+                "month_to",
+                "year"
+            ]
+        },
+        "reportes/oferta": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "barrio",
+                "categoria",
+                "cutoff_month",
+                "cutoff_year",
+                "destinacion",
+                "estrato",
+                "id_empleado",
+                "month",
+                "month_from",
+                "month_to",
+                "procedencia",
+                "solo_activos",
+                "tipo_inmueble",
+                "tipo_negocio",
+                "year"
+            ]
+        },
+        "reportes/pendientes-actualizacion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "estado",
+                "id_empleado",
+                "tipo_negocio"
+            ]
+        },
+        "reportes/pendientes-actualizacion/listar": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "estado",
+                "id_empleado",
+                "limit",
+                "offset"
+            ]
+        },
+        "reportes/precaptaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "barrio",
+                "categoria",
+                "day_to",
+                "destinacion",
+                "estrato",
+                "id_empleado",
+                "month_from",
+                "month_to",
+                "origen",
+                "procedencia",
+                "sucursal",
+                "tipo_inmueble",
+                "year"
+            ]
+        },
+        "reportes/precaptaciones/conversion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "reportes/precaptaciones/proceso": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "reportes/seguimiento-tickets": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "all_years",
+                "id_coordinador",
+                "id_empleado",
+                "id_ticket",
+                "month",
+                "month_from",
+                "month_to",
+                "year"
+            ]
+        },
+        "reportes/servicios-publicos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "barrio",
+                "destinacion",
+                "estrato",
+                "id_empleado",
+                "month",
+                "month_from",
+                "month_to",
+                "q",
+                "resultado",
+                "search",
+                "sucursal",
+                "tipo_inmueble",
+                "tipo_negocio",
+                "year"
+            ]
+        },
+        "reportes/tickets": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "creador_por",
+                "creadores_por",
+                "cumplimiento_all_years",
+                "cumplimiento_limit",
+                "departamento",
+                "departamentos",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "estados",
+                "exclude_temas",
+                "id_empleado",
+                "include_cumplimiento",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "tema",
+                "temas",
+                "year"
+            ]
+        },
+        "reportes/tickets/actualizaciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "antiguedad",
+                "departamento",
+                "encargado_seg",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "id_empleado",
+                "month",
+                "seguimiento_state",
+                "tema",
+                "year"
+            ]
+        },
+        "reportes/tickets/cerrar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "estado_administrativo",
+                "estado_comercial",
+                "id",
+                "id_ticket",
+                "ticket_id"
+            ]
+        },
+        "reportes/tickets/conversion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "id_empleado",
+                "month",
+                "month_from",
+                "month_to",
+                "sin_cache",
+                "year"
+            ]
+        },
+        "tipos/area": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "area"
+            ]
+        },
+        "tipos/create": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "area",
+                "descripcion",
+                "nombre_tipo"
+            ]
+        },
+        "tipos/delete": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "id"
+            ]
+        },
+        "tipos/list": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "tipos/update": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "_ID",
+                "area",
+                "descripcion",
+                "id",
+                "nombre_tipo"
+            ]
+        }
+    }
+}
