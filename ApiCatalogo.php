@@ -44,6 +44,22 @@ class ApiCatalogo
       'reportes/contratos/desocupaciones', 'reportes/captaciones', 'reportes/tickets/conversion',
       'reportes/colocaciones/indicadores', 'reportes/financiero',
     ],
+    // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
+    'panel comercial' => [
+      'presupuestos/list', 'ejecucion/mensual', 'ejecucion/funcionario-mensual', 'ejecucion/snapshot-mes',
+      'historial', 'reportes/estudios-aseguradoras',
+    ],
+    // Panel inmobiliario (control-servicios-inmobiliarios, EmployeeBudgetReport): Métricas › presupuesto y su API.
+    'panel inmobiliario' => [
+      'presupuestos/list', 'ejecucion/funcionario-mensual', 'ejecucion/snapshot-mes', 'historial',
+      'compensacion/revisiones-stats',
+    ],
+  ];
+
+  // Carpeta de cada consumidor junto a reportes, para que la prueba compare con su código.
+  const CONSUMIDORES_CARPETA = [
+    'panel comercial' => 'control-servicios-comerciales',
+    'panel inmobiliario' => 'control-servicios-inmobiliarios',
   ];
 
   // Palabras que, en una ruta que acepta GET y POST, indican que escribe datos.

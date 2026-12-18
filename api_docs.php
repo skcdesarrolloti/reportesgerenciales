@@ -63,7 +63,7 @@ $ancla = static fn($ruta) => 'r-' . preg_replace('/[^a-z0-9]+/', '-', $ruta);
   </div>
   <div class="fila" style="margin-top:10px">
     <input type="search" id="buscar" placeholder="Buscar ruta, parámetro o descripción…" autocomplete="off">
-    <label class="meta"><input type="checkbox" id="soloCartera"> Solo las que usa cartera</label>
+    <label class="meta"><input type="checkbox" id="soloCartera"> Solo las que usan otros sistemas</label>
     <label class="meta"><input type="checkbox" id="soloEscritura"> Solo las que escriben datos</label>
   </div>
 </header>
@@ -112,7 +112,7 @@ $ancla = static fn($ruta) => 'r-' . preg_replace('/[^a-z0-9]+/', '-', $ruta);
         $ejemplo = $base . '?route=' . $r['ruta'];
         foreach ($r['parametros'] as $p) if (in_array($p['nombre'], ['year', 'month'], true)) $ejemplo .= '&' . $p['nombre'] . '=' . ($p['nombre'] === 'year' ? date('Y') : date('n'));
       ?>
-        <article class="tarjeta ruta" id="<?= $e($ancla($r['ruta'])) ?>" data-texto="<?= $e($texto) ?>" data-cartera="<?= in_array('cartera', $r['usada_por'], true) ? 1 : 0 ?>" data-escribe="<?= $r['escribe'] ? 1 : 0 ?>">
+        <article class="tarjeta ruta" id="<?= $e($ancla($r['ruta'])) ?>" data-texto="<?= $e($texto) ?>" data-cartera="<?= $r['usada_por'] ? 1 : 0 ?>" data-escribe="<?= $r['escribe'] ? 1 : 0 ?>">
           <div class="fila">
             <?php foreach ($r['metodos'] as $m): ?><span class="chip <?= strtolower($m) ?>"><?= $e($m) ?></span><?php endforeach; ?>
             <h3><?= $e($r['ruta']) ?></h3>

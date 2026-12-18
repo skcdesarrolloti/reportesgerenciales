@@ -102,6 +102,31 @@ if (is_file($servidorCartera)) {
   echo "salta - no está la API de cartera al lado ({$servidorCartera})\n";
 }
 
+// --- Rutas que llaman los paneles comercial e inmobiliario
+foreach (ApiCatalogo::CONSUMIDORES_CARPETA as $sistema => $carpeta) {
+  $dir = __DIR__ . '/../../../' . $carpeta;
+  if (!is_dir($dir . '/src')) {
+    echo "salta - no está {$carpeta} al lado\n";
+    continue;
+  }
+  $usadas = [];
+  foreach (['src', 'public', 'includes'] as $sub) {
+    if (!is_dir("{$dir}/{$sub}")) continue;
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$dir}/{$sub}", FilesystemIterator::SKIP_DOTS)) as $archivo) {
+      if ($archivo->getExtension() !== 'php') continue;
+      if (preg_match_all("/'route'\s*=>\s*'([a-z0-9\/_-]+)'/", (string) file_get_contents($archivo->getPathname()), $mm)) {
+        foreach ($mm[1] as $r) $usadas[$r] = true;
+      }
+    }
+  }
+  $usadas = array_keys($usadas);
+  sort($usadas);
+  $lista = ApiCatalogo::CONSUMIDORES[$sistema];
+  sort($lista);
+  ok($usadas === $lista, "ApiCatalogo::CONSUMIDORES[{$sistema}] coincide con lo que llama su código" . ($usadas === $lista ? '' : ': el código usa ' . implode(', ', $usadas)));
+  foreach ($usadas as $r) ok(isset($rutas[$r]), "{$sistema} usa {$r} y existe");
+}
+
 // --- Rutas que llama el frontend
 $frontend = __DIR__ . '/../../frontend/src';
 if (is_dir($frontend)) {
