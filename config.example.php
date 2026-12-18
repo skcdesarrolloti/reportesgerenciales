@@ -34,17 +34,18 @@ define('LEGACY_DB_USER', 'CAMBIAR');
 define('LEGACY_DB_PASS', 'CAMBIAR');
 define('LEGACY_DB_NAME', 'CAMBIAR');
 
-// Tokens de esta API (ApiClaves.php). Uno por sistema que llama de servidor a servidor, mínimo 32 caracteres
-// (php -r "echo bin2hex(random_bytes(24)), PHP_EOL;"). Cada sistema pone el suyo en su configuración:
-// cartera en db.md (reportes_token = ...), los paneles en su .env (REPORTES_API_TOKEN=...).
-define('REPORTES_API_TOKENS', 'cartera=CAMBIAR,panel comercial=CAMBIAR,panel inmobiliario=CAMBIAR');
+// Token único de la API (ApiClaves.php), mínimo 32 caracteres: php -r "echo bin2hex(random_bytes(24)), PHP_EOL;"
+// El MISMO valor va en cartera (db.md: reportes_token = ...) y en los dos paneles (.env: REPORTES_API_TOKEN=...).
+// Sirve en los dos sentidos: los demás lo envían a reportes y reportes lo envía a cartera.
+define('REPORTES_API_TOKEN', '');
 // abierta | registrar (por defecto: no exige, anota quién llama) | exigir_escritura | exigir. Ver ApiClaves.php.
+// exigir* necesita REPORTES_ENLACE_SECRET (sesión del navegador); sin él se aplica registrar.
 define('REPORTES_API_MODO', 'registrar');
 
 // API de cartera (CarteraApi.php): Compensación y reportes/financiero la usan antes que la base de datos de cartera.
-// La misma clave va en cartera, en su db.md, como «reportes_clave = ...». Mínimo 24 caracteres.
-// Vacía = no se usa la API y se sigue leyendo la base de datos de cartera.
-define('CARTERA_API_CLAVE', '');
+// Usa REPORTES_API_TOKEN; CARTERA_API_CLAVE solo si se quiere una clave distinta (en cartera: reportes_clave).
+// Sin token = no se usa la API y se sigue leyendo la base de datos de cartera.
+// define('CARTERA_API_CLAVE', '');
 // define('CARTERA_API_URL', 'https://finanzas.skcinmobiliaria.com/public/api/reportes/index.php');
 
 // Acceso por cargos (AccesoReportes.php). Clave secreta compartida con los paneles comercial e inmobiliario

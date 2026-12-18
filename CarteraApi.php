@@ -8,7 +8,7 @@
 //
 // Configuración (config.php o variables de entorno), nunca en el repositorio:
 //   CARTERA_API_URL   URL de la API (por defecto la de producción).
-//   CARTERA_API_CLAVE Clave compartida; en cartera va en db.md como reportes_clave.
+//   CARTERA_API_CLAVE Opcional. Si no está, se usa el token único REPORTES_API_TOKEN (en cartera: reportes_token).
 //
 // El contrato está en las dos puntas: RUTAS aquí y ReportesApiController::RUTAS en
 // cartera. tests/ApiCatalogoTest.php los compara si los proyectos están lado a lado.
@@ -33,9 +33,11 @@ class CarteraApi
     return trim($url) !== '' ? trim($url) : self::URL_DEFECTO;
   }
 
+  /** CARTERA_API_CLAVE si existe; si no, el token único de la API (REPORTES_API_TOKEN), que cartera también acepta. */
   public static function clave(): string
   {
     $clave = defined('CARTERA_API_CLAVE') ? (string) CARTERA_API_CLAVE : (string) (getenv('CARTERA_API_CLAVE') ?: '');
+    if (trim($clave) === '') $clave = defined('REPORTES_API_TOKEN') ? (string) REPORTES_API_TOKEN : (string) (getenv('REPORTES_API_TOKEN') ?: '');
     return trim($clave);
   }
 

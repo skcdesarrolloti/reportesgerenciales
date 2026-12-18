@@ -19,8 +19,19 @@ $tCartera = str_repeat('c', 40);
 $tPanel = str_repeat('p', 40);
 define('REPORTES_API_TOKENS', "cartera={$tCartera}, panel comercial = {$tPanel},corto=abc");
 define('REPORTES_ENLACE_SECRET', str_repeat('s', 40));
+$tUnico = str_repeat('u', 48);
+define('REPORTES_API_TOKEN', $tUnico);
 
-ok(ApiClaves::tokens() === ['cartera' => $tCartera, 'panel comercial' => $tPanel], 'se leen los tokens y se ignoran los de menos de 32 caracteres');
+ok(ApiClaves::tokens() === ['servidor' => $tUnico, 'cartera' => $tCartera, 'panel comercial' => $tPanel], 'token único más la lista antigua; se ignoran los de menos de 32 caracteres');
+ok(ApiClaves::identificar(['HTTP_X_REPORTES_TOKEN' => $tUnico, 'HTTP_X_REPORTES_CLIENTE' => 'panel inmobiliario']) === ['tipo' => 'token', 'sistema' => 'panel inmobiliario'], 'con el token único, el registro usa el nombre de X-Reportes-Cliente');
+ok(ApiClaves::identificar(['HTTP_X_REPORTES_TOKEN' => $tUnico])['sistema'] === 'servidor', 'sin nombre de cliente se anota «servidor»');
+ok(ApiClaves::identificar(['HTTP_X_REPORTES_TOKEN' => 'x', 'HTTP_X_REPORTES_CLIENTE' => 'cartera'])['tipo'] === 'anonimo', 'el nombre de cliente sin token no identifica');
+ok(ApiClaves::modoEfectivo() === 'registrar', 'modo efectivo por defecto');
+$guion = tempnam(sys_get_temp_dir(), 'apiclaves') . '.php';
+file_put_contents($guion, '<?php require ' . var_export(realpath(__DIR__ . '/../ApiClaves.php'), true) . '; define("REPORTES_API_MODO", "exigir"); echo ApiClaves::modo(), "/", ApiClaves::modoEfectivo();');
+$salida = trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($guion)));
+@unlink($guion);
+ok($salida === 'exigir/registrar', 'sin REPORTES_ENLACE_SECRET, exigir queda como registrar (el navegador no tendría sesión)');
 ok(ApiClaves::modo() === 'registrar', 'sin REPORTES_API_MODO el modo es registrar (no exige nada)');
 
 // --- Quién llama

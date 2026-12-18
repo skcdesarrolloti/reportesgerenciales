@@ -1,19 +1,24 @@
 <?php
-// ApiClaves.php - Tokens de la API de reportes: quién llama y, si se activa, qué se exige.
+// ApiClaves.php - Token de la API de reportes: quién llama y, si se activa, qué se exige.
 //
-// Cada sistema que llama de servidor a servidor tiene su token, en config.php:
-//   define('REPORTES_API_TOKENS', 'cartera=TOKEN1,panel comercial=TOKEN2,panel inmobiliario=TOKEN3');
-// y lo envía en la cabecera X-Reportes-Token (o Authorization: Bearer). El navegador (el frontend)
-// no lleva token fijo, porque cualquiera lo vería: se identifica con su sesión de acceso por cargo
-// (acceso/enlace), que envía en Authorization: Bearer al escribir.
+// UN SOLO TOKEN para todos los servidores que llaman (cartera, panel comercial, panel inmobiliario),
+// en config.php:  define('REPORTES_API_TOKEN', '...');   (mínimo 32 caracteres)
+// Cada sistema pone ese mismo valor en su configuración y lo envía en la cabecera X-Reportes-Token,
+// junto con X-Reportes-Cliente (su nombre, solo para el registro). El mismo token sirve también para que
+// reportes consulte la API de cartera (CarteraApi.php).
+// (Sigue aceptándose la lista antigua REPORTES_API_TOKENS «nombre=token,…», por si ya se configuró.)
+//
+// El navegador no lleva token (cualquiera lo vería): usa la sesión de acceso por cargo, que se obtiene con
+// el enlace firmado del panel (REPORTES_ENLACE_SECRET). Las vistas ?embed=1 también: el sistema que las
+// incrusta firma la URL igual que el enlace normal (&acceso=…, ver frontend/docs/acceso-enlace-firmado.md).
 //
 // Modo, en config.php: define('REPORTES_API_MODO', '...');
 //   abierta           Como antes: no se exige ni se registra nada.
-//   registrar         (por defecto) No se exige nada, pero se anota quién llama a cada ruta. Sirve para
-//                     saber si alguien sigue llamando sin token antes de exigirlo.
+//   registrar         (por defecto) No se exige nada, pero se anota quién llama a cada ruta.
 //   exigir_escritura  Crear, cambiar o borrar (POST, y las rutas regenerar-snapshot) pide token o sesión.
-//                     Las consultas siguen abiertas: las vistas ?embed=1 de los paneles siguen funcionando.
-//   exigir            Todo pide token o sesión. Solo cuando el registro muestre que nadie llama sin ellos.
+//   exigir            Todo pide token o sesión, también las consultas y las vistas embed (firmadas).
+// Sin REPORTES_ENLACE_SECRET el navegador no puede tener sesión: los modos exigir* quedan como «registrar»
+// para no bloquear el frontend, y la documentación lo advierte.
 //
 // Nunca se exige en: OPTIONS, api/version, api/catalogo, api/docs, acceso/enlace, acceso/estado
 // y funcionarios/others-apps/login (tiene su propia clave).
@@ -27,6 +32,7 @@ class ApiClaves
   const LIBRES = ['api/version', 'api/catalogo', 'api/docs', 'acceso/enlace', 'acceso/estado', 'funcionarios/others-apps/login'];
   const DIAS_REGISTRO = 14;
 
+  /** Modo configurado en REPORTES_API_MODO. */
   public static function modo(): string
   {
     $m = defined('REPORTES_API_MODO') ? (string) REPORTES_API_MODO : (string) (getenv('REPORTES_API_MODO') ?: '');
@@ -34,16 +40,33 @@ class ApiClaves
     return in_array($m, self::MODOS, true) ? $m : 'registrar';
   }
 
-  /** [nombre del sistema => token] desde REPORTES_API_TOKENS (texto «nombre=token,…» o arreglo). Tokens de menos de 32 caracteres se ignoran. */
+  /** Modo que se aplica: sin clave de firma (REPORTES_ENLACE_SECRET) no se exige nada al navegador. */
+  public static function modoEfectivo(): string
+  {
+    $m = self::modo();
+    if (in_array($m, ['exigir_escritura', 'exigir'], true) && AccesoFirma::secreto() === '') return 'registrar';
+    return $m;
+  }
+
+  /** El token único (REPORTES_API_TOKEN), o '' si no hay uno de 32 caracteres o más. */
+  public static function token(): string
+  {
+    $t = defined('REPORTES_API_TOKEN') ? (string) REPORTES_API_TOKEN : (string) (getenv('REPORTES_API_TOKEN') ?: '');
+    $t = trim($t);
+    return strlen($t) >= 32 ? $t : '';
+  }
+
+  /** Tokens válidos: [nombre => token]. El único se llama «servidor»; se suman los de la lista antigua. */
   public static function tokens(): array
   {
+    $pares = self::token() !== '' ? ['servidor' => self::token()] : [];
     $raw = defined('REPORTES_API_TOKENS') ? REPORTES_API_TOKENS : (getenv('REPORTES_API_TOKENS') ?: '');
-    $pares = is_array($raw) ? $raw : [];
-    if (is_string($raw)) {
+    if (is_array($raw)) $pares += $raw;
+    elseif (is_string($raw)) {
       foreach (explode(',', $raw) as $parte) {
         if (strpos($parte, '=') === false) continue;
         [$nombre, $token] = array_map('trim', explode('=', $parte, 2));
-        if ($nombre !== '') $pares[$nombre] = $token;
+        if ($nombre !== '' && !isset($pares[$nombre])) $pares[$nombre] = $token;
       }
     }
     return array_filter($pares, fn($t) => is_string($t) && strlen(trim($t)) >= 32);
@@ -56,9 +79,12 @@ class ApiClaves
     $bearer = '';
     $auth = (string) ($server['HTTP_AUTHORIZATION'] ?? $server['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (stripos($auth, 'Bearer ') === 0) $bearer = trim(substr($auth, 7));
+    $cliente = preg_replace('/[^A-Za-z0-9 ._-]/', '', substr(trim((string) ($server['HTTP_X_REPORTES_CLIENTE'] ?? '')), 0, 40));
     foreach (self::tokens() as $nombre => $token) {
       foreach ([$dado, $bearer] as $candidato) {
-        if ($candidato !== '' && hash_equals($token, $candidato)) return ['tipo' => 'token', 'sistema' => (string) $nombre];
+        if ($candidato !== '' && hash_equals($token, $candidato)) {
+          return ['tipo' => 'token', 'sistema' => $cliente !== '' ? $cliente : (string) $nombre];
+        }
       }
     }
     if ($bearer !== '' && class_exists('AccesoFirma')) {
@@ -88,7 +114,7 @@ class ApiClaves
   /** Se llama en index.php antes de atender la ruta. Corta con 401 si el modo lo exige. */
   public static function verificar(string $ruta, string $metodo): void
   {
-    $modo = self::modo();
+    $modo = self::modoEfectivo();
     if ($modo === 'abierta') return;
     $quien = self::identificar($_SERVER);
     $rechazado = self::rechazar($modo, $ruta, $metodo, $quien);
@@ -97,7 +123,7 @@ class ApiClaves
       json([
         'success' => false,
         'error' => true,
-        'message' => 'Esta ruta pide un token (cabecera X-Reportes-Token) o una sesión de Reportes gerenciales. Ver ?route=api/docs.',
+        'message' => 'Esta ruta pide el token de la API (cabecera X-Reportes-Token) o una sesión de Reportes gerenciales. Ver ?route=api/docs.',
       ], 401);
     }
   }
@@ -169,6 +195,9 @@ class ApiClaves
     $escriturasAnonimas = array_sum(array_map(fn($k, $v) => strpos($k, ' (escribe)') !== false ? $v['llamadas'] : 0, array_keys($anonimas), $anonimas));
     return [
       'modo' => self::modo(),
+      'modo_efectivo' => self::modoEfectivo(),
+      'firma_configurada' => AccesoFirma::secreto() !== '',
+      'token_configurado' => self::token() !== '',
       'dias' => $dias,
       'sistemas_con_token' => array_keys(self::tokens()),
       'por_sistema' => $porSistema,

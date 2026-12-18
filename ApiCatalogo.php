@@ -431,8 +431,9 @@ class ApiCatalogo
 
   public static function textoAutenticacion(): string
   {
-    $modo = class_exists('ApiClaves') ? ApiClaves::modo() : 'abierta';
-    $base = 'Servidores: cabecera X-Reportes-Token con el token de su sistema (REPORTES_API_TOKENS en config.php). Navegador: su sesión de acceso por cargo en Authorization: Bearer.';
+    $modo = class_exists('ApiClaves') ? ApiClaves::modoEfectivo() : 'abierta';
+    $base = 'Servidores (cartera y paneles): el token único de la API en la cabecera X-Reportes-Token (REPORTES_API_TOKEN en config.php, el mismo valor en todos). Navegador y vistas ?embed=1 firmadas: la sesión de acceso por cargo en Authorization: Bearer.';
+    if (class_exists('ApiClaves') && ApiClaves::modo() !== ApiClaves::modoEfectivo()) $base .= ' Atención: se pidió el modo ' . ApiClaves::modo() . ', pero falta REPORTES_ENLACE_SECRET y se aplica registrar.';
     return [
       'abierta' => 'Modo abierta: no se pide token. ',
       'registrar' => 'Modo registrar: no se pide token todavía, pero se anota quién llama. ',

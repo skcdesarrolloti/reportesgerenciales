@@ -115,29 +115,35 @@ class AccesoReportes
     return trim((string) param('sesion', ''));
   }
 
+  /** Modo de la API (ApiClaves.php): el frontend envía la sesión también en las consultas si es «exigir». */
+  protected static function modoApi()
+  {
+    return class_exists('ApiClaves') ? ApiClaves::modoEfectivo() : 'abierta';
+  }
+
   /** POST acceso/enlace */
   public static function enlace()
   {
     $secreto = AccesoFirma::secreto();
-    if ($secreto === '') json(['success' => true, 'activo' => false]);
+    if ($secreto === '') json(['success' => true, 'activo' => false, 'api_modo' => self::modoApi()]);
     $datos = AccesoFirma::verificar((string) param('token', ''), 'enlace', $secreto);
     if (!$datos) json(['success' => false, 'activo' => true, 'message' => 'El enlace no es válido o ya venció. Vuelva a entrar desde el panel.'], 401);
     $db = db();
     $p = self::perfil($db, $datos['id']);
     if (!$p) json(['success' => false, 'activo' => true, 'message' => 'No encontramos un funcionario activo con ese enlace.'], 403);
-    json(['success' => true, 'activo' => true, 'sesion' => AccesoFirma::sesion($datos['id'], $secreto)] + $p);
+    json(['success' => true, 'activo' => true, 'api_modo' => self::modoApi(), 'sesion' => AccesoFirma::sesion($datos['id'], $secreto)] + $p);
   }
 
   /** GET acceso/estado */
   public static function estado()
   {
     $secreto = AccesoFirma::secreto();
-    if ($secreto === '') json(['success' => true, 'activo' => false]);
+    if ($secreto === '') json(['success' => true, 'activo' => false, 'api_modo' => self::modoApi()]);
     $datos = AccesoFirma::verificar(self::sesionDelPedido(), 'sesion', $secreto);
-    if (!$datos) json(['success' => true, 'activo' => true, 'perfil' => null]);
+    if (!$datos) json(['success' => true, 'activo' => true, 'api_modo' => self::modoApi(), 'perfil' => null]);
     $p = self::perfil(db(), $datos['id']);
-    if (!$p) json(['success' => true, 'activo' => true, 'perfil' => null]);
-    json(['success' => true, 'activo' => true] + $p);
+    if (!$p) json(['success' => true, 'activo' => true, 'api_modo' => self::modoApi(), 'perfil' => null]);
+    json(['success' => true, 'activo' => true, 'api_modo' => self::modoApi()] + $p);
   }
 
   /** Corta el pedido si quien lo hace no es administrador. Devuelve su perfil. */
