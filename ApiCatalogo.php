@@ -112,7 +112,7 @@ class ApiCatalogo
       $manejadores = [];
       if (preg_match_all('/\b([A-Z][A-Za-z0-9_]+)::([a-zA-Z0-9_]+)\(/', $codigo, $mm, PREG_SET_ORDER)) {
         foreach ($mm as $h) {
-          if ($h[1] === 'RespuestaCache' || $h[1] === 'ApiCatalogo') continue;
+          if ($h[1] === 'RespuestaCache') continue;
           $manejadores[$h[1] . '::' . $h[2]] = true;
         }
       }
@@ -178,7 +178,11 @@ class ApiCatalogo
       if (!$rango) continue;
       [$desde, $hasta] = $rango;
       $codigo = '';
-      for ($i = $desde; $i <= $hasta; $i++) $codigo .= is_array($t[$i]) ? $t[$i][1] : $t[$i];
+      // Sin comentarios: un ejemplo en un comentario no es un parámetro.
+      for ($i = $desde; $i <= $hasta; $i++) {
+        if (is_array($t[$i]) && in_array($t[$i][0], [T_COMMENT, T_DOC_COMMENT], true)) continue;
+        $codigo .= is_array($t[$i]) ? $t[$i][1] : $t[$i];
+      }
       foreach (self::parametrosDeCodigo($codigo) as $p => $def) {
         if (!isset($salida[$p])) $salida[$p] = $def;
       }
@@ -451,7 +455,10 @@ class ApiCatalogo
 
   public static function responderCatalogo(): void
   {
-    json(self::catalogo());
+    $c = self::catalogo();
+    // accesos=1: quién llamó en los últimos 7 días (conteos, sin IP), para la página de documentación del frontend.
+    if ((string) param('accesos', '') === '1' && class_exists('ApiClaves')) $c['accesos'] = ApiClaves::resumen(7);
+    json($c);
   }
 
   public static function responderDocs(): void

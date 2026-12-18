@@ -1,8 +1,25 @@
 {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "fecha": "2026-12-18",
-    "huella": "3e51b07f384f",
+    "huella": "6df16b31f6a6",
     "historial": [
+        {
+            "version": "1.1.0",
+            "fecha": "2026-12-18",
+            "huella": "6df16b31f6a6",
+            "resumen": "api/catalogo acepta accesos=1: quién llamó en los últimos 7 días, para la página Configuración › Documentación de la API del frontend.",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "api/catalogo": {
+                        "parametros_nuevos": [
+                            "accesos"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.0.0",
             "fecha": "2026-12-18",
@@ -55,7 +72,9 @@
             "metodos": [
                 "GET"
             ],
-            "parametros": []
+            "parametros": [
+                "accesos"
+            ]
         },
         "api/docs": {
             "metodos": [

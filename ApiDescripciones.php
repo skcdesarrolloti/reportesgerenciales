@@ -9,6 +9,7 @@ return [
   ],
   'api/catalogo' => [
     'descripcion' => 'Catálogo completo de la API en JSON: cada ruta con grupo, métodos, si escribe datos, parámetros (leídos del código), descripción y quién la consume.',
+    'parametros' => ['accesos' => '1 para incluir quién llamó en los últimos 7 días (conteos por sistema y rutas sin token; sin IP)'],
     'respuesta' => 'success, nombre, estado, convenciones, consumidores, cartera, historial, rutas[] (ruta, grupo, metodos, escribe, descripcion, parametros[], fijos, respuesta, manejador, usada_por)',
   ],
   'api/docs' => [
