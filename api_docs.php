@@ -100,6 +100,7 @@ $ancla = static fn($ruta) => 'r-' . preg_replace('/[^a-z0-9]+/', '-', $ruta);
 
   <nav>
     <?php foreach (array_keys($grupos) as $g): ?><a href="#g-<?= $e(md5($g)) ?>"><?= $e($g) ?></a><?php endforeach; ?>
+    <a href="#tokens">Tokens</a>
     <a href="#cartera">API de cartera</a>
     <a href="#historial">Historial de cambios</a>
   </nav>
@@ -140,6 +141,28 @@ $ancla = static fn($ruta) => 'r-' . preg_replace('/[^a-z0-9]+/', '-', $ruta);
       <?php endforeach; ?>
     </section>
   <?php endforeach; ?>
+
+  <h2 id="tokens">Tokens y quién llama</h2>
+  <div class="tarjeta">
+    <?php if ($accesos): ?>
+      <p style="margin-top:0">Modo <strong><?= $e($accesos['modo']) ?></strong>. Sistemas con token configurado: <?= $accesos['sistemas_con_token'] ? $e(implode(', ', $accesos['sistemas_con_token'])) : 'ninguno' ?>.</p>
+      <?php if (!$accesos['por_sistema']): ?>
+        <p class="meta">Todavía no hay llamadas registradas<?= $accesos['modo'] === 'abierta' ? ' (en modo abierta no se registra nada)' : '' ?>.</p>
+      <?php else: ?>
+        <table>
+          <tr><th>Quién llamó (últimos <?= (int) $accesos['dias'] ?> días)</th><th>Llamadas</th></tr>
+          <?php foreach ($accesos['por_sistema'] as $sistema => $n): ?><tr><td><?= $e($sistema) ?></td><td><?= number_format($n, 0, ',', '.') ?></td></tr><?php endforeach; ?>
+        </table>
+        <?php if ($accesos['anonimas']): ?>
+          <details><summary>Rutas llamadas sin token ni sesión (<?= number_format($accesos['escrituras_anonimas'], 0, ',', '.') ?> escrituras)</summary>
+            <table><?php foreach (array_slice($accesos['anonimas'], 0, 40, true) as $ruta => $d): ?><tr><td class="mono"><?= $e($ruta) ?></td><td><?= number_format($d['llamadas'], 0, ',', '.') ?></td></tr><?php endforeach; ?></table>
+            <p class="meta">IP y navegador de cada una: <code>php tools/api_accesos.php</code> en el servidor.</p>
+          </details>
+        <?php endif; ?>
+      <?php endif; ?>
+      <p class="meta">Antes de pasar a <code>exigir_escritura</code>, las escrituras sin token deben ser 0 (salvo pruebas). Antes de <code>exigir</code>, todas las llamadas sin token.</p>
+    <?php endif; ?>
+  </div>
 
   <h2 id="cartera">API de cartera que usa reportes</h2>
   <div class="tarjeta">

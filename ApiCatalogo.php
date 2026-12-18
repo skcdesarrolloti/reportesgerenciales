@@ -420,13 +420,25 @@ class ApiCatalogo
         'url' => 'index.php?route=<ruta>&parametro=valor',
         'metodos' => 'GET para consultar. POST para crear o cambiar: cuerpo como formulario (application/x-www-form-urlencoded) o JSON.',
         'respuesta' => 'JSON. Éxito: success=true (algunas rutas antiguas responden error=false). Error: error=true o success=false, con message y código HTTP 4xx/5xx.',
-        'autenticacion' => 'Hoy la API no pide clave. Las rutas marcadas «escribe datos» cambian información real.',
+        'autenticacion' => self::textoAutenticacion(),
       ],
       'consumidores' => self::CONSUMIDORES,
       'cartera' => class_exists('CarteraApi') ? CarteraApi::documentacion() : null,
       'historial' => $registrado['historial'] ?? [],
       'rutas' => $salida,
     ];
+  }
+
+  public static function textoAutenticacion(): string
+  {
+    $modo = class_exists('ApiClaves') ? ApiClaves::modo() : 'abierta';
+    $base = 'Servidores: cabecera X-Reportes-Token con el token de su sistema (REPORTES_API_TOKENS en config.php). Navegador: su sesión de acceso por cargo en Authorization: Bearer.';
+    return [
+      'abierta' => 'Modo abierta: no se pide token. ',
+      'registrar' => 'Modo registrar: no se pide token todavía, pero se anota quién llama. ',
+      'exigir_escritura' => 'Modo exigir_escritura: crear, cambiar o borrar pide token o sesión; las consultas siguen abiertas. ',
+      'exigir' => 'Modo exigir: toda ruta pide token o sesión, salvo la documentación y el acceso. ',
+    ][$modo] . $base;
   }
 
   // ===== Respuestas HTTP =====
@@ -446,6 +458,7 @@ class ApiCatalogo
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store');
     $c = self::catalogo();
+    $accesos = class_exists('ApiClaves') ? ApiClaves::resumen(7) : null;
     require __DIR__ . '/api_docs.php';
     exit;
   }

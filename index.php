@@ -8,7 +8,8 @@ error_reporting(E_ALL);
 date_default_timezone_set('America/Bogota');
 header('Content-Type: application/json; charset=utf-8');
 header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Others-Apps-Key, X-Reportes-Shared-Key");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Others-Apps-Key, X-Reportes-Shared-Key, X-Reportes-Token");
+header("Access-Control-Max-Age: 86400");
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -61,6 +62,7 @@ require_once __DIR__ . '/ReporteFinanciero.php';
 require_once __DIR__ . '/RespuestaCache.php';
 require_once __DIR__ . '/CarteraApi.php';
 require_once __DIR__ . '/ApiCatalogo.php';
+require_once __DIR__ . '/ApiClaves.php';
 
 
 
@@ -71,6 +73,9 @@ $method = $_SERVER['REQUEST_METHOD'];
 if ($route === '' && isset($_GET['r'])) {
   $route = trim($_GET['r'], "/");
 }
+
+// Tokens de la API (ApiClaves.php): identifica quién llama y, según REPORTES_API_MODO, exige token o sesión.
+ApiClaves::verificar($route, $method);
 
 switch ($route) {
   // =======================
