@@ -505,6 +505,16 @@ return [
     'parametros' => [],
     'respuesta' => 'success, year, version, calendario, casos (id, y, m, tema, g, o, q, mag, e, emp, p, dr, ds, da, sg, ug, at), abiertos_hoy (total, abiertos, espera, vencidos, sin_respuesta, mas_30, por_grupo, por_funcionario, mas_antiguos), funcionarios (id, nombre), plazos',
   ],
+  'reportes/reparacion' => [
+    'descripcion' => 'Ciclo de reparación de Gestión contractual del año: órdenes de mantenimiento (estado, categoría, proveedor, valor y días calendario a su respuesta frente al plazo del panel), cotizaciones aprobadas con su primera orden, lo ejecutado frente a su costo y su acta de satisfacción, y las actas emitidas, firmadas o anuladas.',
+    'parametros' => [],
+    'respuesta' => 'success, year, version, plazo_orden, ordenes (id, y, m, cat, est, valor, prov, cot, tk, emp, p, dr, de, at), cotizaciones (id, m, tk, emp, costo, ordenado, nord, d1, acta, dacta), actas (id, m, st, tk, df, de, legado), actas_modulo, proveedores, funcionarios',
+  ],
+  'reportes/retencion' => [
+    'descripcion' => 'Retención y término contractual del año: solicitudes de terminación y de no prórroga y casos de retención, con su respuesta (días calendario frente al plazo del panel), su término legal (3 meses antes del fin del contrato) y qué pasó con el contrato (retenido, salió o por definir), con su canon y comisión.',
+    'parametros' => [],
+    'respuesta' => 'success, year, version, plazos, solicitudes (id, y, m, tipo, o, emp, resp, p, dr, de, at, termino, resultado, canon, comision, motivo, fin), funcionarios',
+  ],
   'reportes/competencias' => [
     'descripcion' => 'Competidores (otras inmobiliarias) registrados en precaptaciones o avisos: por competidor, barrio, categoría y destinación.',
     'parametros' => ['tipo' => 'precaptaciones (por defecto) o avisos'],

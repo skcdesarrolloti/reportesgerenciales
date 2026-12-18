@@ -1,8 +1,22 @@
 {
-    "version": "1.4.0",
+    "version": "1.5.0",
     "fecha": "2026-12-18",
-    "huella": "2a3c413381ca",
+    "huella": "d919dc070779",
     "historial": [
+        {
+            "version": "1.5.0",
+            "fecha": "2026-12-18",
+            "huella": "d919dc070779",
+            "resumen": "reportes/reparacion y reportes/retencion nuevos (ciclo de reparación; retención y término contractual)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/reparacion",
+                    "reportes/retencion"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.4.0",
             "fecha": "2026-12-18",
@@ -1657,6 +1671,22 @@
                 "GET"
             ],
             "parametros": []
+        },
+        "reportes/reparacion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
+        "reportes/retencion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
         },
         "reportes/seguimiento-tickets": {
             "metodos": [
