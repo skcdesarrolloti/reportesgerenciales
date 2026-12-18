@@ -54,6 +54,19 @@ class ReporteSeguimientoTickets
       }
     }
 
+    // Temas del ticket seguido (CSV, p. ej. "Arriendo,Venta"): Gestión comercial solo cuenta los seguimientos
+    // de tareas, no los de casos. Se aplica también a la base porque delimita el universo, no es un filtro de usuario.
+    $temas = array_values(array_filter(array_map('trim', explode(',', (string) param('temas', '')))));
+    if (!empty($temas)) {
+      $temasSql = implode(',', array_map(function ($t) use ($db) {
+        $up = function_exists('mb_strtoupper') ? mb_strtoupper($t, 'UTF-8') : strtoupper($t);
+        return "'" . $db->real_escape_string($up) . "' COLLATE utf8mb4_unicode_520_ci";
+      }, $temas));
+      $baseFilters[] = "EXISTS (SELECT 1 FROM " . DB_PREFIX . "jet_cct_tickets tk
+        WHERE tk._ID = CAST(p.id_ticket AS UNSIGNED)
+          AND UPPER(TRIM(COALESCE(tk.tema_ayuda, ''))) COLLATE utf8mb4_unicode_520_ci IN ({$temasSql}))";
+    }
+
     // USER FILTERS (coordinador, empleado, ticket)
     $userFilters = $baseFilters; // Start with base
 

@@ -1,8 +1,25 @@
 {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "fecha": "2026-12-18",
-    "huella": "6df16b31f6a6",
+    "huella": "d39ddd8c6ca9",
     "historial": [
+        {
+            "version": "1.2.0",
+            "fecha": "2026-12-18",
+            "huella": "d39ddd8c6ca9",
+            "resumen": "reportes/seguimiento-tickets: parámetro temas (solo tareas en Gestión comercial)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/seguimiento-tickets": {
+                        "parametros_nuevos": [
+                            "temas"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.1.0",
             "fecha": "2026-12-18",
@@ -1611,6 +1628,7 @@
                 "month",
                 "month_from",
                 "month_to",
+                "temas",
                 "year"
             ]
         },

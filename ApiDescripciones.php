@@ -428,7 +428,7 @@ return [
   ],
   'reportes/seguimiento-tickets' => [
     'descripcion' => 'Informe de seguimientos registrados a tickets: series, por coordinador, por empleado, por ticket y los más recientes.',
-    'parametros' => ['all_years' => '1 para todos los años', 'id_coordinador' => 'Coordinador que hizo el seguimiento', 'id_ticket' => 'Un ticket'],
+    'parametros' => ['all_years' => '1 para todos los años', 'id_coordinador' => 'Coordinador que hizo el seguimiento', 'id_ticket' => 'Un ticket', 'temas' => 'Temas del ticket seguido, separados por coma (p. ej. Arriendo,Venta: solo tareas, sin casos)'],
     'respuesta' => 'success, year, month, month_from, month_to, total_year, total_tickets_seguidos, serie_mensual, serie_anual, serie_anual_base, por_coordinador, por_empleado, seguimientos_registrados, por_ticket, recientes',
   ],
   'reportes/log-llamadas' => [
