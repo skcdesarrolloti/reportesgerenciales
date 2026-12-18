@@ -11,12 +11,15 @@ require_once __DIR__ . '/TicketsSla.php';
  * - Origen: creador_por = Funcionario → creado en la app (panel); Propietario, Arrendatario, Copropiedad o Cliente →
  *   Guardian (WhatsApp) o el portal web, que usan el mismo servicio; vacío → casos antiguos (JetForm).
  * - Magnitud: magnitud_caso (critico, alto, medio, bajo; vacía = sin clasificar; casi solo en mantenimiento).
- * - Primera respuesta: el primer registro de un funcionario en wp_jet_cct_historial_del_ticket (sin el «Caso
- *   administrativo creado: …» automático). Los casos no guardan fecha de cierre: la de un caso cerrado es su
- *   última actualización (fecha_actualizacion o cct_modified), como Métricas › Casos del panel.
- * - Tiempo máximo de cada tema: el de vencimientos de tareas y casos (TicketsSla, overdue_after, días hábiles).
- *   A tiempo = cerrado dentro del tiempo máximo; tarde = cerrado después; vencido = abierto y ya pasó el tiempo
- *   máximo; en plazo = abierto y aún dentro.
+ * - Gestión: cada registro de un funcionario en wp_jet_cct_historial_del_ticket (respuestas, revisiones, actas,
+ *   inventarios, recordatorios…), sin los automáticos de creación («PQR creado desde portal», «Caso administrativo
+ *   creado», el del servicio público crítico). Primera respuesta = la primera gestión. Los casos no guardan fecha
+ *   de cierre: la de un caso cerrado es su última actualización (fecha_actualizacion o cct_modified), como
+ *   Métricas › Casos del panel.
+ * - Tiempo máximo de cada tema: el de vencimientos de tareas y casos (TicketsSla, overdue_after, días hábiles) es
+ *   lo más que puede pasar un caso SIN GESTIÓN (el «Al día / Atrasado» del panel), no un plazo para cerrarlo.
+ *   A tiempo = cerrado sin pasar nunca su tiempo máximo sin gestión; tarde = lo pasó en algún tramo; vencido =
+ *   abierto y hoy lleva más de su tiempo máximo sin gestión; en plazo = abierto, al día y sin tramos tarde.
  */
 class ReporteCasos
 {
@@ -44,6 +47,8 @@ class ReporteCasos
   private const CERRADOS = ['cerrado', 'resuelto', 'finalizado', 'desistido'];
   private const EN_ESPERA = ['postergado', 'en espera de respuesta'];
   private const MAGNITUDES = ['critico', 'alto', 'medio', 'bajo'];
+  /** Segundos tras la creación en que un registro del historial es parte de crearla, no una gestión. */
+  private const MARGEN_CREACION = 120;
 
   public static function clave(?string $texto): string
   {
@@ -99,12 +104,14 @@ class ReporteCasos
   }
 
   /**
-   * Un caso → fila compacta con sus tiempos. $primera = unix de la primera respuesta de un funcionario (o null).
+   * Un caso → fila compacta con sus tiempos. $gestiones = unix de los registros de funcionarios en su historial
+   * (sin los automáticos de creación), en cualquier orden.
    * Campos: id, m (mes de creación), y (año), tema, g (grupo), o (origen), q (quién lo creó), mag, e (estado),
-   * emp (responsable), p (tiempo máximo, días hábiles), dr (días a la primera respuesta), ds (días a la solución),
-   * da (días que lleva abierto, solo abiertos), at (a_tiempo | tarde | vencido | en_plazo).
+   * emp (responsable), p (tiempo máximo sin gestión, días hábiles), dr (días a la primera respuesta), ds (días a la
+   * solución), da (días que lleva abierto, solo abiertos), sg (máximo de días hábiles seguidos sin gestión),
+   * ug (días desde la última gestión, solo abiertos), at (a_tiempo | tarde | vencido | en_plazo).
    */
-  public static function caso(array $row, ?int $primera, array $config, ?int $ahora = null): ?array
+  public static function caso(array $row, array $gestiones, array $config, ?int $ahora = null): ?array
   {
     $creado = self::ts($row['fecha'] ?? null) ?? self::ts($row['cct_created'] ?? null);
     if ($creado === null) return null;
@@ -114,22 +121,37 @@ class ReporteCasos
     $plazo = (int) TicketsSla::calculateState($tema, 0, $config)['due_days'];
     $fecha = (new DateTimeImmutable('@' . $creado))->setTimezone(new DateTimeZone('America/Bogota'));
 
-    $ds = null;
-    $da = null;
+    $cierre = null;
     if ($estado === 'cerrado') {
       $cierre = self::ts($row['fecha_actualizacion'] ?? null) ?? self::ts($row['cct_modified'] ?? null);
-      if ($cierre !== null && $cierre >= $creado) $ds = SkcColombiaBusinessCalendar::elapsedDays($creado, $cierre);
-      // Cerrado sin respuesta registrada: el cierre es su respuesta.
-      if ($primera === null && $cierre !== null && $cierre >= $creado) $primera = $cierre;
-    } else {
-      $da = SkcColombiaBusinessCalendar::elapsedDays($creado, $ahora);
+      if ($cierre !== null && $cierre < $creado) $cierre = null;
     }
-    $dr = $primera === null ? null : ($primera <= $creado ? 0 : SkcColombiaBusinessCalendar::elapsedDays($creado, $primera));
+    $fin = $estado === 'cerrado' ? $cierre : $ahora;
+    // Gestiones reales: después de la creación (los registros automáticos de creación quedan en el mismo minuto).
+    $g = array_values(array_filter(array_map('intval', $gestiones), fn ($t) => $t > $creado + self::MARGEN_CREACION && ($fin === null || $t <= $fin)));
+    sort($g);
+    $primera = $g[0] ?? ($cierre ?? null);
+    $dr = $primera === null ? null : SkcColombiaBusinessCalendar::elapsedDays($creado, $primera);
+    $ds = $cierre === null ? null : SkcColombiaBusinessCalendar::elapsedDays($creado, $cierre);
+    $da = $estado === 'cerrado' ? null : SkcColombiaBusinessCalendar::elapsedDays($creado, $ahora);
+
+    // Tramos sin gestión: creación → gestiones → cierre (o hoy, si sigue abierto).
+    $sg = null;
+    $ug = null;
+    if ($fin !== null) {
+      $puntos = array_merge([$creado], $g, [$fin]);
+      $sg = 0;
+      for ($i = 1; $i < count($puntos); $i++) $sg = max($sg, SkcColombiaBusinessCalendar::elapsedDays($puntos[$i - 1], $puntos[$i]));
+      if ($estado !== 'cerrado') $ug = SkcColombiaBusinessCalendar::elapsedDays(end($g) ?: $creado, $ahora);
+    }
 
     if ($estado === 'cerrado') {
-      $at = $ds === null ? null : ($ds <= $plazo ? 'a_tiempo' : 'tarde');
+      $at = $sg === null ? null : ($sg <= $plazo ? 'a_tiempo' : 'tarde');
+    } elseif ($ug > $plazo) {
+      $at = 'vencido';
     } else {
-      $at = $da > $plazo ? 'vencido' : 'en_plazo';
+      // Abierto y hoy al día: si antes pasó su tiempo máximo sin gestión ya fue atendido tarde; si no, aún no se juzga.
+      $at = $sg > $plazo ? 'tarde' : 'en_plazo';
     }
 
     return [
@@ -147,6 +169,8 @@ class ReporteCasos
       'dr' => $dr,
       'ds' => $ds,
       'da' => $da,
+      'sg' => $sg,
+      'ug' => $ug,
       'at' => $at,
     ];
   }
@@ -191,8 +215,12 @@ class ReporteCasos
     return $out;
   }
 
-  /** Unix de la primera respuesta de un funcionario por caso (_ID → unix). */
-  private static function primerasRespuestas(mysqli $db, array $ids): array
+  /**
+   * Gestiones de funcionarios por caso (_ID → [unix…]): registros del historial con funcionario, sin el «PQR creado
+   * desde portal» de Guardian/portal (solo observación) ni el «Caso administrativo creado: …». Los demás registros
+   * automáticos de creación (p. ej. servicio público crítico) se descartan en caso() por quedar en el mismo minuto.
+   */
+  private static function gestiones(mysqli $db, array $ids): array
   {
     $hist = DB_PREFIX . 'jet_cct_historial_del_ticket';
     $existe = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($hist) . "'");
@@ -204,15 +232,15 @@ class ReporteCasos
         SELECT CAST(h.id_ticket AS UNSIGNED) AS id, h.fecha, h.cct_created
         FROM `{$hist}` h
         WHERE CAST(h.id_ticket AS UNSIGNED) IN ({$lista})
+          AND LOWER(TRIM(COALESCE(h.cct_status, 'publish'))) = 'publish'
           AND TRIM(COALESCE(h.id_empleado, '')) <> ''
           AND CAST(COALESCE(h.cct_author_id, 0) AS UNSIGNED) <> 0
           AND COALESCE(h.respuesta, '') NOT LIKE 'Caso administrativo creado:%'
+          AND NOT (TRIM(COALESCE(h.respuesta, '')) = '' AND COALESCE(h.observacion, '') LIKE 'PQR creado desde portal%')
       ");
       foreach ($rows as $r) {
         $ts = self::ts($r['fecha'] ?? null) ?? self::ts($r['cct_created'] ?? null);
-        if ($ts === null) continue;
-        $id = (int) $r['id'];
-        if (!isset($out[$id]) || $ts < $out[$id]) $out[$id] = $ts;
+        if ($ts !== null) $out[(int) $r['id']][] = $ts;
       }
     }
     return $out;
@@ -246,14 +274,14 @@ class ReporteCasos
         AND ((({$creadoUnix}) >= {$desde} AND ({$creadoUnix}) < {$hasta}) OR NOT {$cerrado})
     ");
     $rows = array_values(array_filter($rows, fn ($r) => !self::esComercial($r['tema_ayuda'] ?? '')));
-    $primeras = self::primerasRespuestas($db, array_column($rows, '_ID'));
+    $gestiones = self::gestiones($db, array_column($rows, '_ID'));
     $config = TicketsSla::getConfig($db);
     $ahora = time();
 
     $delAnio = [];
     $abiertos = [];
     foreach ($rows as $r) {
-      $c = self::caso($r, $primeras[(int) $r['_ID']] ?? null, $config, $ahora);
+      $c = self::caso($r, $gestiones[(int) $r['_ID']] ?? [], $config, $ahora);
       if ($c === null) continue;
       if ($c['y'] === $year) $delAnio[] = $c;
       if ($c['e'] !== 'cerrado') $abiertos[] = $c;
@@ -272,7 +300,7 @@ class ReporteCasos
     json([
       'success' => true,
       'year' => $year,
-      'version' => 1,
+      'version' => 2,
       'calendario' => 'Días hábiles: lunes a sábado sin festivos de Colombia (días completos de 24 h).',
       'casos' => $delAnio,
       'abiertos_hoy' => self::abiertosHoy($abiertos),

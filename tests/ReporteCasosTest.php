@@ -34,31 +34,45 @@ check('abierto', 'abierto', ReporteCasos::estado('Nuevo', 'Nuevo'));
 check('magnitud', 'critico', ReporteCasos::magnitud('Crítico'));
 check('magnitud vacía', '', ReporteCasos::magnitud('otra'));
 
-// Tiempos (días hábiles; 2026-03-02 es lunes). Solicitud contractual: 4 días.
+// Tiempos (días hábiles; 2026-03-02 es lunes, el 8 y el 15 son domingo). Solicitud contractual: 4 días sin gestión.
 $config = TicketsSla::defaultConfig();
+$ts = fn ($f) => ReporteCasos::ts($f);
 $base = ['_ID' => 7, 'fecha' => '2026-03-02 08:00:00', 'tema_ayuda' => 'Solicitud contractual', 'creador_por' => 'Propietario', 'id_empleado' => '2871'];
-$cerradoATiempo = ReporteCasos::caso($base + ['estado' => 'Cerrado', 'fecha_actualizacion' => '2026-03-05 09:00:00'], ReporteCasos::ts('2026-03-03 10:00:00'), $config);
+$cerradoATiempo = ReporteCasos::caso($base + ['estado' => 'Cerrado', 'fecha_actualizacion' => '2026-03-05 09:00:00'], [$ts('2026-03-03 10:00:00')], $config);
 check('plazo', 4, $cerradoATiempo['p']);
 check('mes', 3, $cerradoATiempo['m']);
 check('días a respuesta', 1, $cerradoATiempo['dr']);
 check('días a solución', 3, $cerradoATiempo['ds']);
+check('máximo sin gestión', 1, $cerradoATiempo['sg']);
 check('a tiempo', 'a_tiempo', $cerradoATiempo['at']);
 check('origen fila', 'guardian', $cerradoATiempo['o']);
 check('grupo fila', 'contractual', $cerradoATiempo['g']);
 
-$tarde = ReporteCasos::caso($base + ['estado' => 'Cerrado', 'fecha_actualizacion' => '2026-03-12 09:00:00'], null, $config);
-check('tarde', 'tarde', $tarde['at']);
-check('cerrado sin respuesta: el cierre es la respuesta', $tarde['ds'], $tarde['dr']);
+// Cerrado a los 9 días, pero con gestión cada 2 o 3 días: atendido a tiempo (el tiempo máximo es sin gestión).
+$largoAtendido = ReporteCasos::caso($base + ['estado' => 'Cerrado', 'fecha_actualizacion' => '2026-03-12 09:00:00'], [$ts('2026-03-04 08:00:00'), $ts('2026-03-07 08:00:00'), $ts('2026-03-10 08:00:00')], $config);
+check('solución larga', 9, $largoAtendido['ds']);
+check('tramos cortos', 3, $largoAtendido['sg']);
+check('largo pero atendido a tiempo', 'a_tiempo', $largoAtendido['at']);
 
-$ahora = ReporteCasos::ts('2026-03-20 08:00:00');
-$vencido = ReporteCasos::caso($base + ['estado' => 'Nuevo'], null, $config, $ahora);
+$tarde = ReporteCasos::caso($base + ['estado' => 'Cerrado', 'fecha_actualizacion' => '2026-03-12 09:00:00'], [], $config);
+check('tarde', 'tarde', $tarde['at']);
+check('cerrado sin gestión: el cierre es la respuesta', $tarde['ds'], $tarde['dr']);
+
+// El registro automático de la creación (mismo minuto) no es una respuesta.
+$ahora = $ts('2026-03-20 08:00:00');
+$vencido = ReporteCasos::caso($base + ['estado' => 'Nuevo'], [$ts('2026-03-02 08:00:40')], $config, $ahora);
 check('vencido', 'vencido', $vencido['at']);
 check('sin respuesta', null, $vencido['dr']);
 check('días abierto', 16, $vencido['da']);
+check('días sin gestión hoy', 16, $vencido['ug']);
 
-$enPlazo = ReporteCasos::caso($base + ['estado' => 'En proceso'], null, $config, ReporteCasos::ts('2026-03-04 08:00:00'));
+$retomado = ReporteCasos::caso($base + ['estado' => 'En proceso'], [$ts('2026-03-18 08:00:00')], $config, $ahora);
+check('abierto al día pero con un tramo tarde', 'tarde', $retomado['at']);
+check('días desde la última gestión', 2, $retomado['ug']);
+
+$enPlazo = ReporteCasos::caso($base + ['estado' => 'En proceso'], [], $config, $ts('2026-03-04 08:00:00'));
 check('en plazo', 'en_plazo', $enPlazo['at']);
-check('sin fecha', null, ReporteCasos::caso(['tema_ayuda' => 'Ruta'], null, $config));
+check('sin fecha', null, ReporteCasos::caso(['tema_ayuda' => 'Ruta'], [], $config));
 
 // Foto de abiertos
 $foto = ReporteCasos::abiertosHoy([$cerradoATiempo, $vencido, $enPlazo]);

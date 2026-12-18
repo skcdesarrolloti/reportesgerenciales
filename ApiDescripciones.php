@@ -501,9 +501,9 @@ return [
     'respuesta' => 'success, year, tecnico, tecnico_encontrado, mensual (month, tipo, registros, servicio, transporte, total, pagado, en_cobro, sin_cobrar), sin_fecha',
   ],
   'reportes/casos' => [
-    'descripcion' => 'Casos de Gestión contractual (todo lo que no es tarea comercial) creados en el año, cada uno con su origen (app o Guardian/portal), magnitud, estado y tiempos en días hábiles: a la primera respuesta de un funcionario, a la solución (cierre) y abierto hasta hoy, frente al tiempo máximo de su tema. Además, la foto de los casos abiertos hoy.',
+    'descripcion' => 'Casos de Gestión contractual (todo lo que no es tarea comercial) creados en el año, cada uno con su origen (app o Guardian/portal), magnitud, estado y tiempos en días hábiles: a la primera gestión de un funcionario, a la solución (cierre), abierto hasta hoy y el tramo más largo sin gestión, frente al tiempo máximo sin gestión de su tema (a tiempo, tarde, vencido o en plazo). Además, la foto de los casos abiertos hoy.',
     'parametros' => [],
-    'respuesta' => 'success, year, version, calendario, casos (id, y, m, tema, g, o, q, mag, e, emp, p, dr, ds, da, at), abiertos_hoy (total, abiertos, espera, vencidos, sin_respuesta, mas_30, por_grupo, por_funcionario, mas_antiguos), funcionarios (id, nombre), plazos',
+    'respuesta' => 'success, year, version, calendario, casos (id, y, m, tema, g, o, q, mag, e, emp, p, dr, ds, da, sg, ug, at), abiertos_hoy (total, abiertos, espera, vencidos, sin_respuesta, mas_30, por_grupo, por_funcionario, mas_antiguos), funcionarios (id, nombre), plazos',
   ],
   'reportes/competencias' => [
     'descripcion' => 'Competidores (otras inmobiliarias) registrados en precaptaciones o avisos: por competidor, barrio, categoría y destinación.',
