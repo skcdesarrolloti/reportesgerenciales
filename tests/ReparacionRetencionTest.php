@@ -42,6 +42,15 @@ check('pendiente vencida', 'vencida', $pend['at']);
 check('días esperando', 7, $pend['de']);
 check('acta firmada', 'firmada', ReporteReparacion::estadoActa('signed'));
 check('acta anulada', 'anulada', ReporteReparacion::estadoActa('cancelled'));
+// El acta de otro arreglo anterior del mismo caso no cuenta; gana la primera firmada desde el inicio del ciclo.
+$actas = [
+  ['estado' => 'firmada', 'creada' => $ts('2026-01-10'), 'firmada' => $ts('2026-01-12')],
+  ['estado' => 'firmada', 'creada' => $ts('2026-04-01'), 'firmada' => $ts('2026-04-20')],
+  ['estado' => 'firmada', 'creada' => $ts('2026-05-01'), 'firmada' => $ts('2026-05-03')],
+];
+check('acta del ciclo', $ts('2026-04-20'), ReporteReparacion::actaDelCiclo($actas, $ts('2026-03-15'))['firmada']);
+check('acta anterior no cuenta', null, ReporteReparacion::actaDelCiclo([$actas[0]], $ts('2026-03-15')));
+check('pendiente del ciclo', 'pendiente', ReporteReparacion::actaDelCiclo([['estado' => 'pendiente', 'creada' => $ts('2026-03-20'), 'firmada' => null]], $ts('2026-03-15'))['estado']);
 
 // Retención
 check('tipo terminación', 'terminacion', ReporteRetencion::tipo('Terminación de contrato'));
@@ -72,6 +81,10 @@ check('origen', 'guardian', $s['o']);
 $np = ReporteRetencion::solicitud(['_ID' => 51, 'fecha' => '2026-12-10 10:00:00', 'tema_ayuda' => 'No prórroga de contrato', 'estado' => 'Nuevo'], null, null, $plazos, $ahora);
 check('no prórroga vencida', 'vencida', $np['at']);
 check('sin contrato sin término', '', $np['termino']);
+// No prórroga respondida: la respuesta es la primera gestión (no la última actualización, que crece con cualquier toque).
+$npr = ReporteRetencion::solicitud(['_ID' => 52, 'fecha' => '2026-03-02 10:00:00', 'tema_ayuda' => 'No prorroga de contrato', 'estado' => 'Cerrado', 'fecha_actualizacion' => '2026-03-30 10:00:00'], null, null, $plazos, $ahora, [$ts('2026-03-02 10:00:30'), $ts('2026-03-04 09:00:00'), $ts('2026-03-30 10:00:00')]);
+check('primera gestión', 2, $npr['dr']);
+check('no prórroga a tiempo', 'a_tiempo', $npr['at']);
 check('no es solicitud', null, ReporteRetencion::solicitud(['tema_ayuda' => 'Ruta', 'fecha' => '2026-01-01'], null, null, $plazos, $ahora));
 
 echo "ReparacionRetencionTest: OK\n";

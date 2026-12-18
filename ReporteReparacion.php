@@ -115,6 +115,23 @@ class ReporteReparacion
     return 'pendiente';
   }
 
+  /**
+   * El acta de satisfacción de un ciclo: la primera firmada desde su inicio (con un día de margen); si no hay, una
+   * pendiente emitida desde entonces. Las actas anteriores del mismo caso son de otro arreglo y no cuentan.
+   * @param list<array{estado:string,creada:?int,firmada:?int}> $actas
+   */
+  public static function actaDelCiclo(array $actas, int $inicio): ?array
+  {
+    $desde = $inicio - 86400;
+    $firmadas = array_filter($actas, fn ($a) => $a['estado'] === 'firmada' && $a['firmada'] !== null && $a['firmada'] >= $desde);
+    if ($firmadas) {
+      usort($firmadas, fn ($a, $b) => $a['firmada'] <=> $b['firmada']);
+      return $firmadas[0];
+    }
+    foreach ($actas as $a) if ($a['estado'] === 'pendiente' && ($a['creada'] ?? 0) >= $desde) return $a;
+    return null;
+  }
+
   public static function estadisticas(): void
   {
     $db = db();
@@ -175,15 +192,9 @@ class ReporteReparacion
 
     // ---------------------------------------------------------------- Actas de satisfacción (por caso)
     $actas = [];
-    $actaPorCaso = [];
-    $marcar = function (string $tk, string $estado, ?int $firmada) use (&$actaPorCaso) {
-      if ($tk === '') return;
-      $prev = $actaPorCaso[$tk] ?? null;
-      // Gana la firmada (la primera firma); si no, la pendiente; si no, la anulada.
-      $rango = ['firmada' => 3, 'pendiente' => 2, 'archivada' => 1, 'anulada' => 1];
-      if ($prev === null || $rango[$estado] > $rango[$prev['estado']] || ($estado === 'firmada' && $prev['estado'] === 'firmada' && $firmada < $prev['firmada'])) {
-        $actaPorCaso[$tk] = ['estado' => $estado, 'firmada' => $firmada];
-      }
+    $actasPorCaso = [];
+    $marcar = function (string $tk, string $estado, ?int $creada, ?int $firmada) use (&$actasPorCaso) {
+      if ($tk !== '') $actasPorCaso[$tk][] = ['estado' => $estado, 'creada' => $creada, 'firmada' => $firmada];
     };
     $tActas = DB_PREFIX . 'scm_ticket_completion_acts';
     $legadoMigrado = [];
@@ -193,7 +204,7 @@ class ReporteReparacion
         $creada = (int) $a['created_at'] ?: null;
         $firmada = (int) ($a['signed_at'] ?? 0) ?: null;
         $estado = self::estadoActa($a['status'] ?? '');
-        $marcar((string) (int) $a['ticket_pk'], $estado, $firmada);
+        $marcar((string) (int) $a['ticket_pk'], $estado, $creada, $firmada);
         if (!$delAnio($creada)) continue;
         $f = (new DateTimeImmutable('@' . $creada))->setTimezone($zona);
         $actas[] = [
@@ -210,7 +221,7 @@ class ReporteReparacion
         if (isset($legadoMigrado[(int) $a['_ID']])) continue;
         $firmada = self::ts($a['fecha'] ?? null) ?? self::ts($a['cct_created'] ?? null);
         $tk = trim((string) ($a['id_ticket'] ?? ''));
-        $marcar($tk, 'firmada', $firmada);
+        $marcar($tk, 'firmada', $firmada, $firmada);
         if (!$delAnio($firmada)) continue;
         $f = (new DateTimeImmutable('@' . $firmada))->setTimezone($zona);
         $actas[] = ['id' => -(int) $a['_ID'], 'm' => (int) $f->format('n'), 'st' => 'firmada', 'tk' => $tk, 'df' => null, 'de' => null, 'legado' => true];
@@ -235,7 +246,10 @@ class ReporteReparacion
         if ($costo <= 0) $costo = max(0.0, PlazosControlServicios::numero($q['total'] ?? 0) - PlazosControlServicios::numero($q['total_admon'] ?? 0));
         $ord = $porCotizacion[$id] ?? ['primera' => null, 'ordenado' => 0.0, 'ordenes' => 0];
         $tk = trim((string) ($q['id_ticket'] ?? ''));
-        $acta = $actaPorCaso[$tk] ?? null;
+        // La fecha de respuesta de la cotización a veces se registra después de sus órdenes (el panel la sugiere
+        // con la primera orden): el ciclo empieza en la más temprana de las dos.
+        $inicio = $ord['primera'] !== null ? min($aprobada, $ord['primera']) : $aprobada;
+        $acta = self::actaDelCiclo($actasPorCaso[$tk] ?? [], $inicio);
         $f = (new DateTimeImmutable('@' . $aprobada))->setTimezone($zona);
         $cotizaciones[] = [
           'id' => (int) $id,
@@ -245,9 +259,9 @@ class ReporteReparacion
           'costo' => round($costo),
           'ordenado' => round($ord['ordenado']),
           'nord' => (int) $ord['ordenes'],
-          'd1' => $ord['primera'] === null ? null : PlazosControlServicios::diasCalendario($aprobada, max($aprobada, $ord['primera'])),
+          'd1' => $ord['primera'] === null ? null : PlazosControlServicios::diasCalendario($inicio, $ord['primera']),
           'acta' => $acta['estado'] ?? '',
-          'dacta' => ($acta['estado'] ?? '') === 'firmada' && $acta['firmada'] ? PlazosControlServicios::diasCalendario($aprobada, max($aprobada, $acta['firmada'])) : null,
+          'dacta' => ($acta['estado'] ?? '') === 'firmada' ? PlazosControlServicios::diasCalendario($inicio, max($inicio, (int) $acta['firmada'])) : null,
         ];
       }
     }
@@ -276,7 +290,7 @@ class ReporteReparacion
     json([
       'success' => true,
       'year' => $year,
-      'version' => 1,
+      'version' => 2,
       'plazo_orden' => $plazoOrden,
       'ordenes' => $ordenes,
       'cotizaciones' => $cotizaciones,

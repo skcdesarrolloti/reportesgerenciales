@@ -49,6 +49,8 @@ class ReporteCasos
   private const MAGNITUDES = ['critico', 'alto', 'medio', 'bajo'];
   /** Segundos tras la creación en que un registro del historial es parte de crearla, no una gestión. */
   private const MARGEN_CREACION = 120;
+  /** Registros del historial leídos (diagnóstico). */
+  private static int $registrosHistorial = 0;
 
   public static function clave(?string $texto): string
   {
@@ -103,6 +105,36 @@ class ReporteCasos
     return SkcColombiaBusinessCalendar::timestamp($valor);
   }
 
+  /** Como ts(), pero los unix (s o ms) se leen sin crear objetos de fecha: el historial tiene muchos registros. */
+  public static function tsRapido($valor): ?int
+  {
+    if (is_int($valor)) $s = (string) $valor;
+    else $s = trim((string) $valor);
+    if ($s !== '' && strlen($s) <= 13 && ctype_digit($s)) {
+      $n = (int) $s;
+      if ($n >= 1000000000000) $n = intdiv($n, 1000);
+      return $n > 0 ? $n : null;
+    }
+    return self::ts($valor);
+  }
+
+  /**
+   * Tramo más largo sin gestión, en días hábiles. Solo se calcula en los tramos que pueden ganar: los días hábiles
+   * nunca superan los días calendario completos del tramo (así no se recorre el calendario por cada registro).
+   */
+  public static function tramoMasLargo(array $puntos): int
+  {
+    $tramos = [];
+    for ($i = 1; $i < count($puntos); $i++) if ($puntos[$i] > $puntos[$i - 1]) $tramos[] = [$puntos[$i - 1], $puntos[$i]];
+    usort($tramos, fn ($a, $b) => ($b[1] - $b[0]) <=> ($a[1] - $a[0]));
+    $max = 0;
+    foreach ($tramos as [$a, $b]) {
+      if (intdiv($b - $a, 86400) <= $max) break;
+      $max = max($max, SkcColombiaBusinessCalendar::elapsedDays($a, $b));
+    }
+    return $max;
+  }
+
   /**
    * Un caso → fila compacta con sus tiempos. $gestiones = unix de los registros de funcionarios en su historial
    * (sin los automáticos de creación), en cualquier orden.
@@ -139,9 +171,7 @@ class ReporteCasos
     $sg = null;
     $ug = null;
     if ($fin !== null) {
-      $puntos = array_merge([$creado], $g, [$fin]);
-      $sg = 0;
-      for ($i = 1; $i < count($puntos); $i++) $sg = max($sg, SkcColombiaBusinessCalendar::elapsedDays($puntos[$i - 1], $puntos[$i]));
+      $sg = self::tramoMasLargo(array_merge([$creado], $g, [$fin]));
       if ($estado !== 'cerrado') $ug = SkcColombiaBusinessCalendar::elapsedDays(end($g) ?: $creado, $ahora);
     }
 
@@ -220,34 +250,54 @@ class ReporteCasos
    * desde portal» de Guardian/portal (solo observación) ni el «Caso administrativo creado: …». Los demás registros
    * automáticos de creación (p. ej. servicio público crítico) se descartan en caso() por quedar en el mismo minuto.
    */
-  private static function gestiones(mysqli $db, array $ids): array
+  public static function gestiones(mysqli $db, array $ids): array
   {
     $hist = DB_PREFIX . 'jet_cct_historial_del_ticket';
     $existe = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($hist) . "'");
     if (!$existe || $existe->num_rows === 0 || !$ids) return [];
     $out = [];
+    $cols = [];
+    foreach (self::filas($db, "SHOW COLUMNS FROM `{$hist}`") as $c) $cols[$c['Field']] = true;
+    $publicado = isset($cols['cct_status']) ? "AND LOWER(TRIM(COALESCE(h.cct_status, 'publish'))) = 'publish'" : '';
+    $sinPortal = isset($cols['observacion']) ? "AND NOT (COALESCE(h.respuesta, '') = '' AND COALESCE(h.observacion, '') LIKE 'PQR creado desde portal%')" : '';
     foreach (array_chunk(array_values(array_unique(array_map('intval', $ids))), 800) as $parte) {
       $lista = implode(',', $parte);
-      $rows = self::filas($db, "
+      // Sin buffer: fila por fila (el historial puede tener cientos de miles de registros).
+      $res = $db->query("
         SELECT CAST(h.id_ticket AS UNSIGNED) AS id, h.fecha, h.cct_created
         FROM `{$hist}` h
         WHERE CAST(h.id_ticket AS UNSIGNED) IN ({$lista})
-          AND LOWER(TRIM(COALESCE(h.cct_status, 'publish'))) = 'publish'
+          {$publicado}
           AND TRIM(COALESCE(h.id_empleado, '')) <> ''
           AND CAST(COALESCE(h.cct_author_id, 0) AS UNSIGNED) <> 0
           AND COALESCE(h.respuesta, '') NOT LIKE 'Caso administrativo creado:%'
-          AND NOT (TRIM(COALESCE(h.respuesta, '')) = '' AND COALESCE(h.observacion, '') LIKE 'PQR creado desde portal%')
-      ");
-      foreach ($rows as $r) {
-        $ts = self::ts($r['fecha'] ?? null) ?? self::ts($r['cct_created'] ?? null);
-        if ($ts !== null) $out[(int) $r['id']][] = $ts;
+          {$sinPortal}
+      ", MYSQLI_USE_RESULT);
+      if (!$res) continue;
+      while ($r = $res->fetch_row()) {
+        $ts = self::tsRapido($r[1] ?? null) ?? self::tsRapido($r[2] ?? null);
+        if ($ts !== null) $out[(int) $r[0]][] = $ts;
+        self::$registrosHistorial++;
       }
+      $res->free();
     }
     return $out;
   }
 
   public static function estadisticas(): void
   {
+    $t0 = microtime(true);
+    @set_time_limit(120);
+    // Si algo fatal pasa (memoria, tiempo), que la respuesta lo diga en vez de un 500 vacío.
+    register_shutdown_function(function () use ($t0) {
+      $e = error_get_last();
+      if (!$e || !in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_PARSE, E_USER_ERROR], true)) return;
+      if (!headers_sent()) {
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+      }
+      echo json_encode(['error' => true, 'ruta' => 'reportes/casos', 'message' => $e['message'], 'file' => basename((string) $e['file']), 'line' => $e['line'], 'memoria_mb' => round(memory_get_peak_usage(true) / 1048576, 1), 'segundos' => round(microtime(true) - $t0, 2), 'registros_historial' => self::$registrosHistorial]);
+    });
     $db = db();
     $year = max(2000, min(2100, (int) param('year', date('Y'))));
     $tabla = DB_PREFIX . 'jet_cct_tickets';
@@ -306,6 +356,7 @@ class ReporteCasos
       'abiertos_hoy' => self::abiertosHoy($abiertos),
       'funcionarios' => $funcionarios,
       'plazos' => $config['topics'] ?? [],
+      'diagnostico' => ['segundos' => round(microtime(true) - $t0, 2), 'memoria_mb' => round(memory_get_peak_usage(true) / 1048576, 1), 'registros_historial' => self::$registrosHistorial],
     ]);
   }
 }

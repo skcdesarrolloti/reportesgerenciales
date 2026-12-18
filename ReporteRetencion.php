@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/ColombiaBusinessCalendar.php';
 require_once __DIR__ . '/PlazosControlServicios.php';
+require_once __DIR__ . '/ReporteCasos.php';
 
 /**
  * GET reportes/retencion?year=Y
@@ -12,7 +13,8 @@ require_once __DIR__ . '/PlazosControlServicios.php';
  *   de contrato». La terminación tiene además su fila en wp_jet_cct_solicitudes_terminacion_contrato (motivo, término
  *   con que se respondió y fecha de respuesta en carta_archivo).
  * - Respondida: estado o estado administrativo en los estados de respuesta del panel (ContractRequestReopenService::
- *   ANSWERED_STATES). Fecha de respuesta: la del acta (carta_archivo.fecha_respuesta) o la última actualización.
+ *   ANSWERED_STATES). Fecha de respuesta: la del acta de respuesta (carta_archivo.fecha_respuesta, terminación) o la
+ *   primera gestión de un funcionario en el historial (como Casos); si no hay, la última actualización.
  *   Plazo: terminacion_contrato_dias y no_prorroga_contrato_dias (3 días calendario desde la solicitud).
  * - Término: la solicitud está dentro de término si llega a más tardar 3 meses antes del fin del contrato
  *   (HandlesTicketWorkflowActions::contractTerminationTermInfo). En la terminación manda el término con que se respondió.
@@ -90,7 +92,7 @@ class ReporteRetencion
   }
 
   /** Caso + su solicitud de terminación + su contrato → fila compacta. */
-  public static function solicitud(array $t, ?array $sol, ?array $contrato, array $plazos, int $ahora): ?array
+  public static function solicitud(array $t, ?array $sol, ?array $contrato, array $plazos, int $ahora, array $gestiones = []): ?array
   {
     $tipo = self::tipo($t['tema_ayuda'] ?? '');
     if ($tipo === null) return null;
@@ -109,7 +111,10 @@ class ReporteRetencion
     if ($respondida) {
       $carta = @unserialize((string) ($sol['carta_archivo'] ?? ''), ['allowed_classes' => false]);
       if (is_array($carta)) $respuesta = SkcColombiaBusinessCalendar::timestamp($carta['fecha_respuesta'] ?? null);
-      $respuesta = $respuesta ?? SkcColombiaBusinessCalendar::timestamp($t['fecha_actualizacion'] ?? null) ?? SkcColombiaBusinessCalendar::timestamp($t['cct_modified'] ?? null);
+      // Primera gestión de un funcionario después de crear la solicitud (sin los registros automáticos de la creación).
+      $g = array_values(array_filter(array_map('intval', $gestiones), fn ($x) => $x > $creada + 120));
+      sort($g);
+      $respuesta = $respuesta ?? ($g[0] ?? null) ?? SkcColombiaBusinessCalendar::timestamp($t['fecha_actualizacion'] ?? null) ?? SkcColombiaBusinessCalendar::timestamp($t['cct_modified'] ?? null);
     }
     $plazo = $tipo === 'terminacion' ? $plazos['terminacion_contrato_dias'] : ($tipo === 'no_prorroga' ? $plazos['no_prorroga_contrato_dias'] : null);
     $dr = $respondida ? PlazosControlServicios::diasCalendario($creada, $respuesta) : null;
@@ -194,13 +199,14 @@ class ReporteRetencion
       }
     }
 
+    $gestiones = ReporteCasos::gestiones($db, array_column($tickets, '_ID'));
     $filas = [];
     foreach ($tickets as $t) {
       $sol = $solicitudes[(string) (int) $t['_ID']] ?? $solicitudes[trim((string) ($t['id_ticket'] ?? ''))] ?? null;
       $idC = trim((string) ($t['id_contrato'] ?? ''));
       $num = trim((string) ($t['contrato'] ?? ''));
       $contrato = ($idC !== '' ? ($contratos['id:' . (int) $idC] ?? $contratos['num:' . $idC] ?? null) : null) ?? ($num !== '' ? ($contratos['num:' . $num] ?? null) : null);
-      $fila = self::solicitud($t, $sol, $contrato, $plazos, $ahora);
+      $fila = self::solicitud($t, $sol, $contrato, $plazos, $ahora, $gestiones[(int) $t['_ID']] ?? []);
       if ($fila !== null && $fila['y'] === $year) $filas[] = $fila;
     }
 
@@ -217,7 +223,7 @@ class ReporteRetencion
     json([
       'success' => true,
       'year' => $year,
-      'version' => 1,
+      'version' => 2,
       'plazos' => ['terminacion' => $plazos['terminacion_contrato_dias'], 'no_prorroga' => $plazos['no_prorroga_contrato_dias']],
       'solicitudes' => $filas,
       'funcionarios' => $funcionarios,
