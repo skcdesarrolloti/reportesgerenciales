@@ -450,7 +450,7 @@ class ApiCatalogo
   {
     $modo = class_exists('ApiClaves') ? ApiClaves::modoEfectivo() : 'abierta';
     $base = 'Servidores (cartera y paneles): el token único de la API en la cabecera X-Reportes-Token (REPORTES_API_TOKEN en config.php, el mismo valor en todos). Navegador y vistas ?embed=1 firmadas: la sesión de acceso por cargo en Authorization: Bearer.'
-      . ' Excepción: reportes/tickets/conversion/detalle, /eventos y /tiempos (demanda de arriendo, datos por persona) piden siempre token o sesión, en cualquier modo; con token se envía rol (gerencia, equipo o consultor) y una sesión que no es de administrador solo ve sus tareas.';
+      . ' Excepción: reportes/tickets/conversion/detalle, /eventos y /tiempos (demanda de arriendo, datos por persona) y reportes/tickets/intervenciones piden siempre token o sesión, en cualquier modo; con token se envía rol (gerencia, equipo o consultor) y una sesión que no es de administrador solo ve sus tareas. reportes/tickets/intervenciones/registrar solo acepta el token.';
     if (class_exists('ApiClaves') && ApiClaves::modo() !== ApiClaves::modoEfectivo()) $base .= ' Atención: se pidió el modo ' . ApiClaves::modo() . ', pero falta REPORTES_ENLACE_SECRET y se aplica registrar.';
     return [
       'abierta' => 'Modo abierta: no se pide token. ',

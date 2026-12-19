@@ -548,8 +548,10 @@ class ReporteTickets
       ORDER BY year ASC
     ";
 
+    // id_empleado: el de las tareas del grupo si es uno solo (para filtrar por ID en vez del nombre); si no, null.
     $sqlFunc = "
-      SELECT MIN({$funcExpr}) AS funcionario, COUNT(*) AS total
+      SELECT MIN({$funcExpr}) AS funcionario, COUNT(*) AS total,
+        CASE WHEN COUNT(DISTINCT TRIM(COALESCE(p.`{$idField}`, ''))) = 1 THEN NULLIF(NULLIF(TRIM(MIN(p.`{$idField}`)), ''), '0') END AS id_empleado
       FROM {$table} p
       LEFT JOIN wp_jet_cct_funcionarios f
         ON f.id_empleado COLLATE utf8mb4_unicode_520_ci = p.`{$idField}` COLLATE utf8mb4_unicode_520_ci
@@ -1077,6 +1079,22 @@ class ReporteTickets
         break;
       }
     }
+    // Venta: recuperación de búsquedas de compradores sin respuesta (IntervencionesRecuperacion). Solo con tema=Venta;
+    // sin intervenciones verificables la serie se omite y recuperacion_estado lo explica.
+    if ($tema !== null && $temasList === [] && DemandaArriendo::clave((string) $tema) === 'venta' && class_exists('IntervencionesRecuperacion')) {
+      $rec = IntervencionesRecuperacion::recuperacionVenta($db, $rawRowsYear, $porFunc, time());
+      if ($rec['filas'] !== null) $resp['recuperacion_mensual'] = $rec['filas'];
+      $resp['recuperacion_estado'] = [
+        'estado' => $rec['estado'],
+        'corte' => $rec['corte'],
+        'cuadra' => $rec['cuadra'] ?? null,
+        'excluidas' => $rec['excluidas'] ?? null,
+        'nota' => 'Búsquedas únicas de compradores con una intervención verificada, por mes de la primera intervención (meses cerrados). '
+          . 'Una fila por mes con funcionario null (consolidado) y una por responsable: no sumar el consolidado con las personas. '
+          . 'vendidas: venta registrada después de la intervención y antes del corte.',
+      ];
+    }
+
     $resp["motivo_desistimiento_campo"] = $campoMotivo;
     $resp["por_motivo_desistimiento"] = null;
     if ($campoMotivo !== null) {

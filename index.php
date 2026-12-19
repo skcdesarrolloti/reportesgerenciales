@@ -52,6 +52,7 @@ require_once __DIR__ . '/ReporteRetencion.php';
 require_once __DIR__ . '/ReporteCobro.php';
 require_once __DIR__ . '/ReporteCitas.php';
 require_once __DIR__ . '/DemandaArriendo.php';
+require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
 require_once __DIR__ . '/ReporteClubPPH.php';
@@ -490,6 +491,14 @@ switch ($route) {
   case 'reportes/tickets/conversion/tiempos':
     if ($method !== 'GET') method_not_allowed('GET');
     DemandaArriendo::tiempos();
+    break;
+  case 'reportes/tickets/intervenciones':
+    if ($method !== 'GET') method_not_allowed('GET');
+    IntervencionesRecuperacion::listar();
+    break;
+  case 'reportes/tickets/intervenciones/registrar':
+    if ($method !== 'POST') method_not_allowed('POST');
+    IntervencionesRecuperacion::registrar();
     break;
   case 'reportes/seguimiento-tickets':
     if ($method !== 'GET') method_not_allowed('GET');

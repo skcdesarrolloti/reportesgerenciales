@@ -1,8 +1,38 @@
 {
-    "version": "1.9.0",
+    "version": "1.10.0",
     "fecha": "2026-12-19",
-    "huella": "4413afb18b09",
+    "huella": "d19da1b9b81c",
     "historial": [
+        {
+            "version": "1.10.0",
+            "fecha": "2026-12-19",
+            "huella": "d19da1b9b81c",
+            "resumen": "Intervenciones de recuperación: POST reportes/tickets/intervenciones/registrar (solo token, idempotente, verificada contra su evidencia) y GET reportes/tickets/intervenciones; evento intervencion_sin_respuesta (hora real, precisión minuto o segundo) y venta_confirmada; tema=Venta y compradores=1 en detalle, eventos y tiempos con hitos de venta; corte.meses_cerrados_hasta; reportes/tickets con tema Venta: recuperacion_mensual y recuperacion_estado; por_funcionario con id_empleado",
+            "detalle": {
+                "agregadas": [
+                    "reportes/tickets/intervenciones",
+                    "reportes/tickets/intervenciones/registrar"
+                ],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/tickets/conversion/detalle": {
+                        "parametros_nuevos": [
+                            "compradores"
+                        ]
+                    },
+                    "reportes/tickets/conversion/eventos": {
+                        "parametros_nuevos": [
+                            "compradores"
+                        ]
+                    },
+                    "reportes/tickets/conversion/tiempos": {
+                        "parametros_nuevos": [
+                            "compradores"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.9.0",
             "fecha": "2026-12-19",
@@ -1875,6 +1905,7 @@
                 "GET"
             ],
             "parametros": [
+                "compradores",
                 "conciliacion",
                 "cursor",
                 "desde",
@@ -1901,6 +1932,7 @@
                 "GET"
             ],
             "parametros": [
+                "compradores",
                 "conciliacion",
                 "cursor",
                 "desde",
@@ -1928,6 +1960,7 @@
                 "GET"
             ],
             "parametros": [
+                "compradores",
                 "conciliacion",
                 "cursor",
                 "desde",
@@ -1947,6 +1980,23 @@
                 "tema",
                 "year"
             ]
+        },
+        "reportes/tickets/intervenciones": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "month",
+                "tema",
+                "verificada",
+                "year"
+            ]
+        },
+        "reportes/tickets/intervenciones/registrar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": []
         },
         "tipos/area": {
             "metodos": [

@@ -62,6 +62,9 @@ define('REPORTES_ACCESO_ADMINS', '');
 // define('REPORTES_SEUDONIMO_CLAVE', '');
 // Plazo en días hábiles por tramo, en JSON (sin él solo primer_intento tiene límite, el de Vencimientos de Arriendo).
 // define('REPORTES_LIMITES_TRAMOS', '{"primera_respuesta": 2, "cotizacion": 3}');
+// IA autorizadas a registrar intervenciones de recuperación (POST reportes/tickets/intervenciones/registrar), separadas por coma.
+// Sin esta constante, solo un supervisor (id_empleado) puede registrarlas.
+// define('REPORTES_AGENTES_IA', 'asistente-comercial');
 
 // Prefijo de las tablas de WordPress (ej: wp_)
 define('DB_PREFIX', 'wp_');
