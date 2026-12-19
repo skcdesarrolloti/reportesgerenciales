@@ -1,8 +1,25 @@
 {
-    "version": "1.8.0",
+    "version": "1.9.0",
     "fecha": "2026-12-19",
-    "huella": "ef717e1dc83c",
+    "huella": "4413afb18b09",
     "historial": [
+        {
+            "version": "1.9.0",
+            "fecha": "2026-12-19",
+            "huella": "4413afb18b09",
+            "resumen": "Calidad de demanda: causa declarada/inferida/desconocida y motivo del embudo por tarea con evidencia; universos validados; conciliado por asesor y empresa; respuesta efectiva sin visitas (primer_contacto_efectivo aparte); solicitud solo de la llamada de origen; hora real/inferida/desconocida y evidencia por hito; barrio pedido/consultado/ofrecido, tope frente a canon cotizado y extracción del texto; incluir_calidad",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/tickets/conversion/detalle": {
+                        "parametros_nuevos": [
+                            "incluir_calidad"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.8.0",
             "fecha": "2026-12-19",
@@ -1868,6 +1885,7 @@
                 "hasta",
                 "id_empleado",
                 "id_ticket",
+                "incluir_calidad",
                 "limit",
                 "medio",
                 "month",

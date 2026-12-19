@@ -22,6 +22,7 @@
 require_once __DIR__ . '/ColombiaBusinessCalendar.php';
 require_once __DIR__ . '/ReporteCitas.php';
 require_once __DIR__ . '/TicketsSla.php';
+require_once __DIR__ . '/MotivosEstudio.php';
 
 class DemandaArriendo
 {
@@ -43,15 +44,27 @@ class DemandaArriendo
     'cerrados' => ['Cerrado', 'Desistido', 'Rechazado', 'Trasladado', 'Finalizado', 'Duplicado', 'Entregado', 'Captado', 'Recaptado', 'Vendido'],
   ];
 
-  // Tipos de evento que cuentan como intento humano hacia el cliente y como contacto efectivo.
+  // Tipos de evento que cuentan como intento humano hacia el cliente, respuesta efectiva y contacto efectivo.
+  // Respuesta efectiva: el cliente respondió (mensaje por el enlace de la tarea o llamada contestada). Contacto efectivo:
+  // respuesta efectiva o visita realizada. Una visita NO es respuesta (la versión 1.8.0 la contaba: ver meta.definiciones).
   const INTENTOS = ['intento_humano', 'llamada_saliente', 'cotizacion_enviada', 'cita_creada'];
+  const RESPUESTAS = ['respuesta_efectiva'];
   const CONTACTOS_EFECTIVOS = ['respuesta_efectiva', 'visita_realizada'];
+
+  // Una llamada es la solicitud de la tarea si es la de id_llamada o la última antes de crearla, y como mucho
+  // VENTANA_SOLICITUD_DIAS antes. Una llamada más vieja es de una búsqueda anterior del cliente (o una fecha migrada).
+  const VENTANA_SOLICITUD_DIAS = 30;
+
+  // Valores de canon razonables (pesos) para tomar un presupuesto como tope del cliente.
+  const CANON_MINIMO = 200000;
+  const CANON_MAXIMO = 60000000;
 
   // Tramos que mide la ruta tiempos: [desde, hasta] entre hitos.
   const TRAMOS = [
     'asignacion' => ['solicitud', 'asignacion'],
     'primer_intento' => ['tarea_creada', 'primer_intento_humano'],
     'primera_respuesta' => ['tarea_creada', 'primera_respuesta_efectiva'],
+    'contacto_efectivo' => ['tarea_creada', 'primer_contacto_efectivo'],
     'cotizacion' => ['tarea_creada', 'primera_cotizacion'],
     'cita' => ['tarea_creada', 'primera_cita'],
     'visita' => ['tarea_creada', 'primera_visita'],
@@ -73,7 +86,7 @@ class DemandaArriendo
     $db = db();
     $alcance = self::alcanceDelPedido();
     $f = self::filtros($db, $alcance);
-    $universo = self::universo($db, $f);
+    $universo = self::universo($db, $f, true);
     $pagina = self::paginar($universo['filas'], $f['cursor'], $f['limit']);
     $ahora = time();
     $fuentes = self::fuentes($db, array_column($pagina['filas'], '_ID'));
@@ -81,8 +94,11 @@ class DemandaArriendo
     foreach ($pagina['filas'] as $t) {
       $id = (int) $t['_ID'];
       $eventos = self::cronologia($t, self::fuentesDe($fuentes, $id), $ahora);
-      $filas[] = self::fila($t, $eventos, self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora);
+      $filas[] = self::fila($t, $eventos, self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora, $fuentes['inmuebles'] ?? [], $fuentes['barrios'] ?? []);
     }
+    $resumen = self::resumen($universo['filas'], $universo['busquedas']);
+    $resumen['por_asesor'] = self::conciliarPorAsesor($universo['filas'], $universo['busquedas'], self::nombres($db, array_column($universo['filas'], 'id_empleado')));
+    $resumen['universos'] = self::universos($universo['filas']);
     json([
       'success' => true,
       'version' => self::VERSION,
@@ -91,7 +107,8 @@ class DemandaArriendo
       'corte' => self::corte($f, $ahora),
       'filters' => self::filtrosPublicos($f),
       'paginacion' => $pagina['paginacion'],
-      'resumen' => self::resumen($universo['filas'], $universo['busquedas']),
+      'resumen' => $resumen,
+      'calidad_demanda' => self::siNo(param('incluir_calidad', '0')) ? self::calidadDemanda($db, $f) : null,
       'diccionario' => self::diccionario($universo['filas']),
       'filas' => $filas,
       'meta' => self::meta(),
@@ -180,6 +197,9 @@ class DemandaArriendo
       'tickets_unicos' => ['seleccion' => count($actual), 'equipo' => count($equipo), 'anio_anterior' => count($anterior)],
       'medicion' => self::medicion($limites),
       'tramos' => $tramos,
+      // Por asesor y empresa con la misma regla: los tickets de los asesores suman los de la empresa.
+      'por_asesor' => self::tiemposPorAsesor($equipo, $limites, self::nombres($db, array_column($equipo, 'id_empleado'))),
+      'hitos_cobertura' => ['seleccion' => self::coberturaHitos($actual), 'equipo' => self::coberturaHitos($equipo)],
       'revision' => [
         'nota' => 'Solo sugiere revisar: el supervisor ve la evidencia. Nada aquí cierra, reasigna ni sanciona.',
         'casos' => self::casosParaRevisar($actual, $limites),
@@ -334,21 +354,28 @@ class DemandaArriendo
   //  Universo (todas las tareas del filtro, columnas livianas)
   // ======================================================================
 
-  /** Tareas del filtro con grupo, conciliación y búsqueda (traslados). */
-  private static function universo(mysqli $db, array $f): array
+  /**
+   * Tareas del filtro (columnas livianas) con grupo, conciliación y búsqueda. Con $motivos, además el motivo del
+   * embudo de cada tarea (la regla de reportes/tickets/conversion, ReporteTickets::motivosPorTarea) y su causa.
+   */
+  private static function universo(mysqli $db, array $f, bool $motivos = false): array
   {
     $tickets = DB_PREFIX . 'jet_cct_tickets';
     $v = ReporteTickets::vinculosArriendo($db);
     $donde = self::condicion($db, $f);
+    $cols = self::columnas($db, $tickets);
+    $motivoCol = isset($cols['motivo_cierre']) ? 't.motivo_cierre' : 'NULL AS motivo_cierre';
     $filas = self::q($db, "
       SELECT t._ID, t.fecha, t.cct_created, t.cct_modified, t.estado, t.estado_comercial, t.estado_administrativo,
-        t.id_empleado, t.medio, t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante,
-        COALESCE(vv.vinculado, 0) AS vinculado, COALESCE(vv.aprobado, 0) AS aprobado, COALESCE(vv.estudios, 0) AS estudios
+        t.id_empleado, t.medio, t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante, {$motivoCol},
+        COALESCE(vv.vinculado, 0) AS vinculado, COALESCE(vv.aprobado, 0) AS aprobado, COALESCE(vv.colocada, 0) AS colocada,
+        COALESCE(vv.estudios, 0) AS estudios
       FROM {$tickets} t
       LEFT JOIN (
         SELECT t._ID AS tid,
           MAX(CASE WHEN {$v['entregado']} THEN 1 ELSE 0 END) AS vinculado,
           MAX(CASE WHEN {$v['aprobado']} THEN 1 ELSE 0 END) AS aprobado,
+          MAX(CASE WHEN {$v['aprobado']} AND {$v['entregado']} THEN 1 ELSE 0 END) AS colocada,
           COUNT(DISTINCT e._ID) AS estudios
         FROM {$tickets} t {$v['join_estudio']} {$v['join_contrato']}
         WHERE {$donde}
@@ -357,10 +384,20 @@ class DemandaArriendo
       WHERE {$donde}
       ORDER BY t._ID ASC");
 
+    $porTarea = [];
+    if ($motivos && $filas) {
+      $porTarea = ReporteTickets::motivosPorTarea($db, fn($sql) => self::q($db, $sql), $tickets, $v['join_estudio'] . $v['join_contrato'],
+        $donde, $v['aprobado'], $v['entregado']);
+    }
     foreach ($filas as &$t) {
       $t['grupo'] = self::grupoEmbudo((string) $t['estado_comercial']);
       $t['conciliacion'] = self::conciliacion($t['grupo'] === 'entregada', (int) $t['vinculado'] === 1);
       $t['contacto_clave'] = self::claveContacto($t);
+      if ($motivos) {
+        $t['motivo_embudo'] = $porTarea[(int) $t['_ID']] ?? null;
+        $t['cerrada'] = self::estaCerrada((string) $t['estado'], (string) $t['estado_comercial']);
+        $t['causa'] = $t['cerrada'] ? self::causaTarea($t['motivo_cierre'] ?? null, $t['motivo_embudo']) : null;
+      }
     }
     unset($t);
     if ($f['grupo']) $filas = array_values(array_filter($filas, fn($t) => in_array($t['grupo'], $f['grupo'], true)));
@@ -434,14 +471,16 @@ class DemandaArriendo
   private static function fuentes(mysqli $db, array $ids): array
   {
     $ids = array_values(array_unique(array_map('intval', $ids)));
-    $vacio = ['tareas' => [], 'funcionarios' => []];
+    $vacio = ['tareas' => [], 'funcionarios' => [], 'inmuebles' => [], 'barrios' => []];
     if (!$ids) return $vacio;
-    $out = ['tareas' => [], 'funcionarios' => []];
+    $out = $vacio;
     foreach (array_chunk($ids, 400) as $lote) {
       $parcial = self::fuentesLote($db, $lote);
       $out['tareas'] += $parcial['tareas'];
       $out['funcionarios'] += $parcial['funcionarios'];
+      $out['inmuebles'] += $parcial['inmuebles'];
     }
+    $out['barrios'] = self::catalogoBarrios($db);
     return $out;
   }
 
@@ -461,7 +500,8 @@ class DemandaArriendo
     foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.cct_modified, t.fecha_actualizacion, t.tema_ayuda, t.medio, t.sucursal,
         t.estado, t.estado_comercial, t.estado_administrativo, t.id_empleado, t.nombre_empleado, t.id_creador, t.creador_por, t.id_llamada,
         t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.fecha_cita, t.fecha_recordatorio,
-        t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante,
+        t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante, t.id_inmueble,
+        LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto,
         {$opc('fecha_retomar')}, {$opc('motivo_cierre')}, {$opc('fecha_cierre')}, {$opc('motivo_postergacion')}
       FROM {$tickets} t WHERE t._ID IN ({$num})") as $r) {
       $por[(int) $r['_ID']]['ticket'] = $r;
@@ -479,7 +519,8 @@ class DemandaArriendo
       $lc = self::columnas($db, $llamadas);
       $lo = function (string $c) use ($lc) { return isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`"; };
       foreach (self::q($db, "SELECT l._ID, l.id_ticket, l.fecha, l.cct_created, l.medio, l.id_empleado, l.merece_ticket,
-          {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}
+          {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
+          LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
         FROM {$llamadas} l WHERE {$donde}") as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
         if (!isset($por[$tid])) $tid = $origen[(int) $r['_ID']] ?? 0;
@@ -511,7 +552,11 @@ class DemandaArriendo
 
     $cot = "{$p}jet_cct_cotizacion_inmuebles";
     if (self::existe($db, $cot)) {
-      foreach (self::q($db, "SELECT c._ID, c.id_ticket, c.fecha, c.cct_created, c.inmuebles, c.id_empleado, c.tipo
+      $cc0 = self::columnas($db, $cot);
+      $url = isset($cc0['url_pdf']) || isset($cc0['url_cotizacion'])
+        ? "CASE WHEN TRIM(COALESCE(" . (isset($cc0['url_pdf']) ? 'c.url_pdf' : "''") . ", '')) <> '' OR TRIM(COALESCE(" . (isset($cc0['url_cotizacion']) ? 'c.url_cotizacion' : "''") . ", '')) <> '' THEN 1 ELSE 0 END"
+        : '0';
+      foreach (self::q($db, "SELECT c._ID, c.id_ticket, c.fecha, c.cct_created, c.inmuebles, c.id_empleado, c.tipo, {$url} AS con_documento
         FROM {$cot} c WHERE TRIM(c.id_ticket) IN ({$txt}) ORDER BY c._ID") as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
         if (isset($por[$tid])) $por[$tid]['cotizaciones'][] = $r;
@@ -596,7 +641,7 @@ class DemandaArriendo
         $funcionarios[(string) $r['id']] = trim((string) $r['nombre']);
       }
     }
-    return ['tareas' => $por, 'funcionarios' => $funcionarios];
+    return ['tareas' => $por, 'funcionarios' => $funcionarios, 'inmuebles' => self::inmueblesCotizados($db, $por)];
   }
 
   private static function fuentesDe(array $fuentes, int $id): array
@@ -838,10 +883,10 @@ class DemandaArriendo
     if ($estado === 'cancelada') {
       $out[] = $base + ['id' => "cal:{$id}:cancelada", 'tipo' => 'cita_cancelada', 'ts' => null, 'actor' => $actor, 'detalle' => $det];
     } elseif ($estado === 'realizada') {
-      $out[] = $base + ['id' => "cal:{$id}:visita", 'tipo' => 'visita_realizada', 'ts' => $inicio, 'actor' => $actor,
+      $out[] = $base + ['id' => "cal:{$id}:visita", 'tipo' => 'visita_realizada', 'ts' => $inicio, 'tipo_hora' => 'inferida', 'actor' => $actor,
         'detalle' => $det + ['evidencia' => !empty($c['con_observacion']) ? 'observacion_en_calendario' : null]];
     } elseif ($fin !== null && $ahora - $fin > ReporteCitas::GRACIA_DIAS * 86400) {
-      $out[] = $base + ['id' => "cal:{$id}:incumplida", 'tipo' => 'cita_incumplida', 'ts' => $fin, 'actor' => $actor, 'detalle' => $det];
+      $out[] = $base + ['id' => "cal:{$id}:incumplida", 'tipo' => 'cita_incumplida', 'ts' => $fin, 'tipo_hora' => 'inferida', 'actor' => $actor, 'detalle' => $det];
     }
     return $out;
   }
@@ -871,22 +916,28 @@ class DemandaArriendo
   {
     $tk = $x['ticket'] ?? $t;
     $id = (int) ($tk['_ID'] ?? $t['_ID']);
-    $creada = self::ts($tk['fecha'] ?? null) ?? self::ts($tk['cct_created'] ?? null);
+    [$creada, $horaCreada] = self::cuando($tk['fecha'] ?? null, $tk['cct_created'] ?? null);
     $ev = [];
+    // tipo_hora: real (fecha propia del registro), inferida (fecha de respaldo o programada) o desconocida (sin fecha).
     $add = function (array $e) use (&$ev) {
       $e += ['canal' => null, 'automatico' => false, 'detalle' => new stdClass(), 'actor' => ['tipo' => null]];
+      $e['tipo_hora'] = $e['ts'] === null ? 'desconocida' : ($e['tipo_hora'] ?? 'real');
       $ev[$e['id']] = $e;
     };
     $func = fn($i) => ['tipo' => 'funcionario', 'id_empleado' => (($i = trim((string) $i)) !== '' && $i !== '0') ? $i : null];
 
-    // Solicitud: la llamada registrada (o la solicitud digital) y la creación de la tarea.
+    // Solicitud: la llamada que originó la tarea (o la solicitud digital) y la creación de la tarea. Las demás llamadas
+    // ligadas quedan como eventos, pero no son la solicitud (relacion: previa, anterior, posterior, sin_fecha).
+    $relacion = self::relacionLlamadas($x['llamadas'] ?? [], trim((string) ($tk['id_llamada'] ?? '')), $creada);
     foreach ($x['llamadas'] ?? [] as $l) {
       $medio = trim((string) ($l['medio'] ?? ''));
       $digital = $medio !== '' && !preg_match('/llamad|telef|celular|fijo/i', $medio);
-      $add(['id' => 'll:' . $l['_ID'], 'tipo' => $digital ? 'solicitud_digital' : 'llamada_recibida', 'ts' => self::ts($l['fecha'] ?? null) ?? self::ts($l['cct_created'] ?? null),
-        'actor' => $func($l['id_empleado'] ?? ''), 'canal' => $medio !== '' ? $medio : null, 'fuente' => 'jet_cct_cct_llamadas']);
+      [$ts, $hora] = self::cuando($l['fecha'] ?? null, $l['cct_created'] ?? null);
+      $add(['id' => 'll:' . $l['_ID'], 'tipo' => $digital ? 'solicitud_digital' : 'llamada_recibida', 'ts' => $ts, 'tipo_hora' => $hora,
+        'actor' => $func($l['id_empleado'] ?? ''), 'canal' => $medio !== '' ? $medio : null, 'fuente' => 'jet_cct_cct_llamadas',
+        'detalle' => ['relacion' => $relacion[(int) $l['_ID']] ?? 'sin_fecha']]);
     }
-    $add(['id' => "tk:{$id}:creada", 'tipo' => 'tarea_creada', 'ts' => $creada, 'actor' => $func($tk['id_creador'] ?? ''),
+    $add(['id' => "tk:{$id}:creada", 'tipo' => 'tarea_creada', 'ts' => $creada, 'tipo_hora' => $horaCreada, 'actor' => $func($tk['id_creador'] ?? ''),
       'canal' => trim((string) ($tk['medio'] ?? '')) ?: null, 'fuente' => 'jet_cct_tickets']);
 
     // Asignaciones: la inicial (a quien quedó al crear) y las reasignaciones del historial.
@@ -898,7 +949,8 @@ class DemandaArriendo
       $esNota = !empty($h['_nota']);
       // De las notas internas solo cuentan asignaciones y cambios de estado (nunca su texto).
       if ($esNota && !in_array($tipo['tipo'], ['asignacion', 'cambio_estado', 'reactivacion'], true)) continue;
-      $e = ['id' => ($esNota ? 'n:' : 'h:') . $h['_ID'], 'tipo' => $tipo['tipo'], 'ts' => self::ts($h['fecha'] ?? null) ?? self::ts($h['cct_created'] ?? null),
+      [$tsH, $horaH] = self::cuando($h['fecha'] ?? null, $h['cct_created'] ?? null);
+      $e = ['id' => ($esNota ? 'n:' : 'h:') . $h['_ID'], 'tipo' => $tipo['tipo'], 'ts' => $tsH, 'tipo_hora' => $horaH,
         'actor' => $tipo['tipo'] === 'respuesta_efectiva' ? ['tipo' => 'cliente'] : (!empty($tipo['automatico']) ? ['tipo' => 'sistema'] : $func($h['id_empleado'] ?? '')),
         'canal' => $tipo['canal'] ?? 'panel', 'automatico' => !empty($tipo['automatico']),
         'fuente' => $esNota ? 'jet_cct_notas_ticket' : 'jet_cct_historial_del_ticket'];
@@ -911,15 +963,17 @@ class DemandaArriendo
     $inicial = $reasig ? ($reasig[0]['detalle']['de'] ?? null) : null;
     $emp = trim((string) ($tk['id_empleado'] ?? ''));
     if ($reasig || ($emp !== '' && $emp !== '0')) {
-      $add(['id' => "tk:{$id}:asignada", 'tipo' => 'asignacion', 'ts' => $creada, 'actor' => ['tipo' => 'sistema'], 'automatico' => true,
+      // El panel asigna al crear la tarea (el responsable se elige en la llamada): misma hora que la creación.
+      $add(['id' => "tk:{$id}:asignada", 'tipo' => 'asignacion', 'ts' => $creada, 'tipo_hora' => $horaCreada, 'actor' => ['tipo' => 'sistema'], 'automatico' => true,
         'canal' => 'panel', 'fuente' => 'jet_cct_tickets',
-        'detalle' => ['de' => null, 'a' => $reasig ? $inicial : (trim((string) ($tk['nombre_empleado'] ?? '')) ?: $emp), 'inicial' => true]]);
+        'detalle' => ['de' => null, 'a' => $reasig ? $inicial : (trim((string) ($tk['nombre_empleado'] ?? '')) ?: $emp), 'inicial' => true, 'hora' => 'la de creación de la tarea']]);
     }
 
     foreach ($x['cotizaciones'] ?? [] as $c) {
-      $add(['id' => 'cot:' . $c['_ID'], 'tipo' => 'cotizacion_enviada', 'ts' => self::ts($c['fecha'] ?? null) ?? self::ts($c['cct_created'] ?? null),
+      [$tsC, $horaC] = self::cuando($c['fecha'] ?? null, $c['cct_created'] ?? null);
+      $add(['id' => 'cot:' . $c['_ID'], 'tipo' => 'cotizacion_enviada', 'ts' => $tsC, 'tipo_hora' => $horaC,
         'actor' => $func($c['id_empleado'] ?? ''), 'canal' => 'cotizacion', 'fuente' => 'jet_cct_cotizacion_inmuebles',
-        'detalle' => ['inmuebles' => self::inmueblesCotizacion($c['inmuebles'] ?? '')]]);
+        'detalle' => ['inmuebles' => self::inmueblesCotizacion($c['inmuebles'] ?? ''), 'evidencia' => !empty($c['con_documento']) ? 'documento_de_cotizacion' : 'registro']]);
     }
     foreach ($x['citas'] ?? [] as $c) foreach (self::eventosCita($c, $ahora) as $e) $add($e);
 
@@ -967,7 +1021,8 @@ class DemandaArriendo
       }
     }
     foreach ($x['seguimientos'] ?? [] as $s) {
-      $add(['id' => 'seg:' . $s['_ID'], 'tipo' => 'seguimiento_supervisor', 'ts' => self::ts($s['fecha'] ?? null) ?? self::ts($s['cct_created'] ?? null),
+      [$tsS, $horaS] = self::cuando($s['fecha'] ?? null, $s['cct_created'] ?? null);
+      $add(['id' => 'seg:' . $s['_ID'], 'tipo' => 'seguimiento_supervisor', 'ts' => $tsS, 'tipo_hora' => $horaS,
         'actor' => $func($s['id_coordinador'] ?? ''), 'canal' => 'panel', 'fuente' => 'jet_cct_seguimiento_ticket',
         'detalle' => ['con_evidencia' => (int) ($s['con_evidencia'] ?? 0) === 1]]);
     }
@@ -979,48 +1034,96 @@ class DemandaArriendo
     foreach ($ev as &$e) {
       $e['id_tarea'] = $id;
       $e['fecha'] = $e['ts'] !== null ? self::iso($e['ts']) : null;
+      // Precisión: «dia» si la hora es 00:00:00 (el registro solo guardó la fecha).
+      $e['precision'] = $e['ts'] === null ? null : (self::soloFecha($e['ts']) ? 'dia' : 'hora');
     }
     unset($e);
     return $ev;
   }
 
-  /** Primer evento de cada hito (ts unix o null). */
+
+  /** Primer evento de cada hito (ts unix o null). Igual que hitosDetalle, solo las fechas. */
   public static function hitos(array $eventos): array
   {
-    $primero = function (array $tipos, ?callable $filtro = null) use ($eventos) {
-      $min = null;
+    return array_map(fn($h) => $h['ts'], self::hitosDetalle($eventos));
+  }
+
+  /**
+   * Cada hito con su evidencia: ts, evento (ID), tipo_evento, fuente, tipo_hora (real, inferida, desconocida),
+   * estado (con_fecha, sin_fecha: el evento existe pero sin fecha; sin_evento) y evidencia (directa, indirecta,
+   * solo_estado o null). Los nulos históricos se conservan: nada se completa con otra fecha, salvo «solicitud», que
+   * sin llamada de origen toma la creación de la tarea y lo marca como inferida.
+   */
+  public static function hitosDetalle(array $eventos): array
+  {
+    $buscar = function (array $tipos, ?callable $filtro = null, bool $ultimo = false) use ($eventos): array {
+      $elegido = null;
+      $sinFecha = null;
       foreach ($eventos as $e) {
-        if (!in_array($e['tipo'], $tipos, true) || $e['ts'] === null) continue;
-        if ($filtro && !$filtro($e)) continue;
-        if ($min === null || $e['ts'] < $min) $min = $e['ts'];
+        if (!in_array($e['tipo'], $tipos, true) || ($filtro && !$filtro($e))) continue;
+        if ($e['ts'] === null) { $sinFecha = $sinFecha ?? $e; continue; }
+        if ($elegido === null || ($ultimo ? $e['ts'] > $elegido['ts'] : $e['ts'] < $elegido['ts'])) $elegido = $e;
       }
-      return $min;
+      $e = $elegido ?? $sinFecha;
+      if ($e === null) return ['ts' => null, 'evento' => null, 'tipo_evento' => null, 'fuente' => null, 'tipo_hora' => null, 'estado' => 'sin_evento', 'evidencia' => null];
+      return ['ts' => $e['ts'], 'evento' => $e['id'], 'tipo_evento' => $e['tipo'], 'fuente' => $e['fuente'] ?? null,
+        'tipo_hora' => $e['tipo_hora'] ?? ($e['ts'] === null ? 'desconocida' : 'real'), 'estado' => $e['ts'] === null ? 'sin_fecha' : 'con_fecha',
+        'evidencia' => self::evidenciaEvento($e)];
     };
-    $ultimo = function (array $tipos) use ($eventos) {
-      $max = null;
-      foreach ($eventos as $e) if (in_array($e['tipo'], $tipos, true) && $e['ts'] !== null && ($max === null || $e['ts'] > $max)) $max = $e['ts'];
-      return $max;
-    };
-    $asignacion = $primero(['asignacion']);
-    $creada = $primero(['tarea_creada']);
-    return [
-      'solicitud' => $primero(['llamada_recibida', 'solicitud_digital']) ?? $creada,
-      'tarea_creada' => $creada,
-      'asignacion' => $asignacion,
-      'primer_intento_humano' => $primero(self::INTENTOS),
-      'primera_respuesta_efectiva' => $primero(self::CONTACTOS_EFECTIVOS),
-      'primera_respuesta_automatica' => $primero(['respuesta_automatica']),
-      'primera_cotizacion' => $primero(['cotizacion_enviada']),
-      'primera_cita' => $primero(['cita_creada']),
-      'primera_visita' => $primero(['visita_realizada']),
-      'primer_estudio' => $primero(['estudio']),
-      'primera_decision' => $primero(['decision_estudio']),
-      'aprobacion' => $primero(['decision_estudio'], fn($e) => ($e['detalle']['resultado'] ?? '') === 'aprobado'),
-      'contrato' => $primero(['contrato']),
-      'entrega' => $primero(['entrega']),
-      'ultima_reactivacion' => $ultimo(['reactivacion']),
-      'ultimo_contacto_efectivo' => $ultimo(self::CONTACTOS_EFECTIVOS),
+    $origen = fn($e) => ($e['detalle']['relacion'] ?? 'origen') === 'origen';
+    $out = [
+      'solicitud' => $buscar(['llamada_recibida', 'solicitud_digital'], $origen),
+      'tarea_creada' => $buscar(['tarea_creada']),
+      'asignacion' => $buscar(['asignacion']),
+      'primer_intento_humano' => $buscar(self::INTENTOS),
+      'primera_respuesta_efectiva' => $buscar(self::RESPUESTAS),
+      'primer_contacto_efectivo' => $buscar(self::CONTACTOS_EFECTIVOS),
+      'primera_respuesta_automatica' => $buscar(['respuesta_automatica']),
+      'primera_cotizacion' => $buscar(['cotizacion_enviada']),
+      'primera_cita' => $buscar(['cita_creada']),
+      'primera_visita' => $buscar(['visita_realizada']),
+      'primer_estudio' => $buscar(['estudio']),
+      'primera_decision' => $buscar(['decision_estudio']),
+      'aprobacion' => $buscar(['decision_estudio'], fn($e) => ($e['detalle']['resultado'] ?? '') === 'aprobado'),
+      'contrato' => $buscar(['contrato']),
+      'entrega' => $buscar(['entrega']),
+      'ultima_reactivacion' => $buscar(['reactivacion'], null, true),
+      'ultimo_contacto_efectivo' => $buscar(self::CONTACTOS_EFECTIVOS, null, true),
     ];
+    // Sin llamada de origen, la solicitud es la creación de la tarea (hora inferida): no sirve para medir la asignación.
+    if ($out['solicitud']['ts'] === null && $out['tarea_creada']['ts'] !== null) {
+      $out['solicitud'] = ['tipo_hora' => 'inferida', 'estado' => 'con_fecha', 'evidencia' => 'indirecta',
+        'nota' => 'Sin llamada de origen: se toma la creación de la tarea'] + $out['tarea_creada'];
+    }
+    return $out;
+  }
+
+  /** directa: el registro prueba el hecho; indirecta: lo sugiere; solo_estado: solo un estado marcado sin soporte. */
+  public static function evidenciaEvento(array $e): ?string
+  {
+    switch ($e['tipo']) {
+      case 'respuesta_efectiva':
+        return 'directa'; // mensaje del cliente o llamada con resultado contestada
+      case 'visita_realizada':
+        return ($e['detalle']['evidencia'] ?? null) !== null ? 'directa' : 'solo_estado';
+      case 'cotizacion_enviada':
+        return ($e['detalle']['evidencia'] ?? '') === 'documento_de_cotizacion' ? 'directa' : 'indirecta';
+      case 'cita_creada':
+        return 'indirecta'; // agendar supone un contacto previo, no lo prueba
+      case 'entrega':
+      case 'contrato':
+      case 'estudio':
+      case 'decision_estudio':
+      case 'tarea_creada':
+      case 'asignacion':
+      case 'llamada_recibida':
+      case 'solicitud_digital':
+      case 'intento_humano':
+      case 'llamada_saliente':
+        return 'directa';
+      default:
+        return null;
+    }
   }
 
   /**
@@ -1156,22 +1259,29 @@ class DemandaArriendo
 
   /**
    * Duración de cada tramo de una tarea (horas hábiles, sin pausas). Valor null = el tramo aplica pero no hay dato;
-   * la clave no está = el tramo no aplica (no empezó).
+   * la clave no está = el tramo no aplica (no empezó). Con $detalle (hitosDetalle):
+   *   - un hito final que existe sin fecha va a sin_fecha (no a pendiente);
+   *   - si un extremo tiene hora inferida, el tramo se marca hora_inferida; el de asignación no se mide si la
+   *     solicitud es la misma creación de la tarea (daría cero).
    */
-  public static function duracionesTarea(array $hitos, array $pausas, bool $abierta, int $ahora): array
+  public static function duracionesTarea(array $hitos, array $pausas, bool $abierta, int $ahora, array $detalle = []): array
   {
     $out = [];
     foreach (self::TRAMOS as $tramo => [$desde, $hasta]) {
       $a = $hitos[$desde] ?? null;
       if ($a === null) continue;
+      if ($tramo === 'asignacion' && (($detalle[$desde]['tipo_hora'] ?? null) === 'inferida')) continue;
       $b = $hitos[$hasta] ?? null;
+      $sinFecha = $b === null && (($detalle[$hasta]['estado'] ?? null) === 'sin_fecha');
       // Un hito final anterior al inicial (p. ej. cotización registrada antes de crear la tarea) no es un tiempo de cero.
       $inconsistente = $b !== null && $b < $a;
       $out[$tramo] = [
         'horas' => $b !== null && !$inconsistente ? self::horasHabiles($a, $b, $pausas) : null,
-        'pendiente' => $b === null && $abierta,
+        'pendiente' => $b === null && !$sinFecha && $abierta,
+        'sin_fecha' => $sinFecha,
         'inconsistente' => $inconsistente,
-        'horas_transcurridas' => $b === null && $abierta ? self::horasHabiles($a, $ahora, $pausas) : null,
+        'hora_inferida' => in_array('inferida', [$detalle[$desde]['tipo_hora'] ?? null, $detalle[$hasta]['tipo_hora'] ?? null], true),
+        'horas_transcurridas' => $b === null && !$sinFecha && $abierta ? self::horasHabiles($a, $ahora, $pausas) : null,
       ];
     }
     return $out;
@@ -1186,6 +1296,8 @@ class DemandaArriendo
     $pendientes = 0;
     $vencidos = 0;
     $inconsistentes = 0;
+    $sinFecha = 0;
+    $inferidas = 0;
     $limiteH = $limiteDias !== null ? $limiteDias * 24 : null;
     foreach ($tareas as $t) {
       if (!isset($t['tramos'][$tramo])) continue;
@@ -1193,8 +1305,11 @@ class DemandaArriendo
       $d = $t['tramos'][$tramo];
       if (!empty($d['inconsistente'])) {
         $inconsistentes++;
+      } elseif (!empty($d['sin_fecha'])) {
+        $sinFecha++;
       } elseif ($d['horas'] !== null) {
         $vals[] = $d['horas'];
+        if (!empty($d['hora_inferida'])) $inferidas++;
         if ($limiteH !== null && $d['horas'] > $limiteH) $vencidos++;
       } elseif ($d['pendiente']) {
         $pendientes++;
@@ -1212,6 +1327,8 @@ class DemandaArriendo
       'sin_respuesta_abiertas' => $pendientes,
       'sin_dato_cerradas' => $sinDato,
       'fechas_inconsistentes' => $inconsistentes,
+      'ocurrio_sin_fecha' => $sinFecha,
+      'con_hora_inferida' => $inferidas,
       'vencidos' => $limiteH !== null ? $vencidos : null,
       'mediana_horas' => $med,
       'p90_horas' => $p90,
@@ -1224,11 +1341,13 @@ class DemandaArriendo
   //  Fila del detalle
   // ======================================================================
 
-  private static function fila(array $u, array $eventos, array $x, ?array $busqueda, array $funcionarios, int $ahora): array
+  private static function fila(array $u, array $eventos, array $x, ?array $busqueda, array $funcionarios, int $ahora,
+    array $inmuebles = [], array $catalogoBarrios = []): array
   {
     $t = $x['ticket'] ?? $u;
     $id = (int) $t['_ID'];
-    $hitos = self::hitos($eventos);
+    $hitosDet = self::hitosDetalle($eventos);
+    $hitos = array_map(fn($h) => $h['ts'], $hitosDet);
     $emp = trim((string) ($t['id_empleado'] ?? ''));
     $sinAsesor = $emp === '' || $emp === '0';
 
@@ -1256,11 +1375,11 @@ class DemandaArriendo
 
     $estadoTarea = trim((string) ($t['estado'] ?? ''));
     $comercial = trim((string) ($t['estado_comercial'] ?? ''));
-    $cerrada = self::clave($estadoTarea) === 'cerrado'
-      || ($comercial !== '' && in_array(self::grupoEmbudo($comercial), ['entregada', 'perdida', 'por_aclarar', 'excluida'], true));
+    $cerrada = self::estaCerrada($estadoTarea, $comercial);
     $fechaCierreCol = self::ts($t['fecha_cierre'] ?? null);
     $motivoCierre = trim((string) ($t['motivo_cierre'] ?? ''));
-    $causa = self::causaCierre($motivoCierre);
+    $motivoEmbudo = $u['motivo_embudo'] ?? null;
+    $causa = self::causaTarea($motivoCierre, $motivoEmbudo);
 
     // Próxima acción: lo más cercano en el futuro (cita pendiente, siguiente llamada, fecha para retomar, recordatorio).
     $proxima = null;
@@ -1293,7 +1412,10 @@ class DemandaArriendo
       }
     }
 
-    $llamada = $x['llamadas'] ? reset($x['llamadas']) : null;
+    // La llamada de la solicitud (la de origen); si no hay, ninguna (una llamada vieja no describe esta búsqueda).
+    $llamada = null;
+    $origenId = $hitosDet['solicitud']['tipo_evento'] !== 'tarea_creada' ? ($hitosDet['solicitud']['evento'] ?? null) : null;
+    foreach ($x['llamadas'] ?? [] as $l) if ('ll:' . $l['_ID'] === $origenId) $llamada = $l;
     $inmueblesCot = [];
     foreach ($eventos as $e) if ($e['tipo'] === 'cotizacion_enviada') foreach ($e['detalle']['inmuebles'] ?? [] as $c) $inmueblesCot[$c] = true;
     $cuenta = fn(string $tipo) => count(array_filter($eventos, fn($e) => $e['tipo'] === $tipo));
@@ -1333,31 +1455,28 @@ class DemandaArriendo
         'motivo' => $motivoCierre !== '' ? $motivoCierre : null,
         'causa' => $causa['causa'],
         'subcausa' => $causa['subcausa'],
-        'respaldo' => $motivoCierre !== '' ? 'motivo_cierre' : null,
+        'respaldo' => $causa['fuente'],
+        'tipo_causa' => $causa['tipo'],
+        'causa_declarada' => $causa['declarada'],
+        'causa_inferida' => $causa['inferida'],
+        'evidencia' => $causa['evidencia'],
       ] : null,
+      'motivo_embudo' => $motivoEmbudo,
       'postergacion' => [
         'motivo' => ($m = trim((string) ($t['motivo_postergacion'] ?? ''))) !== '' ? $m : null,
         'fecha_retomar' => ($r = self::ts($t['fecha_retomar'] ?? null)) !== null ? self::iso($r) : null,
         'reactivaciones' => $reactivaciones,
         'ultima_reactivacion' => $hitos['ultima_reactivacion'] !== null ? self::iso($hitos['ultima_reactivacion']) : null,
       ],
-      'demanda' => [
-        'tipo_inmueble' => trim((string) ($t['tipo_inmueble'] ?? '')) ?: null,
-        'destinacion' => trim((string) ($t['destinacion'] ?? '')) ?: null,
-        'uso' => trim((string) ($t['uso'] ?? '')) ?: null,
-        'barrios' => self::barrios($t['barrio'] ?? ''),
-        'canon_tope' => self::numero($t['presupuesto'] ?? null) ?? self::numero($t['precio'] ?? null),
-        'canon_incluye_administracion' => null,
-        'requisitos' => ($q = trim(mb_substr(strip_tags((string) ($t['factores'] ?? '')), 0, 300))) !== '' ? $q : null,
-        'fecha_mudanza' => $llamada && trim((string) ($llamada['mes_inmueble'] ?? '')) !== '' ? trim((string) $llamada['mes_inmueble']) : null,
-        'mudanza_inmediata' => $llamada && trim((string) ($llamada['cliente_inmediato'] ?? '')) !== '' ? self::clave((string) $llamada['cliente_inmediato']) === 'si' : null,
-        'inventario_compatible_al_buscar' => null,
-        'precio_minimo_disponible' => null,
-        'alternativas_presentadas' => array_map('strval', array_keys($inmueblesCot)),
-      ],
+      'demanda' => self::demanda($t, $llamada, $eventos, $inmuebles, $catalogoBarrios, $hitosDet['tarea_creada']['ts']),
       'ultimo_contacto_efectivo' => $ultimoEfectivo,
       'proxima_accion' => $proxima,
       'hitos' => array_map(fn($v) => $v !== null ? self::iso($v) : null, $hitos),
+      'hitos_evidencia' => array_map(function ($h) {
+        $h['fecha'] = $h['ts'] !== null ? self::iso($h['ts']) : null;
+        unset($h['ts']);
+        return $h;
+      }, $hitosDet),
       'conteos' => [
         'estudios' => count($estudios),
         'inmuebles_cotizados' => count($inmueblesCot),
@@ -1427,13 +1546,16 @@ class DemandaArriendo
       foreach ($lote as $t) {
         $id = (int) $t['_ID'];
         $ev = self::cronologia($t, self::fuentesDe($fuentes, $id), $ahora);
-        $hitos = self::hitos($ev);
+        $det = self::hitosDetalle($ev);
+        $hitos = array_map(fn($h) => $h['ts'], $det);
         $abierta = in_array($t['grupo'], ['en_gestion', 'postergada'], true);
         $out[] = [
           'id' => $id,
+          'id_empleado' => ($e = trim((string) ($t['id_empleado'] ?? ''))) !== '' && $e !== '0' ? $e : 'sin_asignar',
           'canal' => trim((string) ($t['medio'] ?? '')) ?: 'Sin canal',
           'grupo' => $t['grupo'],
-          'tramos' => self::duracionesTarea($hitos, self::pausas($ev, $ahora), $abierta, $ahora),
+          'tramos' => self::duracionesTarea($hitos, self::pausas($ev, $ahora), $abierta, $ahora, $det),
+          'hitos' => array_map(fn($h) => ['estado' => $h['estado'], 'tipo_hora' => $h['tipo_hora'], 'evidencia' => $h['evidencia']], $det),
         ];
       }
     }
@@ -1550,6 +1672,513 @@ class DemandaArriendo
   }
 
   // ======================================================================
+  //  Calidad: horas, causas, universos, conciliación y demanda
+  // ======================================================================
+
+  /** Fecha de un registro: [ts, real] con su columna propia, [ts, inferida] con la de respaldo, [null, desconocida]. */
+  public static function cuando($primaria, $respaldo = null): array
+  {
+    $a = self::ts($primaria);
+    if ($a !== null) return [$a, 'real'];
+    $b = self::ts($respaldo);
+    return $b !== null ? [$b, 'inferida'] : [null, 'desconocida'];
+  }
+
+  /** ¿La hora es 00:00:00 en Bogotá? (el registro solo guardó el día). */
+  public static function soloFecha(int $ts): bool
+  {
+    return ((($ts - 18000) % 86400) + 86400) % 86400 === 0;
+  }
+
+  /**
+   * Relación de cada llamada ligada con la tarea: origen (la solicitud), previa (otra llamada de la misma búsqueda),
+   * anterior (más de VENTANA_SOLICITUD_DIAS antes de crear la tarea: búsqueda anterior del cliente o fecha migrada),
+   * posterior (después de crear la tarea) o sin_fecha. El origen es id_llamada si está en la ventana; si no, la última
+   * llamada de la ventana.
+   */
+  public static function relacionLlamadas(array $llamadas, string $idLlamada, ?int $creada): array
+  {
+    $out = [];
+    $cand = [];
+    foreach ($llamadas as $l) {
+      $id = (int) $l['_ID'];
+      [$ts] = self::cuando($l['fecha'] ?? null, $l['cct_created'] ?? null);
+      if ($ts === null || $creada === null) { $out[$id] = 'sin_fecha'; continue; }
+      if ($ts > $creada + 3600) $out[$id] = 'posterior';
+      elseif ($ts < $creada - self::VENTANA_SOLICITUD_DIAS * 86400) $out[$id] = 'anterior';
+      else { $out[$id] = 'previa'; $cand[$id] = $ts; }
+    }
+    if ($cand) {
+      $origen = ctype_digit($idLlamada) && isset($cand[(int) $idLlamada]) ? (int) $idLlamada : array_search(max($cand), $cand, true);
+      $out[$origen] = 'origen';
+    }
+    return $out;
+  }
+
+  /** ¿La tarea está cerrada? Estado de tarea Cerrado o un estado comercial de cierre. */
+  public static function estaCerrada(string $estado, string $comercial): bool
+  {
+    $comercial = trim($comercial);
+    return self::clave($estado) === 'cerrado'
+      || ($comercial !== '' && in_array(self::grupoEmbudo($comercial), ['entregada', 'perdida', 'por_aclarar', 'excluida'], true));
+  }
+
+  /** Causa normalizada de una categoría de motivos_embudo (MotivosEstudio). [causa, subcausa]. */
+  public static function causaDeCategoria(string $categoria, ?string $submotivo = null): array
+  {
+    $k = self::clave($categoria);
+    if ($k === 'no se encontro inmueble para su presupuesto') {
+      return ['falta_oferta', $submotivo === 'presupuesto' ? 'precio' : ($submotivo === 'disponibilidad' ? 'disponibilidad' : 'precio_o_disponibilidad')];
+    }
+    if (strpos($k, 'aplazado:') === 0) return ['requisitos', 'estudio_aplazado'];
+    if (strpos($k, 'rechazado') === 0) return ['requisitos', 'estudio_rechazado'];
+    $k = preg_replace('/^desistido: /', '', $k);
+    $mapa = [
+      'el cliente dejo de responder' => ['sin_respuesta', null],
+      'no cumple los requisitos' => ['requisitos', null],
+      'encontro otro inmueble' => ['competencia', null],
+      'el cliente desistio (sin detalle)' => ['sin_determinar', null],
+      'se volvio captacion' => ['otro_negocio', 'captacion'],
+      'tarea duplicada' => ['duplicada', null],
+      'arrendatario desistio' => ['sin_determinar', null],
+      'propietario desistio o inmueble no disponible' => ['falta_oferta', 'disponibilidad'],
+      'demora operativa' => ['demora', null],
+      'motivo personal del cliente' => ['otro', 'motivo_personal'],
+      'no hubo acuerdo economico' => ['rechazo_oferta', 'precio'],
+      'falta de acuerdo en reparaciones' => ['rechazo_oferta', 'caracteristicas'],
+      'documentacion incompleta' => ['requisitos', 'documentos'],
+      'no consiguio deudor solidario' => ['requisitos', 'codeudor'],
+      'reportes o moras del cliente' => ['requisitos', 'centrales_de_riesgo'],
+    ];
+    return $mapa[$k] ?? ['sin_determinar', null];
+  }
+
+  /**
+   * Causa de cierre de una tarea separada en declarada (motivo_cierre elegido en el panel o un campo del estudio),
+   * inferida (palabras del último mensaje o del último aplazamiento: requiere revisión humana) y desconocida.
+   * causa/subcausa = la declarada si hay; si no, la inferida; si no, sin_determinar.
+   */
+  public static function causaTarea(?string $motivoCierre, ?array $motivo): array
+  {
+    $declarada = null;
+    $inferida = null;
+    $m = trim((string) $motivoCierre);
+    if ($m !== '') {
+      $c = self::causaCierre($m);
+      $declarada = ['causa' => $c['causa'], 'subcausa' => $c['subcausa'], 'motivo' => $m, 'etapa' => null, 'fuente' => 'tickets.motivo_cierre', 'evidencia' => null];
+    }
+    if ($motivo && in_array($motivo['tipo'] ?? '', ['declarada', 'inferida'], true)) {
+      [$causa, $sub] = self::causaDeCategoria((string) $motivo['categoria'], $motivo['submotivo'] ?? null);
+      $x = ['causa' => $causa, 'subcausa' => $sub, 'motivo' => $motivo['categoria'], 'etapa' => $motivo['etapa'] ?? null,
+        'fuente' => $motivo['evidencia']['campo'] ?? null, 'evidencia' => $motivo['evidencia']['evento'] ?? null];
+      if ($motivo['tipo'] === 'inferida') $inferida = $x + ['confianza' => 'media', 'requiere_revision' => true];
+      elseif ($declarada === null) $declarada = $x;
+    }
+    $e = $declarada ?? $inferida;
+    return [
+      'tipo' => $declarada ? 'declarada' : ($inferida ? 'inferida' : 'desconocida'),
+      'causa' => $e['causa'] ?? 'sin_determinar',
+      'subcausa' => $e['subcausa'] ?? null,
+      'fuente' => $e['fuente'] ?? null,
+      'evidencia' => $e['evidencia'] ?? null,
+      'declarada' => $declarada,
+      'inferida' => $inferida,
+    ];
+  }
+
+  /**
+   * Los dos universos que no deben compararse sin validar: el embudo (motivos_embudo: tareas no colocadas, abiertas
+   * incluidas) y los cierres (cierre.causa: solo tareas cerradas). Trae el agregado con la regla de
+   * reportes/tickets/conversion y el cuadre de cada etapa contra los conteos del embudo.
+   */
+  public static function universos(array $filas): array
+  {
+    $tot = count($filas);
+    $conEst = $conAp = $col = 0;
+    $etapas = ['sin_estudio' => [], 'sin_aprobado' => [], 'sin_colocar' => []];
+    $tiposEtapa = [];
+    $cerradas = 0;
+    $porTipo = ['declarada' => 0, 'inferida' => 0, 'desconocida' => 0];
+    $porCausa = [];
+    foreach ($filas as $t) {
+      if ((int) ($t['estudios'] ?? 0) > 0) $conEst++;
+      if ((int) ($t['aprobado'] ?? 0) === 1) $conAp++;
+      if ((int) ($t['colocada'] ?? 0) === 1) $col++;
+      $m = $t['motivo_embudo'] ?? null;
+      if ($m) {
+        $etapas[$m['etapa']][] = $m['categoria'];
+        $tiposEtapa[$m['etapa']][$m['tipo']] = ($tiposEtapa[$m['etapa']][$m['tipo']] ?? 0) + 1;
+      }
+      if (!empty($t['cerrada']) && isset($t['causa'])) {
+        $cerradas++;
+        $porTipo[$t['causa']['tipo']]++;
+        $k = $t['causa']['causa'] . ($t['causa']['subcausa'] ? ':' . $t['causa']['subcausa'] : '');
+        $porCausa[$k] = ['causa' => $t['causa']['causa'], 'subcausa' => $t['causa']['subcausa'], 'total' => ($porCausa[$k]['total'] ?? 0) + 1];
+      }
+    }
+    usort($porCausa, fn($a, $b) => $b['total'] <=> $a['total']);
+    $esperado = ['sin_estudio' => $tot - $conEst, 'sin_aprobado' => $conEst - $conAp, 'sin_colocar' => $conAp - $col];
+    $motivos = [];
+    foreach ($etapas as $k => $cats) {
+      $motivos[$k] = [
+        'total' => count($cats),
+        'esperado' => $esperado[$k],
+        'cuadra' => count($cats) === $esperado[$k],
+        'por_tipo' => $tiposEtapa[$k] ?? new stdClass(),
+        'categorias' => MotivosEstudio::contar($cats),
+      ];
+    }
+    return [
+      'embudo' => [
+        'universo' => 'Tareas del filtro no colocadas (colocada = estudio aprobado con contrato entregado), abiertas incluidas.',
+        'tareas' => $tot, 'con_estudio' => $conEst, 'con_aprobado' => $conAp, 'colocadas' => $col,
+        'motivos_embudo' => $motivos,
+      ],
+      'cierres' => [
+        'universo' => 'Solo tareas cerradas (estado Cerrado o estado comercial de cierre).',
+        'tareas_cerradas' => $cerradas,
+        'por_tipo' => $porTipo,
+        'por_causa' => array_values($porCausa),
+      ],
+      'regla' => 'motivos_embudo.sin_estudio de una tarea cerrada lee el último registro del historial que no sea «Estado comercial actualizado…» '
+        . '(puede ser una reasignación o un mensaje del cliente) y busca palabras de las plantillas de cierre. «No se encontró inmueble para su '
+        . 'presupuesto» junta «presupuesto» y «no hay disponibilidad»: submotivo los separa. Una tarea abierta no tiene causa.',
+      'comparar' => 'cierre.causa y motivos_embudo no son el mismo universo: compare por etapa con motivo_embudo de cada fila, no los totales.',
+    ];
+  }
+
+  /** Conciliado por asesor y empresa: las filas de los asesores suman la empresa (búsquedas: ver nota). */
+  public static function conciliarPorAsesor(array $filas, array $busquedas, array $nombres): array
+  {
+    $vacio = fn() => ['tareas' => 0, 'busquedas' => [],
+      'por_grupo' => array_fill_keys(['en_gestion', 'por_aclarar', 'entregada', 'postergada', 'perdida', 'excluida'], 0),
+      'conciliacion' => array_fill_keys(['coincide', 'entregado_sin_vinculo', 'vinculado_otro_estado', 'sin_entrega'], 0),
+      'causas' => ['declarada' => 0, 'inferida' => 0, 'desconocida' => 0]];
+    $por = [];
+    $emp = $vacio();
+    foreach ($filas as $t) {
+      $id = trim((string) ($t['id_empleado'] ?? ''));
+      $id = $id === '' || $id === '0' ? 'sin_asignar' : $id;
+      $por[$id] = $por[$id] ?? $vacio();
+      foreach ([&$por[$id], &$emp] as &$a) {
+        $a['tareas']++;
+        $a['busquedas'][$busquedas[(int) $t['_ID']]['origen'] ?? (int) $t['_ID']] = true;
+        $a['por_grupo'][$t['grupo']]++;
+        $a['conciliacion'][$t['conciliacion']]++;
+        if (!empty($t['cerrada']) && isset($t['causa'])) $a['causas'][$t['causa']['tipo']]++;
+      }
+      unset($a);
+    }
+    $fin = function (array $a) { $a['busquedas_unicas'] = count($a['busquedas']); unset($a['busquedas']); return $a; };
+    $lista = [];
+    foreach ($por as $id => $a) $lista[] = ['id_empleado' => (string) $id, 'nombre' => $nombres[(string) $id] ?? null] + $fin($a);
+    usort($lista, fn($a, $b) => $b['tareas'] <=> $a['tareas']);
+    $empresa = $fin($emp);
+    $cuadra = array_sum(array_column($lista, 'tareas')) === $empresa['tareas'];
+    foreach (['por_grupo', 'conciliacion', 'causas'] as $k) {
+      foreach ($empresa[$k] as $c => $n) $cuadra = $cuadra && array_sum(array_map(fn($a) => $a[$k][$c], $lista)) === $n;
+    }
+    return [
+      'asesores' => $lista,
+      'empresa' => $empresa,
+      'cuadra' => $cuadra,
+      'nota' => 'Cada tarea cuenta con su asesor actual. Tareas, grupos, conciliación y causas suman la empresa; las búsquedas únicas pueden sumar '
+        . 'más que la empresa si una búsqueda trasladada pasó por dos asesores.',
+    ];
+  }
+
+  /** Tiempos por asesor con la misma regla de la empresa; los tickets de los asesores suman los de la empresa. */
+  private static function tiemposPorAsesor(array $tareas, array $limites, array $nombres): array
+  {
+    $grupos = [];
+    foreach ($tareas as $t) $grupos[(string) ($t['id_empleado'] ?? 'sin_asignar')][] = $t;
+    $lista = [];
+    foreach ($grupos as $id => $ts) {
+      $tramos = [];
+      foreach (array_keys(self::TRAMOS) as $tramo) $tramos[$tramo] = self::estadisticaTramo($ts, $tramo, $limites[$tramo]['dias'] ?? null);
+      $lista[] = ['id_empleado' => (string) $id, 'nombre' => $nombres[(string) $id] ?? null, 'tickets' => count($ts), 'tramos' => $tramos,
+        'hitos' => self::coberturaHitos($ts)];
+    }
+    usort($lista, fn($a, $b) => $b['tickets'] <=> $a['tickets']);
+    return ['asesores' => $lista, 'empresa_tickets' => count($tareas), 'cuadra' => array_sum(array_column($lista, 'tickets')) === count($tareas),
+      'nota' => 'Universo del equipo (mismo período y canal). Las medianas no se suman ni se promedian entre asesores.'];
+  }
+
+  /** Por hito: cuántas tareas lo tienen con fecha, sin fecha o no lo tienen, con hora inferida y por tipo de evidencia. */
+  public static function coberturaHitos(array $tareas): array
+  {
+    $out = [];
+    foreach ($tareas as $t) {
+      foreach ($t['hitos'] ?? [] as $h => $d) {
+        $out[$h] = $out[$h] ?? ['con_fecha' => 0, 'sin_fecha' => 0, 'sin_evento' => 0, 'hora_inferida' => 0,
+          'evidencia' => ['directa' => 0, 'indirecta' => 0, 'solo_estado' => 0]];
+        $out[$h][$d['estado']]++;
+        if ($d['tipo_hora'] === 'inferida') $out[$h]['hora_inferida']++;
+        if ($d['evidencia'] !== null && isset($out[$h]['evidencia'][$d['evidencia']])) $out[$h]['evidencia'][$d['evidencia']]++;
+      }
+    }
+    return $out;
+  }
+
+  private static function nombres(mysqli $db, array $ids): array
+  {
+    $ids = array_values(array_unique(array_filter(array_map(fn($i) => trim((string) $i), $ids), fn($i) => $i !== '' && ctype_digit($i))));
+    if (!$ids) return [];
+    $out = [];
+    foreach (array_chunk($ids, 500) as $lote) {
+      foreach (self::q($db, "SELECT TRIM(id_empleado) AS id, MAX(nombre) AS nombre FROM " . DB_PREFIX . "jet_cct_funcionarios
+        WHERE TRIM(id_empleado) IN ('" . implode("','", $lote) . "') GROUP BY TRIM(id_empleado)") as $r) {
+        $out[(string) $r['id']] = trim((string) $r['nombre']);
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * Demanda de la tarea, sin textos: barrio pedido frente al del inmueble consultado (si la tarea nace de un inmueble
+   * con código, el panel guarda el barrio de ese inmueble) y frente a los ofrecidos (cotizados); tope del cliente frente
+   * al canon cotizado; y lo que se pudo extraer del texto de la solicitud, con fuente, fecha, evento y confianza.
+   */
+  public static function demanda(array $t, ?array $llamada, array $eventos, array $inmuebles, array $catalogo, ?int $creada): array
+  {
+    $codigo = trim((string) ($t['id_inmueble'] ?? ''));
+    $codigo = ctype_digit($codigo) && (int) $codigo > 0 ? $codigo : null;
+    $barrioCampo = self::barrios($t['barrio'] ?? '');
+    if (!$barrioCampo && $llamada) $barrioCampo = self::barrios($llamada['barrio'] ?? '');
+    $pedidos = $codigo === null ? $barrioCampo : [];
+    $consultado = $codigo !== null ? ($barrioCampo[0] ?? (trim((string) ($inmuebles[$codigo]['barrio'] ?? '')) ?: null)) : null;
+
+    $tope = null;
+    $fuenteTope = null;
+    $descartado = null;
+    foreach ([['tickets.presupuesto', $t['presupuesto'] ?? null], ['tickets.precio', $t['precio'] ?? null], ['llamadas.presupuesto', $llamada['presupuesto'] ?? null]] as [$fuente, $raw]) {
+      $n = self::numero($raw);
+      if ($n === null) continue;
+      if ($n >= self::CANON_MINIMO && $n <= self::CANON_MAXIMO) { $tope = $n; $fuenteTope = $fuente; break; }
+      $descartado = $descartado ?? ['valor' => $n, 'fuente' => $fuente, 'motivo' => 'fuera del rango de un canon'];
+    }
+
+    $cotizados = [];
+    foreach ($eventos as $e) if ($e['tipo'] === 'cotizacion_enviada') foreach ($e['detalle']['inmuebles'] ?? [] as $c) $cotizados[(string) $c] = true;
+    $precios = $admins = $ofrecidos = [];
+    foreach (array_keys($cotizados) as $c) {
+      $i = $inmuebles[(string) $c] ?? null;
+      if (!$i) continue;
+      if (($p = self::numero($i['precio_arriendo'] ?? null)) !== null) $precios[] = $p;
+      if (($a = self::numero($i['precio_admin'] ?? null)) !== null) $admins[] = $a;
+      if (($b = trim((string) ($i['barrio'] ?? ''))) !== '') $ofrecidos[$b] = true;
+    }
+
+    $extraidos = [];
+    $textos = [['tickets.descripcion', $t['_texto_descripcion'] ?? '', 'tk:' . $t['_ID'] . ':creada', $creada],
+      ['tickets.asunto', $t['_texto_asunto'] ?? '', 'tk:' . $t['_ID'] . ':creada', $creada]];
+    if ($llamada) {
+      [$tsL] = self::cuando($llamada['fecha'] ?? null, $llamada['cct_created'] ?? null);
+      $textos[] = ['llamadas.descripcion', $llamada['_texto_descripcion'] ?? '', 'll:' . $llamada['_ID'], $tsL];
+      $textos[] = ['llamadas.observacion', $llamada['_texto_observacion'] ?? '', 'll:' . $llamada['_ID'], $tsL];
+    }
+    $vistos = [];
+    foreach ($textos as [$fuente, $texto, $evento, $ts]) {
+      if (trim((string) $texto) === '') continue;
+      $hallazgos = [];
+      if ($c = self::extraerCanon($texto)) $hallazgos[] = ['campo' => 'canon_tope', 'valor' => $c['valor'], 'confianza' => $c['confianza']];
+      if ($a = self::extraerAdministracion($texto)) $hallazgos[] = ['campo' => 'canon_incluye_administracion', 'valor' => $a['valor'], 'confianza' => $a['confianza']];
+      foreach (self::extraerBarrios($texto, $catalogo) as $b) $hallazgos[] = ['campo' => 'barrio_pedido', 'valor' => $b['valor'], 'confianza' => $b['confianza']];
+      foreach ($hallazgos as $h) {
+        $k = $h['campo'] . '|' . json_encode($h['valor']);
+        if (isset($vistos[$k])) continue;
+        $vistos[$k] = true;
+        $extraidos[] = $h + ['fuente' => $fuente, 'fecha' => $ts !== null ? self::iso($ts) : null, 'evento' => $evento, 'requiere_revision' => true];
+      }
+    }
+
+    return [
+      'tipo_inmueble' => trim((string) ($t['tipo_inmueble'] ?? '')) ?: null,
+      'destinacion' => trim((string) ($t['destinacion'] ?? '')) ?: null,
+      'uso' => trim((string) ($t['uso'] ?? '')) ?: null,
+      'barrios' => $pedidos,
+      'barrios_pedidos' => $pedidos,
+      'inmueble_consultado' => $codigo,
+      'barrio_inmueble_consultado' => $consultado,
+      'barrios_ofrecidos' => array_map('strval', array_keys($ofrecidos)),
+      'canon_tope' => $tope,
+      'canon_tope_fuente' => $fuenteTope,
+      'canon_tope_descartado' => $tope === null ? $descartado : null,
+      'canon_incluye_administracion' => null,
+      'canon_cotizado' => $precios ? ['minimo' => min($precios), 'maximo' => max($precios), 'inmuebles_con_precio' => count($precios),
+        'administracion_minima' => $admins ? min($admins) : null, 'administracion_maxima' => $admins ? max($admins) : null] : null,
+      'requisitos' => ($q = trim(mb_substr(strip_tags((string) ($t['factores'] ?? '')), 0, 300))) !== '' ? $q : null,
+      'fecha_mudanza' => $llamada && trim((string) ($llamada['mes_inmueble'] ?? '')) !== '' ? trim((string) $llamada['mes_inmueble']) : null,
+      'mudanza_inmediata' => $llamada && trim((string) ($llamada['cliente_inmediato'] ?? '')) !== '' ? self::clave((string) $llamada['cliente_inmediato']) === 'si' : null,
+      'inventario_compatible_al_buscar' => null,
+      'precio_minimo_disponible' => null,
+      'alternativas_presentadas' => array_map('strval', array_keys($cotizados)),
+      'extraidos_de_texto' => $extraidos,
+    ];
+  }
+
+  /** Canon que el cliente menciona en un texto, en pesos, con confianza; null si no hay uno razonable. */
+  public static function extraerCanon(string $texto): ?array
+  {
+    $t = self::clave(strip_tags(html_entity_decode($texto, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    $clave = '(?:presupuesto|canon|arriendo de|hasta|maximo|tope|pagar?|valor de|precio de)';
+    $monto = '(\d{1,3}(?:[.,\' ]\d{3})+|(?<!\d)\d{6,8}(?!\d))';
+    $millones = '(\d+(?:[.,]\d+)?)\s*(?:millones|millon|mill\b|m\b)';
+    $intentos = [
+      ["/{$clave}[^0-9]{0,25}\\$?\\s*{$millones}/u", 'media', true],
+      ["/{$clave}[^0-9]{0,25}\\$?\\s*{$monto}/u", 'media', false],
+      ["/\\$\\s*{$monto}/u", 'baja', false],
+      ["/{$millones}/u", 'baja', true],
+    ];
+    foreach ($intentos as [$re, $confianza, $enMillones]) {
+      if (!preg_match($re, $t, $m)) continue;
+      $v = $enMillones ? (int) round((float) str_replace(',', '.', $m[1]) * 1000000) : (int) preg_replace('/\D+/', '', $m[1]);
+      if ($v >= self::CANON_MINIMO && $v <= self::CANON_MAXIMO) return ['valor' => $v, 'confianza' => $confianza];
+    }
+    return null;
+  }
+
+  /** ¿El texto dice si el canon incluye administración? ['valor' => bool, 'confianza'] o null. */
+  public static function extraerAdministracion(string $texto): ?array
+  {
+    $t = self::clave(strip_tags($texto));
+    if (preg_match('/(mas|\+)\s*(la\s+)?admin|sin\s+(incluir\s+)?(la\s+)?admin|admin\w*\s+aparte|no\s+incluye\s+(la\s+)?admin/u', $t)) {
+      return ['valor' => false, 'confianza' => 'media'];
+    }
+    if (preg_match('/admin\w*\s+incluid|incluid\w*\s+(la\s+)?admin|incluye\s+(la\s+)?admin/u', $t)) return ['valor' => true, 'confianza' => 'media'];
+    return null;
+  }
+
+  /** Barrios del catálogo nombrados en el texto. Confianza media con «barrio/sector/zona» cerca; si no, baja. */
+  public static function extraerBarrios(string $texto, array $catalogo): array
+  {
+    $t = self::clave(strip_tags($texto));
+    if ($t === '' || !$catalogo) return [];
+    $genericos = ['centro', 'norte', 'sur', 'jardin', 'jardines', 'country', 'bosque', 'libertad', 'esperanza', 'paraiso', 'porvenir', 'progreso'];
+    $out = [];
+    foreach ($catalogo as $nombre) {
+      $k = self::clave((string) $nombre);
+      if (mb_strlen($k) < 4 || !preg_match('/(?<![\p{L}\p{N}])' . preg_quote($k, '/') . '(?![\p{L}\p{N}])/u', $t, $m, PREG_OFFSET_CAPTURE)) continue;
+      $antes = substr($t, max(0, $m[0][1] - 30), min(30, $m[0][1]));
+      $conPista = (bool) preg_match('/(barrio|sector|zona|por el|en el|cerca)/', $antes);
+      $out[$k] = ['valor' => (string) $nombre, 'confianza' => $conPista && !in_array($k, $genericos, true) ? 'media' : 'baja'];
+    }
+    return array_values($out);
+  }
+
+  private static function catalogoBarrios(mysqli $db): array
+  {
+    static $cache = null;
+    if ($cache !== null) return $cache;
+    $cache = [];
+    $tabla = DB_PREFIX . 'jet_cct_barrios';
+    if (!self::existe($db, $tabla) || !isset(self::columnas($db, $tabla)['barrio'])) return $cache;
+    foreach (self::q($db, "SELECT DISTINCT TRIM(barrio) AS b FROM {$tabla} WHERE TRIM(COALESCE(barrio, '')) <> ''") as $r) $cache[] = (string) $r['b'];
+    return $cache;
+  }
+
+  /** Barrio, canon y administración de los inmuebles cotizados y consultados: [codigo => fila]. */
+  private static function inmueblesCotizados(mysqli $db, array $por): array
+  {
+    $tabla = DB_PREFIX . 'jet_cct_inmuebles';
+    if (!self::existe($db, $tabla)) return [];
+    $cols = self::columnas($db, $tabla);
+    if (!isset($cols['codigo'])) return [];
+    $codigos = [];
+    foreach ($por as $x) {
+      foreach ($x['cotizaciones'] as $c) foreach (self::inmueblesCotizacion($c['inmuebles'] ?? '') as $k) if (ctype_digit($k)) $codigos[$k] = true;
+      $k = trim((string) ($x['ticket']['id_inmueble'] ?? ''));
+      if (ctype_digit($k) && (int) $k > 0) $codigos[$k] = true;
+    }
+    if (!$codigos) return [];
+    $sel = fn(string $c) => isset($cols[$c]) ? "i.`{$c}`" : "NULL AS `{$c}`";
+    $out = [];
+    foreach (array_chunk(array_map('strval', array_keys($codigos)), 500) as $lote) {
+      foreach (self::q($db, "SELECT TRIM(i.codigo) AS codigo, {$sel('barrio')}, {$sel('precio_arriendo')}, {$sel('precio_admin')}
+        FROM {$tabla} i WHERE TRIM(i.codigo) IN ('" . implode("','", $lote) . "')") as $r) {
+        $out[(string) $r['codigo']] = $r;
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * Cobertura de la demanda en todo el universo y por mes de creación: en qué campo está el barrio y el canon, y cuánto
+   * se puede extraer del texto. Sirve para confirmar dónde están los datos (sin devolver textos).
+   */
+  private static function calidadDemanda(mysqli $db, array $f): array
+  {
+    $p = DB_PREFIX;
+    $donde = self::condicion($db, $f);
+    $fecha = ReporteTickets::fechaSql('t.fecha');
+    $llam = "{$p}jet_cct_cct_llamadas";
+    $hayL = self::existe($db, $llam);
+    $lc = $hayL ? self::columnas($db, $llam) : [];
+    $lsel = fn(string $c, string $as) => $hayL && isset($lc[$c]) ? "l.`{$c}` AS {$as}" : "NULL AS {$as}";
+    $join = $hayL ? "LEFT JOIN {$llam} l ON TRIM(COALESCE(t.id_llamada, '')) <> '' AND BINARY TRIM(t.id_llamada) = BINARY CAST(l._ID AS CHAR)" : '';
+    $ld = $hayL ? "LEFT(COALESCE(l.descripcion, ''), 3000)" : "''";
+    $lo = $hayL ? "LEFT(COALESCE(l.observacion, ''), 1000)" : "''";
+    $filas = self::q($db, "SELECT t._ID, MONTH({$fecha}) AS mes, t.presupuesto, t.precio, t.barrio, t.id_inmueble,
+        LEFT(COALESCE(t.descripcion, ''), 3000) AS d, LEFT(COALESCE(t.asunto, ''), 500) AS a,
+        {$lsel('presupuesto', 'l_presupuesto')}, {$lsel('barrio', 'l_barrio')}, {$ld} AS ld, {$lo} AS lo,
+        CASE WHEN " . ($hayL ? 'l._ID IS NOT NULL' : '0') . " THEN 1 ELSE 0 END AS con_llamada
+      FROM {$p}jet_cct_tickets t {$join} WHERE {$donde}");
+    $catalogo = self::catalogoBarrios($db);
+    $c0 = ['tareas' => 0, 'con_llamada_ligada' => 0, 'barrio_en_campo' => 0, 'barrio_es_del_inmueble_consultado' => 0, 'barrio_pedido_en_campo' => 0,
+      'barrio_pedido_en_texto' => 0, 'canon_en_tarea' => 0, 'canon_en_llamada' => 0, 'canon_en_texto' => 0, 'canon_sin_dato' => 0,
+      'canon_descartado_por_rango' => 0, 'administracion_en_texto' => 0];
+    $tot = $c0;
+    $porMes = [];
+    $vistas = [];
+    foreach ($filas as $r) {
+      if (isset($vistas[$r['_ID']])) continue;
+      $vistas[$r['_ID']] = true;
+      $m = (int) $r['mes'];
+      $porMes[$m] = $porMes[$m] ?? $c0;
+      $codigo = trim((string) $r['id_inmueble']);
+      $conCodigo = ctype_digit($codigo) && (int) $codigo > 0;
+      $barrio = self::barrios($r['barrio']) ?: self::barrios($r['l_barrio']);
+      $texto = implode("\n", [$r['d'], $r['a'], $r['ld'], $r['lo']]);
+      $tipoCanon = null;
+      $descartado = false;
+      foreach ([['tarea', $r['presupuesto']], ['tarea', $r['precio']], ['llamada', $r['l_presupuesto']]] as [$donde2, $raw]) {
+        $n = self::numero($raw);
+        if ($n === null) continue;
+        if ($n >= self::CANON_MINIMO && $n <= self::CANON_MAXIMO) { $tipoCanon = $donde2; break; }
+        $descartado = true;
+      }
+      $canonTexto = $tipoCanon === null && self::extraerCanon($texto) !== null;
+      $barrioTexto = !$barrio && self::extraerBarrios($texto, $catalogo);
+      $adm = self::extraerAdministracion($texto) !== null;
+      foreach ([&$tot, &$porMes[$m]] as &$c) {
+        $c['tareas']++;
+        if ((int) $r['con_llamada'] === 1) $c['con_llamada_ligada']++;
+        if ($barrio) { $c['barrio_en_campo']++; $c[$conCodigo ? 'barrio_es_del_inmueble_consultado' : 'barrio_pedido_en_campo']++; }
+        elseif ($barrioTexto) $c['barrio_pedido_en_texto']++;
+        if ($tipoCanon === 'tarea') $c['canon_en_tarea']++;
+        elseif ($tipoCanon === 'llamada') $c['canon_en_llamada']++;
+        elseif ($canonTexto) $c['canon_en_texto']++;
+        else $c['canon_sin_dato']++;
+        if ($tipoCanon === null && $descartado) $c['canon_descartado_por_rango']++;
+        if ($adm) $c['administracion_en_texto']++;
+      }
+      unset($c);
+    }
+    ksort($porMes);
+    $mes = [];
+    foreach ($porMes as $m => $c) $mes[] = ['mes' => $m] + $c;
+    return [
+      'totales' => $tot,
+      'por_mes' => $mes,
+      'origen' => 'El panel comercial guarda el barrio y pregunta el presupuesto en Registrar llamada desde el 25/11/2026 (el módulo de llamadas '
+        . 'existe desde el 09/11/2026). Antes, la demanda quedaba en el texto de la solicitud. Si la tarea nace de un inmueble con código, el barrio '
+        . 'guardado es el de ese inmueble (consultado), no el que pide el cliente. canon_en_texto y barrio_pedido_en_texto se extraen en el servidor '
+        . '(no se envían textos) y requieren revisión humana.',
+      'rango_canon' => [self::CANON_MINIMO, self::CANON_MAXIMO],
+    ];
+  }
+
+  // ======================================================================
   //  Utilidades
   // ======================================================================
 
@@ -1565,7 +2194,22 @@ class DemandaArriendo
         'demanda.canon_incluye_administracion', 'demanda.inventario_compatible_al_buscar', 'demanda.precio_minimo_disponible',
         'fecha de cancelación y de reprogramación de una cita', 'evidencia de la visita (solo se sabe si la cita tiene observación)',
         'ticket de destino de un traslado (se deduce: siguiente tarea del mismo contacto)',
+        'hora en que se marcó realizada una visita (se usa la hora programada de la cita: hora inferida)',
       ],
+      'definiciones' => [
+        'respuesta_efectiva' => 'El cliente respondió: mensaje suyo por el enlace de la tarea (historial con id_empleado = cliente) o llamada del registro con resultado contestada. Una visita NO es respuesta.',
+        'contacto_efectivo' => 'Respuesta efectiva o visita realizada (hitos.primer_contacto_efectivo, ultimo_contacto_efectivo).',
+        'intento_humano' => 'Primer mensaje de un funcionario al cliente (no plantilla ni sistema), llamada saliente, cotización enviada o cita agendada.',
+        'cotizacion_enviada' => 'Registro en cotizaciones de inmuebles ligado a la tarea, con su fecha. evidencia directa si tiene documento (PDF o enlace); indirecta si solo hay registro.',
+        'visita_realizada' => 'Cita del calendario ligada a la tarea y marcada realizada. Hora = la programada (inferida). evidencia directa si la cita tiene observación; si no, solo_estado. Cancelada o incumplida no es visita.',
+        'solicitud' => 'La llamada de origen: id_llamada de la tarea o la última llamada ligada hasta ' . self::VENTANA_SOLICITUD_DIAS . ' días antes de crearla. Una llamada más vieja es de una búsqueda anterior o una fecha migrada (relacion = anterior). Sin llamada de origen, la solicitud es la creación de la tarea (inferida) y el tramo de asignación no se mide.',
+        'tipo_hora' => 'real = fecha propia del registro; inferida = fecha de respaldo (cct_created) o programada; desconocida = sin fecha.',
+        'precision' => 'hora, o dia si el registro solo guardó la fecha (00:00:00).',
+        'estado_hito' => 'con_fecha; sin_fecha = el hecho existe pero sin fecha (no cuenta como pendiente ni como cero); sin_evento.',
+        'causa' => 'declarada = motivo_cierre elegido en el panel o campo del estudio (faltante, razon_desistido); inferida = palabras del último mensaje o aplazamiento, requiere revisión; desconocida = sin respaldo.',
+      ],
+      'cambios_1_9_0' => 'hitos.primera_respuesta_efectiva ya no cuenta visitas (antes sí: usar hitos.primer_contacto_efectivo para el valor anterior); '
+        . 'hitos.solicitud ya no toma llamadas de búsquedas anteriores; demanda.barrios ya no trae el barrio del inmueble consultado.',
       'privacidad' => 'Sin teléfonos, correos, documentos, nombres del cliente ni textos de respuestas o notas. contacto.ref es un seudónimo estable.',
       'acceso' => 'Token de servidor (rol gerencia, equipo o consultor) o sesión: una sesión que no es de administrador solo ve sus tareas.',
     ];

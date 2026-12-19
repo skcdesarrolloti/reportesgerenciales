@@ -92,6 +92,31 @@ class MotivosEstudio
   }
 
   /**
+   * De donde sale una categoria de cierreTarea: abierta (no es causa), declarada (la dice el estado comercial),
+   * inferida (palabras del ultimo mensaje al cliente) o desconocida (sin respaldo).
+   */
+  public static function tipoCierreTarea(string $categoria): string
+  {
+    if (in_array($categoria, ['Sigue abierta', 'Postergada (puede retomarse)'], true)) return 'abierta';
+    if (in_array($categoria, ['Se volvió captación', 'Tarea duplicada'], true)) return 'declarada';
+    if ($categoria === 'Cerrada sin motivo registrado') return 'desconocida';
+    return 'inferida';
+  }
+
+  /**
+   * «No se encontró inmueble para su presupuesto» junta dos plantillas: la del presupuesto y la de «no hay
+   * disponibilidad». Dice cuál fue (presupuesto, disponibilidad) o null para las demás categorías.
+   */
+  public static function submotivoCierre(?string $ultimoMensaje): ?string
+  {
+    $t = self::normalizar($ultimoMensaje);
+    if ($t === '') return null;
+    if (preg_match('/presupuest/', $t)) return 'presupuesto';
+    if (preg_match('/no hay disponibilidad/', $t)) return 'disponibilidad';
+    return null;
+  }
+
+  /**
    * Texto del ultimo aplazamiento en el historial de la tarea: lo que va en <b>...</b> despues de
    * «ha aplazado su solicitud, debido a que le falta completar:».
    */

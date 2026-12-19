@@ -1529,9 +1529,31 @@ class ReporteTickets
    *   sin_estudio   no llegaron a estudio: abierta, postergada o, si se cerró, el último mensaje al cliente
    *   sin_aprobado  llegaron a estudio pero ninguno se aprobó: estado del último estudio y su motivo
    *   sin_colocar   estudio aprobado sin contrato entregado: razón del desistimiento, o si sigue abierta
-   * Categorías de MotivosEstudio.
+   * Categorías de MotivosEstudio. Es el agregado de motivosPorTarea.
    */
   private static function motivosEmbudo(mysqli $db, callable $q, string $tickets, string $joins, string $where, string $approvedCond, string $deliveredCond): array
+  {
+    $etapas = ['sin_estudio' => [], 'sin_aprobado' => [], 'sin_colocar' => []];
+    foreach (self::motivosPorTarea($db, $q, $tickets, $joins, $where, $approvedCond, $deliveredCond) as $m) {
+      $etapas[$m['etapa']][] = $m['categoria'];
+    }
+    $out = [];
+    foreach ($etapas as $k => $cats) $out[$k] = MotivosEstudio::contar($cats);
+    return $out;
+  }
+
+  /**
+   * Motivo de cada tarea no colocada (la regla de motivos_embudo, tarea por tarea): [tid => fila].
+   * Fila: etapa, categoria, submotivo, tipo y evidencia (sin textos):
+   *   tipo  declarada    lo dice un campo (estado comercial, faltante o razon_desistido del estudio)
+   *         inferida     sale del texto del último mensaje al cliente o del último aplazamiento antes del rechazo
+   *         desconocida  no hay respaldo
+   *         abierta      la tarea o el estudio siguen en curso: no es una causa
+   *   evidencia  ID de evento del detalle (h:ID historial, est:ID estudio, tk:ID tarea) y campo leído.
+   * Regla del último mensaje (sin cambios, para no mover el agregado): el último registro del historial de la tarea
+   * que no sea «Estado comercial actualizado…»; puede ser una reasignación o un mensaje del cliente.
+   */
+  public static function motivosPorTarea(mysqli $db, callable $q, string $tickets, string $joins, string $where, string $approvedCond, string $deliveredCond): array
   {
     $filas = $q("
       SELECT t._ID AS tid, t.estado AS t_estado, t.estado_comercial AS t_ec,
@@ -1562,59 +1584,78 @@ class ReporteTickets
     $ultimo = [];
     foreach (array_chunk($cerradasSinEstudio, 500) as $lote) {
       $ids = "'" . implode("','", $lote) . "'";
-      $res = $db->query("SELECT h.id_ticket, h.respuesta FROM {$hist} h
+      $res = $db->query("SELECT h._ID, h.id_ticket, h.respuesta FROM {$hist} h
         JOIN (SELECT MAX(_ID) AS id FROM {$hist}
               WHERE id_ticket IN ({$ids}) AND COALESCE(respuesta, '') NOT LIKE 'Estado comercial actualizado%'
               GROUP BY id_ticket) m ON m.id = h._ID");
-      if ($res) while ($h = $res->fetch_assoc()) $ultimo[(int) $h['id_ticket']] = $h['respuesta'];
+      if ($res) while ($h = $res->fetch_assoc()) $ultimo[(int) $h['id_ticket']] = ['id' => (int) $h['_ID'], 'texto' => (string) $h['respuesta']];
     }
     // Último aplazamiento de los estudios rechazados (el rechazo no trae motivo).
     $previo = [];
     if ($rechazados) {
-      $res = $db->query("SELECT id_estudio_aseguradora AS id, respuesta FROM {$hist}
+      $res = $db->query("SELECT _ID, id_estudio_aseguradora AS id, respuesta FROM {$hist}
         WHERE id_estudio_aseguradora IN (" . implode(',', array_unique($rechazados)) . ")
           AND respuesta LIKE '%aplazado su solicitud%' ORDER BY _ID ASC");
       if ($res) while ($h = $res->fetch_assoc()) {
         $txt = MotivosEstudio::textoAplazamientoHistorial($h['respuesta']);
-        if ($txt !== '') $previo[(int) $h['id']] = $txt;
+        if ($txt !== '') $previo[(int) $h['id']] = ['id' => (int) $h['_ID'], 'texto' => $txt];
       }
     }
 
-    $etapas = ['sin_estudio' => [], 'sin_aprobado' => [], 'sin_colocar' => []];
+    $out = [];
     foreach ($tareas as $id => $t) {
       if ($t['col']) continue;
       if (!$t['est']) {
-        $etapas['sin_estudio'][] = MotivosEstudio::cierreTarea($t['estado'], $t['ec'], $ultimo[$id] ?? '');
+        $msg = $ultimo[$id] ?? null;
+        $cat = MotivosEstudio::cierreTarea($t['estado'], $t['ec'], $msg['texto'] ?? '');
+        $tipo = MotivosEstudio::tipoCierreTarea($cat);
+        $deEstado = in_array($cat, ['Se volvió captación', 'Tarea duplicada'], true);
+        $out[$id] = ['etapa' => 'sin_estudio', 'categoria' => $cat,
+          'submotivo' => $cat === 'No se encontró inmueble para su presupuesto' ? MotivosEstudio::submotivoCierre($msg['texto'] ?? '') : null, 'tipo' => $tipo,
+          'evidencia' => $tipo === 'inferida' && $msg ? ['evento' => 'h:' . $msg['id'], 'campo' => 'historial.respuesta (último mensaje)']
+            : ($deEstado || $tipo === 'abierta' ? ['evento' => "tk:{$id}:creada", 'campo' => $tipo === 'abierta' ? 'tickets.estado' : 'tickets.estado_comercial'] : null)];
         continue;
       }
       $aprobados = array_filter($t['est'], function ($e) { return (int) $e['ap'] === 1; });
       if (!$aprobados) {
         ksort($t['est']);
         $e = end($t['est']); // el último estudio de la tarea
+        $eid = (int) $e['eid'];
         $estado = strtolower(trim((string) $e['e_estado']));
-        if (strpos($estado, 'aplaz') === 0) $cat = 'Aplazado: ' . mb_strtolower(MotivosEstudio::aplazamiento($e['faltante']), 'UTF-8');
-        elseif (preg_match('/^(desaprob|rechaz)/', $estado)) {
-          $txt = $previo[(int) $e['eid']] ?? '';
-          $cat = $txt === '' ? 'Rechazado (la aseguradora no da motivo)' : 'Rechazado; antes lo aplazaron: ' . mb_strtolower(MotivosEstudio::aplazamiento($txt), 'UTF-8');
-        } elseif (strpos($estado, 'desist') === 0) $cat = 'Desistido: ' . mb_strtolower(MotivosEstudio::desistimiento($e['razon_desistido']), 'UTF-8');
-        elseif (strpos($estado, 'esper') === 0) $cat = 'Esperando respuesta de la aseguradora';
-        else $cat = 'Estudio sin estado';
-        $etapas['sin_aprobado'][] = $cat;
+        $tipo = 'desconocida';
+        $ev = null;
+        if (strpos($estado, 'aplaz') === 0) {
+          $cat = 'Aplazado: ' . mb_strtolower(MotivosEstudio::aplazamiento($e['faltante']), 'UTF-8');
+          if (trim((string) $e['faltante']) !== '') { $tipo = 'declarada'; $ev = ['evento' => "est:{$eid}:creado", 'campo' => 'estudios_aseguradoras.faltante']; }
+        } elseif (preg_match('/^(desaprob|rechaz)/', $estado)) {
+          $p = $previo[$eid] ?? null;
+          $cat = $p === null ? 'Rechazado (la aseguradora no da motivo)' : 'Rechazado; antes lo aplazaron: ' . mb_strtolower(MotivosEstudio::aplazamiento($p['texto']), 'UTF-8');
+          if ($p !== null) { $tipo = 'inferida'; $ev = ['evento' => 'h:' . $p['id'], 'campo' => 'historial.respuesta (último aplazamiento)']; }
+        } elseif (strpos($estado, 'desist') === 0) {
+          $cat = 'Desistido: ' . mb_strtolower(MotivosEstudio::desistimiento($e['razon_desistido']), 'UTF-8');
+          if (trim((string) $e['razon_desistido']) !== '') { $tipo = 'declarada'; $ev = ['evento' => "est:{$eid}:creado", 'campo' => 'estudios_aseguradoras.razon_desistido']; }
+        } elseif (strpos($estado, 'esper') === 0) {
+          $cat = 'Esperando respuesta de la aseguradora';
+          $tipo = 'abierta';
+          $ev = ['evento' => "est:{$eid}:creado", 'campo' => 'estudios_aseguradoras.estado'];
+        } else $cat = 'Estudio sin estado';
+        $out[$id] = ['etapa' => 'sin_aprobado', 'categoria' => $cat, 'submotivo' => null, 'tipo' => $tipo, 'evidencia' => $ev];
         continue;
       }
       ksort($aprobados);
       $e = end($aprobados);
+      $eid = (int) $e['eid'];
       $razon = trim((string) $e['razon_desistido']);
       $contrato = strtolower(trim((string) $e['e_contrato']));
-      if ($razon !== '') $cat = MotivosEstudio::desistimiento($razon);
-      elseif (strtolower(trim((string) $t['estado'])) !== 'cerrado') $cat = 'Tarea abierta (aún puede entregarse)';
-      elseif (strpos($contrato, 'por entregar') === 0) $cat = 'Por entregar (sigue en trámite)';
-      elseif (strpos($contrato, 'entregado') !== false) $cat = 'Marcado entregado, sin contrato ligado al estudio';
+      $tipo = 'desconocida';
+      $ev = null;
+      if ($razon !== '') { $cat = MotivosEstudio::desistimiento($razon); $tipo = 'declarada'; $ev = ['evento' => "est:{$eid}:creado", 'campo' => 'estudios_aseguradoras.razon_desistido']; }
+      elseif (strtolower(trim((string) $t['estado'])) !== 'cerrado') { $cat = 'Tarea abierta (aún puede entregarse)'; $tipo = 'abierta'; $ev = ['evento' => "tk:{$id}:creada", 'campo' => 'tickets.estado']; }
+      elseif (strpos($contrato, 'por entregar') === 0) { $cat = 'Por entregar (sigue en trámite)'; $tipo = 'abierta'; $ev = ['evento' => "est:{$eid}:creado", 'campo' => 'estudios_aseguradoras.estado_contrato']; }
+      elseif (strpos($contrato, 'entregado') !== false) { $cat = 'Marcado entregado, sin contrato ligado al estudio'; $ev = ['evento' => "est:{$eid}:creado", 'campo' => 'estudios_aseguradoras.estado_contrato']; }
       else $cat = MotivosEstudio::SIN_MOTIVO;
-      $etapas['sin_colocar'][] = $cat;
+      $out[$id] = ['etapa' => 'sin_colocar', 'categoria' => $cat, 'submotivo' => null, 'tipo' => $tipo, 'evidencia' => $ev];
     }
-    $out = [];
-    foreach ($etapas as $k => $cats) $out[$k] = MotivosEstudio::contar($cats);
     return $out;
   }
 

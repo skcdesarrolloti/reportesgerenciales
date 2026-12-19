@@ -180,6 +180,121 @@ ok(DemandaArriendo::causaCierre('Fuera de la zona o del servicio')['subcausa'] =
 ok(DemandaArriendo::causaCierre('El cliente ya encontró inmueble por su cuenta')['causa'] === 'competencia', 'competencia');
 ok(DemandaArriendo::causaCierre('')['causa'] === 'sin_determinar' && DemandaArriendo::causaCierre('Otro')['causa'] === 'sin_determinar', 'sin respaldo: sin determinar');
 
+// ======================================================================
+// Validaciones de calidad (19/12/2026)
+// ======================================================================
+
+// --- 3 y 4. Una visita no es respuesta efectiva; hora real, inferida y desconocida
+$tv = ['_ID' => 800, 'fecha' => (string) $ts('2026-10-01 09:00:00'), 'id_empleado' => '77', 'estado' => 'En proceso', 'estado_comercial' => 'Mostrando', 'id_llamada' => '41'];
+$xv = ['ticket' => $tv] + $vacio;
+$xv['citas'] = [['id' => 401, 'fecha_inicio' => '2026-10-04 15:00:00', 'fecha_fin' => '2026-10-04 16:00:00', 'creado_en' => '2026-10-02 10:00:00',
+  'estado' => 'Si', 'fue_trasladado' => 'No', 'meta_json' => '{"tipo":"cita"}', 'id_empleado' => '77', 'con_observacion' => 0]];
+$xv['llamadas'] = [
+  41 => ['_ID' => 41, 'fecha' => (string) $ts('2026-09-30 17:00:00'), 'medio' => 'Llamada', 'id_empleado' => '77'],
+  12 => ['_ID' => 12, 'fecha' => (string) $ts('2026-03-02 10:00:00'), 'medio' => 'Llamada', 'id_empleado' => '77'],
+  55 => ['_ID' => 55, 'fecha' => (string) $ts('2026-10-10 10:00:00'), 'medio' => 'Llamada', 'id_empleado' => '77'],
+];
+$evv = DemandaArriendo::cronologia($tv, $xv, $ahora);
+$hd = DemandaArriendo::hitosDetalle($evv);
+ok($hd['primera_respuesta_efectiva']['estado'] === 'sin_evento', 'una visita no cuenta como respuesta efectiva');
+ok($hd['primer_contacto_efectivo']['tipo_evento'] === 'visita_realizada', 'la visita sí es contacto efectivo (hito aparte)');
+ok($hd['primera_visita']['tipo_hora'] === 'inferida' && $hd['primera_visita']['evidencia'] === 'solo_estado', 'visita: hora programada (inferida) y evidencia solo_estado');
+ok($hd['solicitud']['evento'] === 'll:41' && $hd['solicitud']['tipo_hora'] === 'real', 'la solicitud es la llamada de origen');
+$rel = array_column(array_map(fn($e) => ['id' => $e['id'], 'r' => $e['detalle']['relacion'] ?? null], array_filter($evv, fn($e) => $e['tipo'] === 'llamada_recibida')), 'r', 'id');
+ok($rel['ll:12'] === 'anterior' && $rel['ll:55'] === 'posterior' && $rel['ll:41'] === 'origen', 'llamada de otra búsqueda = anterior; después = posterior');
+$durV = DemandaArriendo::duracionesTarea(array_map(fn($h) => $h['ts'], $hd), [], true, $ahora, $hd);
+ok($durV['asignacion']['horas'] !== null && $durV['asignacion']['horas'] < 24, 'la asignación se mide desde la llamada de origen, no desde la de marzo');
+ok($durV['visita']['hora_inferida'] === true, 'el tramo de visita queda marcado con hora inferida');
+$relSolo = DemandaArriendo::relacionLlamadas([['_ID' => 9, 'fecha' => (string) $ts('2026-01-05 10:00:00')]], '9', $ts('2026-10-01 09:00:00'));
+ok($relSolo[9] === 'anterior', 'id_llamada de hace meses no es la solicitud (búsqueda anterior o fecha migrada)');
+
+// Sin llamada de origen: solicitud inferida y el tramo de asignación no se mide (no da cero).
+$hdS = DemandaArriendo::hitosDetalle(DemandaArriendo::cronologia($sin, ['ticket' => $sin] + $vacio, $ahora));
+ok($hdS['solicitud']['tipo_hora'] === 'inferida' && $hdS['solicitud']['evidencia'] === 'indirecta', 'solicitud sin llamada: inferida de la creación');
+ok(!isset(DemandaArriendo::duracionesTarea(array_map(fn($h) => $h['ts'], $hdS), [], true, $ahora, $hdS)['asignacion']), 'sin llamada no se mide la asignación');
+
+// Hecho sin fecha: no es pendiente ni cero.
+$xd = ['ticket' => $t] + $vacio;
+$xd['estudios'] = [['tid' => 900, 'eid' => 21, 'e_fecha' => (string) $ts('2026-11-06 10:00:00'), 'e_respuesta' => null, 'e_estado' => 'Aprobado', 'cid' => null, 'entregado' => 0]];
+$hdD = DemandaArriendo::hitosDetalle(DemandaArriendo::cronologia($t, $xd, $ahora));
+ok($hdD['primera_decision']['estado'] === 'sin_fecha' && $hdD['primera_decision']['ts'] === null, 'decisión registrada sin fecha: sin_fecha, fecha null');
+$durD = DemandaArriendo::duracionesTarea(array_map(fn($h) => $h['ts'], $hdD), [], true, $ahora, $hdD);
+ok($durD['decision']['sin_fecha'] === true && $durD['decision']['pendiente'] === false, 'tramo con hecho sin fecha: sin_fecha, no pendiente');
+$estD = DemandaArriendo::estadisticaTramo([['tramos' => $durD]], 'decision', null);
+ok($estD['ocurrio_sin_fecha'] === 1 && $estD['con_dato'] === 0 && $estD['mediana_horas'] === null, 'la estadística separa los casos sin fecha');
+ok(DemandaArriendo::soloFecha($ts('2026-11-06 00:00:00')) && !DemandaArriendo::soloFecha($ts('2026-11-06 10:00:00')), 'precisión de día cuando solo hay fecha');
+
+// Evidencia de cotización.
+ok(DemandaArriendo::evidenciaEvento(['tipo' => 'cotizacion_enviada', 'detalle' => ['evidencia' => 'documento_de_cotizacion']]) === 'directa', 'cotización con documento: directa');
+ok(DemandaArriendo::evidenciaEvento(['tipo' => 'cotizacion_enviada', 'detalle' => ['evidencia' => 'registro']]) === 'indirecta', 'cotización solo registrada: indirecta');
+$cov = DemandaArriendo::coberturaHitos([['hitos' => ['primera_visita' => ['estado' => 'con_fecha', 'tipo_hora' => 'inferida', 'evidencia' => 'solo_estado']]],
+  ['hitos' => ['primera_visita' => ['estado' => 'sin_evento', 'tipo_hora' => null, 'evidencia' => null]]]]);
+ok($cov['primera_visita']['con_fecha'] === 1 && $cov['primera_visita']['sin_evento'] === 1 && $cov['primera_visita']['hora_inferida'] === 1, 'cobertura de hitos por estado y hora');
+
+// --- 2. Causa declarada, inferida y desconocida; regla del agregado
+ok(MotivosEstudio::tipoCierreTarea('No se encontró inmueble para su presupuesto') === 'inferida', 'el motivo del último mensaje es inferido');
+ok(MotivosEstudio::tipoCierreTarea('Cerrada sin motivo registrado') === 'desconocida' && MotivosEstudio::tipoCierreTarea('Sigue abierta') === 'abierta', 'sin motivo = desconocida; abierta no es causa');
+ok(MotivosEstudio::submotivoCierre('Después de ofrecer varios inmuebles y recomendar subir el presupuesto') === 'presupuesto', 'submotivo presupuesto');
+ok(MotivosEstudio::submotivoCierre('Por ahora no hay disponibilidad de inmuebles') === 'disponibilidad', 'submotivo disponibilidad');
+$inf = ['etapa' => 'sin_estudio', 'categoria' => 'No se encontró inmueble para su presupuesto', 'submotivo' => 'presupuesto', 'tipo' => 'inferida',
+  'evidencia' => ['evento' => 'h:77', 'campo' => 'historial.respuesta (último mensaje)']];
+$c1 = DemandaArriendo::causaTarea('', $inf);
+ok($c1['tipo'] === 'inferida' && $c1['causa'] === 'falta_oferta' && $c1['subcausa'] === 'precio' && $c1['evidencia'] === 'h:77', 'causa inferida con etapa, submotivo y evidencia');
+ok($c1['inferida']['requiere_revision'] === true && $c1['declarada'] === null, 'la inferida pide revisión humana');
+$c2 = DemandaArriendo::causaTarea('Sin respuesta del cliente', $inf);
+ok($c2['tipo'] === 'declarada' && $c2['causa'] === 'sin_respuesta' && $c2['inferida']['causa'] === 'falta_oferta', 'la declarada manda y la inferida se conserva para comparar');
+ok(DemandaArriendo::causaTarea(null, ['etapa' => 'sin_estudio', 'categoria' => 'Cerrada sin motivo registrado', 'tipo' => 'desconocida'])['tipo'] === 'desconocida', 'sin respaldo: desconocida');
+ok(DemandaArriendo::causaDeCategoria('Desistido: no hubo acuerdo económico') === ['rechazo_oferta', 'precio'], 'desistimiento del estudio por precio');
+$uni = DemandaArriendo::universos([
+  ['estudios' => 0, 'aprobado' => 0, 'colocada' => 0, 'motivo_embudo' => $inf, 'cerrada' => true, 'causa' => $c1],
+  ['estudios' => 1, 'aprobado' => 0, 'colocada' => 0, 'motivo_embudo' => ['etapa' => 'sin_aprobado', 'categoria' => 'Esperando respuesta de la aseguradora', 'tipo' => 'abierta'], 'cerrada' => false],
+  ['estudios' => 1, 'aprobado' => 1, 'colocada' => 1, 'motivo_embudo' => null, 'cerrada' => true, 'causa' => DemandaArriendo::causaTarea('Negocio realizado', null)],
+]);
+ok($uni['embudo']['motivos_embudo']['sin_estudio']['cuadra'] && $uni['embudo']['motivos_embudo']['sin_aprobado']['cuadra'] && $uni['embudo']['motivos_embudo']['sin_colocar']['cuadra'], 'cada etapa del agregado cuadra con el embudo');
+ok($uni['cierres']['tareas_cerradas'] === 2 && $uni['cierres']['por_tipo'] === ['declarada' => 1, 'inferida' => 1, 'desconocida' => 0], 'los cierres son otro universo, separados por tipo');
+
+// Conciliado por asesor y empresa.
+$fa = [];
+foreach ([['1', 'en_gestion'], ['1', 'entregada'], ['2', 'perdida'], ['', 'en_gestion']] as $i => [$e, $g]) {
+  $fa[] = ['_ID' => 10 + $i, 'id_empleado' => $e, 'grupo' => $g, 'conciliacion' => $g === 'entregada' ? 'coincide' : 'sin_entrega',
+    'cerrada' => $g !== 'en_gestion', 'causa' => $g !== 'en_gestion' ? $c1 : null];
+}
+$conc = DemandaArriendo::conciliarPorAsesor($fa, [], ['1' => 'Ana']);
+ok($conc['cuadra'] === true && $conc['empresa']['tareas'] === 4 && count($conc['asesores']) === 3, 'asesores (y sin asignar) suman la empresa');
+ok($conc['asesores'][0]['nombre'] === 'Ana' && $conc['empresa']['causas']['inferida'] === 2, 'conciliado con nombres y causas');
+
+// --- 1. Demanda: pedido frente a consultado y ofrecido; tope frente a cotizado; extracción del texto
+ok(DemandaArriendo::extraerCanon('Cliente con presupuesto de $1.500.000 para apto') === ['valor' => 1500000, 'confianza' => 'media'], 'canon con palabra clave');
+ok(DemandaArriendo::extraerCanon('Busca algo hasta 2,5 millones') === ['valor' => 2500000, 'confianza' => 'media'], 'canon en millones');
+ok(DemandaArriendo::extraerCanon('Llamar al 3001234567 en la tarde') === null, 'un teléfono no es canon');
+ok(DemandaArriendo::extraerCanon('Paga $ 1.800.000 más administración')['confianza'] === 'media', 'pagar + monto');
+ok(DemandaArriendo::extraerCanon('Apto de 3 alcobas, $ 900.000')['confianza'] === 'baja', 'monto suelto: confianza baja');
+ok(DemandaArriendo::extraerAdministracion('1.500.000 con administración incluida')['valor'] === true, 'administración incluida');
+ok(DemandaArriendo::extraerAdministracion('2 millones más administración')['valor'] === false, 'administración aparte');
+ok(DemandaArriendo::extraerAdministracion('busca apartamento') === null, 'sin mención: null');
+$cat = ['Manga', 'Crespo', 'Centro', 'El Bosque'];
+$bx = DemandaArriendo::extraerBarrios('Busca en el barrio Manga o cerca de Crespo, no centro', $cat);
+ok(in_array('Manga', array_column($bx, 'valor'), true) && in_array('Crespo', array_column($bx, 'valor'), true), 'barrios del catálogo en el texto');
+$conf = array_column($bx, 'confianza', 'valor');
+ok($conf['Manga'] === 'media' && $conf['Centro'] === 'baja', 'nombre genérico: confianza baja');
+$tq = ['_ID' => 950, 'barrio' => 'Bocagrande', 'id_inmueble' => '70001', 'presupuesto' => '45', 'precio' => '',
+  '_texto_descripcion' => 'Cliente busca en el sector Manga, presupuesto hasta 2 millones con administración incluida. Tel 3001234567', '_texto_asunto' => ''];
+$evq = [['id' => 'cot:1', 'tipo' => 'cotizacion_enviada', 'ts' => 1, 'detalle' => ['inmuebles' => ['70002', '70003']]]];
+$inmq = ['70002' => ['barrio' => 'Crespo', 'precio_arriendo' => '1.900.000', 'precio_admin' => '250000'], '70003' => ['barrio' => 'Manga', 'precio_arriendo' => '2200000', 'precio_admin' => '']];
+$dq = DemandaArriendo::demanda($tq, ['_ID' => 41, 'presupuesto' => '2000000', 'fecha' => (string) $ts('2026-10-01 09:00:00')], $evq, $inmq, $cat, $ts('2026-10-01 10:00:00'));
+ok($dq['barrios'] === [] && $dq['barrio_inmueble_consultado'] === 'Bocagrande' && $dq['inmueble_consultado'] === '70001', 'el barrio del inmueble consultado no es barrio pedido');
+ok($dq['barrios_ofrecidos'] === ['Crespo', 'Manga'], 'barrios ofrecidos = los de los inmuebles cotizados');
+ok($dq['canon_tope'] === 2000000 && $dq['canon_tope_fuente'] === 'llamadas.presupuesto', 'tope del cliente desde la llamada si el de la tarea no sirve');
+ok($dq['canon_cotizado']['minimo'] === 1900000 && $dq['canon_cotizado']['maximo'] === 2200000 && $dq['canon_cotizado']['administracion_minima'] === 250000, 'canon cotizado aparte del tope');
+ok($dq['canon_incluye_administracion'] === null, 'administración declarada: null (solo extraída)');
+$campos = array_column($dq['extraidos_de_texto'], 'valor', 'campo');
+ok(($campos['canon_tope'] ?? null) === 2000000 && ($campos['canon_incluye_administracion'] ?? null) === true && ($campos['barrio_pedido'] ?? null) === 'Manga', 'extraídos: canon, administración y barrio pedido');
+$ex = $dq['extraidos_de_texto'][0];
+ok($ex['fuente'] === 'tickets.descripcion' && $ex['evento'] === 'tk:950:creada' && $ex['requiere_revision'] === true && $ex['fecha'] !== null, 'cada extraído con fuente, fecha, evento y revisión humana');
+ok(strpos(json_encode($dq, JSON_UNESCAPED_UNICODE), '3001234567') === false && strpos(json_encode($dq, JSON_UNESCAPED_UNICODE), 'Cliente busca') === false, 'no se devuelve el texto ni el teléfono');
+$dd = DemandaArriendo::demanda(['_ID' => 951, 'presupuesto' => '45'], null, [], [], [], null);
+ok($dd['canon_tope'] === null && $dd['canon_tope_descartado']['valor'] === 45, 'un presupuesto fuera de rango se descarta y se informa');
+
 // --- Acceso por rol
 ok(DemandaArriendo::validarAlcance('anonimo', '', [], null)['http'] === 401, 'sin token ni sesión: 401');
 ok(DemandaArriendo::validarAlcance('token', 'consultor', [], null)['http'] === 400, 'consultor sin id_empleado: 400');
