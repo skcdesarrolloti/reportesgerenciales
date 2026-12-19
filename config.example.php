@@ -57,7 +57,7 @@ define('REPORTES_ACCESO_ADMINS', '');
 // Demanda de arriendo (DemandaArriendo.php: reportes/tickets/conversion/detalle, /eventos, /tiempos). Todo opcional.
 // Enlace a la tarea en el panel comercial ({id} = _ID de la tarea), el mismo de StaffTaskLink::openUrl del panel.
 // Pide la sesión del panel. Sin él, enlace_historial sale null.
-// define('REPORTES_URL_TAREA_COMERCIAL', 'https://sucasainmobiliaria.com.co/control-servicios-comerciales/public/index.php?tab=abiertos&ticket_id={id}&abrir_tarea={id}');
+// define('REPORTES_URL_TAREA_COMERCIAL', 'https://sucasainmobiliaria.com.co/dashboard-comercial/public/index.php?tab=abiertos&ticket_id={id}&abrir_tarea={id}');
 // Clave del seudónimo del contacto (16+ caracteres). Sin ella se deriva de la base; si cambia, cambian todos los seudónimos.
 // define('REPORTES_SEUDONIMO_CLAVE', '');
 // Plazo en días hábiles por tramo, en JSON (sin él solo primer_intento tiene límite, el de Vencimientos de Arriendo).
