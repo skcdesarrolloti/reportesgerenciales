@@ -115,6 +115,15 @@ class AccesoReportes
     return trim((string) param('sesion', ''));
   }
 
+  /** Perfil y permisos de quien hace el pedido con una sesión firmada, o null (sin sesión, vencida o sin firma activa). */
+  public static function perfilDelPedido()
+  {
+    $secreto = AccesoFirma::secreto();
+    if ($secreto === '') return null;
+    $datos = AccesoFirma::verificar(self::sesionDelPedido(), 'sesion', $secreto);
+    return $datos ? self::perfil(db(), $datos['id']) : null;
+  }
+
   /** Modo de la API (ApiClaves.php): el frontend envía la sesión también en las consultas si es «exigir». */
   protected static function modoApi()
   {

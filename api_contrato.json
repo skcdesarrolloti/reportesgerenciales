@@ -1,8 +1,23 @@
 {
-    "version": "1.7.0",
+    "version": "1.8.0",
     "fecha": "2026-12-19",
-    "huella": "3c509eb92043",
+    "huella": "ef717e1dc83c",
     "historial": [
+        {
+            "version": "1.8.0",
+            "fecha": "2026-12-19",
+            "huella": "ef717e1dc83c",
+            "resumen": "Detalle de búsquedas de arriendo: reportes/tickets/conversion/detalle (una fila por tarea, paginada), /eventos (cronología) y /tiempos (mediana y p90 por tramo); siempre con token o sesión",
+            "detalle": {
+                "agregadas": [
+                    "reportes/tickets/conversion/detalle",
+                    "reportes/tickets/conversion/eventos",
+                    "reportes/tickets/conversion/tiempos"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.7.0",
             "fecha": "2026-12-19",
@@ -1835,6 +1850,83 @@
                 "month_from",
                 "month_to",
                 "sin_cache",
+                "year"
+            ]
+        },
+        "reportes/tickets/conversion/detalle": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "conciliacion",
+                "cursor",
+                "desde",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "grupo",
+                "hasta",
+                "id_empleado",
+                "id_ticket",
+                "limit",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "rol",
+                "tema",
+                "year"
+            ]
+        },
+        "reportes/tickets/conversion/eventos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "conciliacion",
+                "cursor",
+                "desde",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "grupo",
+                "hasta",
+                "id_empleado",
+                "id_ticket",
+                "incluir_llamadas_sin_tarea",
+                "limit",
+                "limite_llamadas",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "rol",
+                "tema",
+                "year"
+            ]
+        },
+        "reportes/tickets/conversion/tiempos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "conciliacion",
+                "cursor",
+                "desde",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "grupo",
+                "hasta",
+                "id_empleado",
+                "id_ticket",
+                "limit",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "rol",
+                "tema",
                 "year"
             ]
         },

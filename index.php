@@ -51,6 +51,7 @@ require_once __DIR__ . '/ReporteReparacion.php';
 require_once __DIR__ . '/ReporteRetencion.php';
 require_once __DIR__ . '/ReporteCobro.php';
 require_once __DIR__ . '/ReporteCitas.php';
+require_once __DIR__ . '/DemandaArriendo.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
 require_once __DIR__ . '/ReporteClubPPH.php';
@@ -475,6 +476,20 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     RespuestaCache::servir($route);
     ReporteTickets::conversion();
+    break;
+  // Recorrido de cada búsqueda de arriendo (DemandaArriendo.php): siempre pide token o sesión y no usa caché
+  // (la respuesta depende de quién consulta).
+  case 'reportes/tickets/conversion/detalle':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DemandaArriendo::detalle();
+    break;
+  case 'reportes/tickets/conversion/eventos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DemandaArriendo::eventos();
+    break;
+  case 'reportes/tickets/conversion/tiempos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DemandaArriendo::tiempos();
     break;
   case 'reportes/seguimiento-tickets':
     if ($method !== 'GET') method_not_allowed('GET');

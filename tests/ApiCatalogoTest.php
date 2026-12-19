@@ -127,6 +127,14 @@ foreach (ApiCatalogo::CONSUMIDORES_CARPETA as $sistema => $carpeta) {
   foreach ($usadas as $r) ok(isset($rutas[$r]), "{$sistema} usa {$r} y existe");
 }
 
+// --- Rutas confirmadas para un consumidor que todavía no las llama
+foreach (ApiCatalogo::CONSUMIDORES_PREVISTOS as $sistema => $lista) {
+  foreach ($lista as $r) {
+    ok(isset($rutas[$r]) && in_array('GET', $rutas[$r]['metodos'], true), "{$sistema} tiene confirmada GET {$r}");
+    ok(empty($rutas[$r]['escribe']), "{$r} (prevista para {$sistema}) es de solo lectura");
+  }
+}
+
 // --- Rutas que llama el frontend
 $frontend = __DIR__ . '/../../frontend/src';
 if (is_dir($frontend)) {

@@ -43,6 +43,8 @@ class ApiCatalogo
       'funcionarios/others-apps/login', 'ejecucion/mensual', 'reportes/estudios-aseguradoras',
       'reportes/contratos/desocupaciones', 'reportes/captaciones', 'reportes/tickets/conversion',
       'reportes/colocaciones/indicadores', 'reportes/financiero',
+      // Inteligencia de demanda (RentalDemand, Seguimiento de los objetivos estratégicos).
+      'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [
@@ -53,6 +55,16 @@ class ApiCatalogo
     'panel inmobiliario' => [
       'presupuestos/list', 'ejecucion/funcionario-mensual', 'ejecucion/snapshot-mes', 'historial',
       'compensacion/revisiones-stats',
+    ],
+  ];
+
+  // Rutas confirmadas para un consumidor que todavía no las llama (el traslado de la inteligencia de demanda al panel
+  // comercial). La prueba exige que existan y acepten GET; cuando el panel las llame, pasan a CONSUMIDORES.
+  const CONSUMIDORES_PREVISTOS = [
+    'panel comercial' => [
+      'reportes/tickets/conversion', 'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
+      'ejecucion/mensual', 'reportes/colocaciones/indicadores',
+      'reportes/tickets/conversion/detalle', 'reportes/tickets/conversion/eventos', 'reportes/tickets/conversion/tiempos',
     ],
   ];
 
@@ -427,6 +439,7 @@ class ApiCatalogo
         'autenticacion' => self::textoAutenticacion(),
       ],
       'consumidores' => self::CONSUMIDORES,
+      'consumidores_previstos' => self::CONSUMIDORES_PREVISTOS,
       'cartera' => class_exists('CarteraApi') ? CarteraApi::documentacion() : null,
       'historial' => $registrado['historial'] ?? [],
       'rutas' => $salida,

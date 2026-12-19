@@ -1094,6 +1094,67 @@ class ReporteTickets
     json($resp);
   }
 
+  /**
+   * Vínculos de una tarea (alias t) con su estudio (alias e) y su contrato (alias c), y las condiciones de estudio
+   * aprobado y de contrato entregado. Los usan reportes/tickets/conversion y su detalle (DemandaArriendo): mismas
+   * reglas, mismos números.
+   * Tarea -> estudio por tres vínculos (el estudio apunta a la tarea, la tarea apunta al estudio, o el mismo número de
+   * solicitud). UNION quita los pares repetidos y los conteos son por COUNT(DISTINCT t._ID), así que una tarea con el
+   * mismo estudio por dos vínculos (o con varios estudios) cuenta una vez.
+   * @return array{pares:array<int,string>, join_estudio:string, join_contrato:string, aprobado:string, entregado:string}
+   */
+  public static function vinculosArriendo(mysqli $db): array
+  {
+    $tickets = DB_PREFIX . 'jet_cct_tickets';
+    $estudios = DB_PREFIX . 'jet_cct_estudios_aseguradoras';
+    $contratos = DB_PREFIX . 'jet_cct_contratos_arrendamiento';
+    $paresEstudio = [
+      "SELECT CAST(TRIM(e0.id_ticket) AS CHAR) AS tid, e0._ID AS eid FROM " . $estudios . " e0
+        WHERE NULLIF(TRIM(COALESCE(e0.id_ticket, '')), '') IS NOT NULL",
+    ];
+    if (self::hasColumn($db, $tickets, 'id_estudio_aseguradora')) {
+      $paresEstudio[] = "SELECT CAST(t0._ID AS CHAR) AS tid, e0._ID AS eid FROM " . $tickets . " t0
+        JOIN " . $estudios . " e0 ON BINARY TRIM(t0.id_estudio_aseguradora) = BINARY CAST(e0._ID AS CHAR)
+        WHERE NULLIF(TRIM(COALESCE(t0.id_estudio_aseguradora, '')), '') IS NOT NULL";
+    }
+    if (self::hasColumn($db, $tickets, 'numero_solicitud') && self::hasColumn($db, $estudios, 'num_solicitud')) {
+      $paresEstudio[] = "SELECT CAST(t0._ID AS CHAR) AS tid, e0._ID AS eid FROM " . $tickets . " t0
+        JOIN " . $estudios . " e0 ON BINARY TRIM(t0.numero_solicitud) = BINARY TRIM(e0.num_solicitud)
+        WHERE NULLIF(TRIM(COALESCE(t0.numero_solicitud, '')), '') IS NOT NULL
+          AND NULLIF(TRIM(COALESCE(e0.num_solicitud, '')), '') IS NOT NULL
+          AND TRIM(t0.numero_solicitud) NOT IN ('0', 'N/A', 'NA', '-')";
+    }
+    return [
+      'pares' => $paresEstudio,
+      'join_estudio' => "
+      LEFT JOIN (" . implode(' UNION ', $paresEstudio) . ") te
+        ON BINARY te.tid = BINARY CAST(t._ID AS CHAR)
+      LEFT JOIN " . $estudios . " e
+        ON e._ID = te.eid
+    ",
+      'join_contrato' => "
+      LEFT JOIN " . $contratos . " c
+        ON NULLIF(TRIM(COALESCE(e.id_contrato_mandato_arrendamiento, '')), '') IS NOT NULL
+       AND BINARY TRIM(e.id_contrato_mandato_arrendamiento) = BINARY CAST(c._ID AS CHAR)
+    ",
+      'aprobado' => "(e._ID IS NOT NULL AND LOWER(TRIM(COALESCE(e.estado, ''))) LIKE 'aprob%')",
+      'entregado' => "(
+      c._ID IS NOT NULL
+      AND (
+        (c.fecha_entrega IS NOT NULL AND c.fecha_entrega > 0)
+        OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%vigente%'
+        OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%entregado%'
+      )
+    )",
+    ];
+  }
+
+  /** Expresión SQL de fecha (unix en segundos o milisegundos, o datetime) para otras clases. */
+  public static function fechaSql(string $col): string
+  {
+    return self::buildDateExprSql($col);
+  }
+
   private static function conversionComercialV2()
   {
     $db = db();
@@ -1165,36 +1226,11 @@ class ReporteTickets
       : '';
     $themeCond .= $empCond;
 
-    // Tarea -> estudio por tres vínculos (el estudio apunta a la tarea, la tarea apunta al estudio,
-    // o el mismo número de solicitud). UNION quita los pares repetidos y los conteos son por
-    // COUNT(DISTINCT t._ID), así que una tarea con el mismo estudio por dos vínculos cuenta una vez.
-    $paresEstudio = [
-      "SELECT CAST(TRIM(e0.id_ticket) AS CHAR) AS tid, e0._ID AS eid FROM " . $estudios . " e0
-        WHERE NULLIF(TRIM(COALESCE(e0.id_ticket, '')), '') IS NOT NULL",
-    ];
-    if (self::hasColumn($db, $tickets, 'id_estudio_aseguradora')) {
-      $paresEstudio[] = "SELECT CAST(t0._ID AS CHAR) AS tid, e0._ID AS eid FROM " . $tickets . " t0
-        JOIN " . $estudios . " e0 ON BINARY TRIM(t0.id_estudio_aseguradora) = BINARY CAST(e0._ID AS CHAR)
-        WHERE NULLIF(TRIM(COALESCE(t0.id_estudio_aseguradora, '')), '') IS NOT NULL";
-    }
-    if (self::hasColumn($db, $tickets, 'numero_solicitud') && self::hasColumn($db, $estudios, 'num_solicitud')) {
-      $paresEstudio[] = "SELECT CAST(t0._ID AS CHAR) AS tid, e0._ID AS eid FROM " . $tickets . " t0
-        JOIN " . $estudios . " e0 ON BINARY TRIM(t0.numero_solicitud) = BINARY TRIM(e0.num_solicitud)
-        WHERE NULLIF(TRIM(COALESCE(t0.numero_solicitud, '')), '') IS NOT NULL
-          AND NULLIF(TRIM(COALESCE(e0.num_solicitud, '')), '') IS NOT NULL
-          AND TRIM(t0.numero_solicitud) NOT IN ('0', 'N/A', 'NA', '-')";
-    }
-    $joinStudy = "
-      LEFT JOIN (" . implode(' UNION ', $paresEstudio) . ") te
-        ON BINARY te.tid = BINARY CAST(t._ID AS CHAR)
-      LEFT JOIN " . $estudios . " e
-        ON e._ID = te.eid
-    ";
-    $joinContract = "
-      LEFT JOIN " . $contratos . " c
-        ON NULLIF(TRIM(COALESCE(e.id_contrato_mandato_arrendamiento, '')), '') IS NOT NULL
-       AND BINARY TRIM(e.id_contrato_mandato_arrendamiento) = BINARY CAST(c._ID AS CHAR)
-    ";
+    // Vínculos tarea -> estudio -> contrato (los mismos del detalle, DemandaArriendo).
+    $vinculos = self::vinculosArriendo($db);
+    $paresEstudio = $vinculos['pares'];
+    $joinStudy = $vinculos['join_estudio'];
+    $joinContract = $vinculos['join_contrato'];
     $joinClosure = "
       LEFT JOIN " . $cierres . " z
         ON NULLIF(TRIM(COALESCE(z.id_ticket, '')), '') IS NOT NULL
@@ -1213,16 +1249,9 @@ class ReporteTickets
     $outcomeCond = 'z._ID IS NOT NULL';
     $closureRealizedCond = "UPPER(TRIM(COALESCE(z.estado, ''))) = 'REALIZADA'";
     $closureApprovedCond = "UPPER(TRIM(COALESCE(z.estado, ''))) = 'APROBADA'";
-    $deliveredCond = "(
-      c._ID IS NOT NULL
-      AND (
-        (c.fecha_entrega IS NOT NULL AND c.fecha_entrega > 0)
-        OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%vigente%'
-        OR LOWER(TRIM(COALESCE(c.estado, ''))) LIKE '%entregado%'
-      )
-    )";
+    $deliveredCond = $vinculos['entregado'];
     // Estudio aprobado por la aseguradora y, de esas tareas, las colocadas (contrato entregado o vigente).
-    $approvedCond = "(e._ID IS NOT NULL AND LOWER(TRIM(COALESCE(e.estado, ''))) LIKE 'aprob%')";
+    $approvedCond = $vinculos['aprobado'];
     $ticketState = "LOWER(TRIM(COALESCE(t.estado, '')))";
     $enProcesoCond = $ticketState . " IN ('en proceso', 'proceso')";
     $ticketClosedCond = $ticketState . " = 'cerrado'";
