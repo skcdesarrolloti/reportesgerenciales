@@ -28,6 +28,9 @@ check('siniestro notificado', 'siniestro', ReporteCobro::etapaDeEvento('siniestr
 check('carta prejurídica', 'prejuridico', ReporteCobro::etapaDeEvento('letter_sent_prejuridico', ''));
 check('cambio de etapa por nota', 'prejuridico', ReporteCobro::etapaDeEvento('stage_changed', 'Estado actualizado a prejuridico'));
 check('vuelta a normal', '', ReporteCobro::etapaDeEvento('stage_changed', 'Estado actualizado a normal'));
+check('hoy: normal en el auxiliar pero con aviso a la aseguradora', 'siniestro', ReporteCobro::etapaHoy('normal', 'siniestro'));
+check('hoy: prejurídico del auxiliar', 'prejuridico', ReporteCobro::etapaHoy('prejuridico', ''));
+check('hoy: sin escalar', 'normal', ReporteCobro::etapaHoy('normal', ''));
 
 // Deuda pagada con un abono antes
 $e = ReporteCobro::episodios([

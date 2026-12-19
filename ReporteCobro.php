@@ -50,6 +50,45 @@ class ReporteCobro
     return implode(', ', array_map(fn ($c) => isset($hay[$c]) ? "{$alias}.`{$c}`" : "NULL AS `{$c}`", $columnas));
   }
 
+  /**
+   * Usuarios de WordPress (autores de gestiones sin id_empleado) → [ [usuario => id_empleado], [usuario => nombre] ].
+   * Primero por una columna de usuario en funcionarios; si no, por el nombre del usuario igual al del funcionario.
+   */
+  private static function resolverAutores(mysqli $db, array $usuarios): array
+  {
+    $aEmp = [];
+    $nombres = [];
+    $usuarios = array_values(array_filter(array_map('intval', $usuarios)));
+    if (!$usuarios) return [$aEmp, $nombres];
+    $lista = implode(',', $usuarios);
+    $func = DB_PREFIX . 'jet_cct_funcionarios';
+    $hayFunc = self::existe($db, $func);
+    $colsFunc = $hayFunc ? self::columnas($db, $func) : [];
+    foreach (['id_usuario', 'user_id', 'wp_user_id', '_ID'] as $col) {
+      if (!isset($colsFunc[$col])) continue;
+      foreach (self::filas($db, "SELECT CAST(`{$col}` AS UNSIGNED) AS u, TRIM(id_empleado) AS id FROM `{$func}` WHERE CAST(`{$col}` AS UNSIGNED) IN ({$lista}) AND TRIM(COALESCE(id_empleado, '')) <> ''") as $f) {
+        if (!isset($aEmp[(string) $f['u']])) $aEmp[(string) $f['u']] = (string) $f['id'];
+      }
+    }
+    $users = DB_PREFIX . 'users';
+    if (self::existe($db, $users)) {
+      foreach (self::filas($db, "SELECT ID, display_name FROM `{$users}` WHERE ID IN ({$lista})") as $u) {
+        $nombres[(string) $u['ID']] = trim((string) $u['display_name']);
+      }
+    }
+    $faltan = array_diff_key($nombres, $aEmp);
+    if ($faltan && $hayFunc) {
+      $porNombre = [];
+      foreach (self::filas($db, "SELECT TRIM(id_empleado) AS id, nombre FROM `{$func}` WHERE TRIM(COALESCE(id_empleado, '')) <> ''") as $f) {
+        $porNombre[self::clave($f['nombre'])] = (string) $f['id'];
+      }
+      foreach ($faltan as $u => $n) {
+        if (isset($porNombre[self::clave($n)])) $aEmp[$u] = $porNombre[self::clave($n)];
+      }
+    }
+    return [$aEmp, $nombres];
+  }
+
   public static function clave(?string $t): string
   {
     $t = mb_strtolower(trim((string) $t), 'UTF-8');
@@ -82,6 +121,16 @@ class ReporteCobro
   private static function mayorEtapa(string $a, string $b): string
   {
     return (self::ORDEN_ETAPA[$b] ?? 0) > (self::ORDEN_ETAPA[$a] ?? 0) ? $b : $a;
+  }
+
+  /**
+   * Etapa de un deudor hoy: la del auxiliar o la de su deuda abierta, la mayor.
+   * En el panel la etapa casi nunca se cambia; el aviso a la aseguradora o la carta prejurídica también escalan.
+   */
+  public static function etapaHoy(string $etapaCartera, string $escDeuda): string
+  {
+    $cartera = in_array($etapaCartera, ['prejuridico', 'siniestro'], true) ? $etapaCartera : '';
+    return self::mayorEtapa($cartera, $escDeuda) ?: 'normal';
   }
 
   /** Etapa a la que escala un evento ('' si no escala). */
@@ -217,6 +266,7 @@ class ReporteCobro
     $gestionesAnio = [];
     $porContrato = [];
     $nG = 0;
+    $autores = [];
     if (self::existe($db, $tG)) {
       $hay = self::columnas($db, $tG);
       $fechaSql = $ym($desde)->format('Y-m-d H:i:s');
@@ -232,8 +282,12 @@ class ReporteCobro
           if ($ts === null || $ts < $desde) continue;
           $nG++;
           $emp = trim((string) ($g['id_empleado'] ?? ''));
-          if ($emp === '' || $emp === '0') $emp = trim((string) ($g['cct_author_id'] ?? ''));
-          if ($emp === '0') $emp = '';
+          if ($emp === '' || $emp === '0') {
+            // Sin id_empleado: el autor es un usuario de WordPress, no un id de empleado.
+            $autor = trim((string) ($g['cct_author_id'] ?? ''));
+            $emp = $autor !== '' && $autor !== '0' ? 'u:' . $autor : '';
+            if ($emp !== '') $autores[$autor] = true;
+          }
           $con = (int) preg_replace('/\D+/', '', (string) ($g['id_contrato'] ?? ''));
           $rec = self::esRecordatorio($g['observacion'] ?? '');
           if ($ts >= $inicioAnio && $ts < $finAnio) {
@@ -244,6 +298,18 @@ class ReporteCobro
         }
         $res->free();
       }
+    }
+    // Autores de WordPress → su id de empleado (o su nombre, si no está en funcionarios).
+    $nombreAutor = [];
+    if ($autores) {
+      [$aEmp, $nombreAutor] = self::resolverAutores($db, array_keys($autores));
+      $mapa = function ($e) use ($aEmp) {
+        return strncmp($e, 'u:', 2) === 0 && isset($aEmp[substr($e, 2)]) ? $aEmp[substr($e, 2)] : $e;
+      };
+      foreach ($gestionesAnio as &$g) $g[1] = $mapa($g[1]);
+      unset($g);
+      foreach ($porContrato as &$lista) foreach ($lista as &$x) $x[1] = $mapa($x[1]);
+      unset($lista, $x);
     }
     foreach ($porContrato as &$lista) usort($lista, fn ($a, $b) => $a[0] <=> $b[0]);
     unset($lista);
@@ -275,7 +341,7 @@ class ReporteCobro
     $abiertoPor = [];
     foreach ($episodios as $ep) if ($ep['fin'] === null) $abiertoPor[$ep['pid']] = $ep;
     $hoy = ['total' => 0, 'saldo' => 0, 'normal' => 0, 'prejuridico' => 0, 'siniestro' => 0, 'saldo_prejuridico' => 0, 'saldo_siniestro' => 0,
-      'sin_gestion' => 0, 'sin_gestion_30' => 0, 'mas_90' => 0, 'sin_cruce' => 0, 'saldo_sin_cruce' => 0, 'por_funcionario' => [], 'mayores' => []];
+      'sin_gestion' => 0, 'sin_gestion_30' => 0, 'mas_90' => 0, 'heredadas' => 0, 'sin_cruce' => 0, 'saldo_sin_cruce' => 0, 'por_funcionario' => [], 'mayores' => []];
     $lista = [];
     foreach ($cuentas as $pid => $c) {
       if ((int) $c['is_current'] !== 1) continue;
@@ -288,8 +354,8 @@ class ReporteCobro
         continue;
       }
       if ((string) $c['status'] !== 'deuda' || (int) $c['contract_id'] <= 0) continue;
-      $etapa = in_array($c['collection_stage'], ['prejuridico', 'siniestro'], true) ? (string) $c['collection_stage'] : 'normal';
       $ep = $abiertoPor[$pid] ?? null;
+      $etapa = self::etapaHoy((string) ($c['collection_stage'] ?? ''), (string) ($ep['esc'] ?? ''));
       $d0 = $ep['d0'] ?? null;
       $gs = $porContrato[(int) $c['contract_id']] ?? [];
       $ult = $gs ? $gs[count($gs) - 1] : null;
@@ -303,12 +369,13 @@ class ReporteCobro
       if (!$gDesde) $hoy['sin_gestion']++;
       if ($sinG === null || $sinG > 30) $hoy['sin_gestion_30']++;
       if ($dias !== null && $dias > 90) $hoy['mas_90']++;
+      if (!empty($ep['h'])) $hoy['heredadas']++;
       $emp = $ult[1] ?? '';
       if (!isset($hoy['por_funcionario'][$emp])) $hoy['por_funcionario'][$emp] = ['id' => $emp, 'total' => 0, 'saldo' => 0, 'sin_gestion_30' => 0];
       $hoy['por_funcionario'][$emp]['total']++;
       $hoy['por_funcionario'][$emp]['saldo'] += round($saldo);
       if ($sinG === null || $sinG > 30) $hoy['por_funcionario'][$emp]['sin_gestion_30']++;
-      $lista[] = ['contrato' => trim((string) ($c['contract_number'] ?? '')), 'inmueble' => trim((string) ($c['property_code'] ?? '')), 'saldo' => round($saldo), 'etapa' => $etapa, 'dias' => $dias, 'sin_gestion' => $sinG, 'emp' => $emp];
+      $lista[] = ['contrato' => trim((string) ($c['contract_number'] ?? '')), 'inmueble' => trim((string) ($c['property_code'] ?? '')), 'saldo' => round($saldo), 'etapa' => $etapa, 'dias' => $dias, 'h' => !empty($ep['h']), 'sin_gestion' => $sinG, 'emp' => $emp];
     }
     usort($lista, fn ($a, $b) => $b['saldo'] <=> $a['saldo']);
     $hoy['mayores'] = array_slice($lista, 0, 30);
@@ -326,6 +393,11 @@ class ReporteCobro
       $enLista = implode(',', array_map(fn ($i) => "'" . $db->real_escape_string((string) $i) . "'", array_keys($ids)));
       foreach (self::filas($db, "SELECT TRIM(id_empleado) AS id, MAX(nombre) AS nombre FROM `{$func}` WHERE TRIM(id_empleado) IN ({$enLista}) GROUP BY TRIM(id_empleado)") as $f) {
         $funcionarios[] = ['id' => (string) $f['id'], 'nombre' => trim((string) $f['nombre'])];
+      }
+      foreach ($ids as $i => $_) {
+        if (strncmp((string) $i, 'u:', 2) === 0 && isset($nombreAutor[substr((string) $i, 2)])) {
+          $funcionarios[] = ['id' => (string) $i, 'nombre' => $nombreAutor[substr((string) $i, 2)]];
+        }
       }
     }
 
