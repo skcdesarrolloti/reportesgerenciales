@@ -1,8 +1,21 @@
 {
-    "version": "1.6.0",
+    "version": "1.7.0",
     "fecha": "2026-12-19",
-    "huella": "b4ec8945de39",
+    "huella": "3c509eb92043",
     "historial": [
+        {
+            "version": "1.7.0",
+            "fecha": "2026-12-19",
+            "huella": "3c509eb92043",
+            "resumen": "Nueva ruta reportes/citas: citas con cliente y citas de caso del calendario",
+            "detalle": {
+                "agregadas": [
+                    "reportes/citas"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.6.0",
             "fecha": "2026-12-19",
@@ -1399,6 +1412,14 @@
             "parametros": []
         },
         "reportes/casos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
+        "reportes/citas": {
             "metodos": [
                 "GET"
             ],

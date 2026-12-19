@@ -520,6 +520,11 @@ return [
     'parametros' => [],
     'respuesta' => 'success, year, version, cartera, importaciones (total, primera, ultima, corte_ultima, del_anio), gestiones ([mes, funcionario, contrato, tipo, recordatorio]), deudas (id, m, emp, saldo, max, rec, hoy, pagada, esc, ng, dg, dp, de, h), hoy (total, saldo, normal, prejuridico, siniestro: la mayor entre la etapa del auxiliar y la escalada de la deuda abierta; sin_gestion, sin_gestion_30, mas_90, heredadas, sin_cruce, por_funcionario, mayores con h = ya debía en la primera importación), funcionarios (id, nombre; «u:N» = usuario de WordPress sin ficha de funcionario), diagnostico',
   ],
+  'reportes/citas' => [
+    'descripcion' => 'Citas con cliente (tareas comerciales) y citas de caso (casos del panel inmobiliario) del año, por la fecha de la cita, del calendario compartido (calendario_actividades): solo eventos ligados a un caso o tarea que quedaron en su historial o que el panel comercial marcó como cita. Estado realizada, pendiente o cancelada; atrasada = pendiente con el fin hace más de 2 días (la regla que bloquea al funcionario); trasladada; días de agendar a la cita y de crear el caso o la tarea a la cita (calendario).',
+    'parametros' => [],
+    'respuesta' => 'success, year, version, calendario (false si no existe la tabla), citas (m, emp = asignado, cre = quien la agendó, tipo cliente|caso, grupo = tema de la tarea o grupo de Casos, cat, est, tras, atr, fut, ant, dc, min), atrasadas_hoy (id, tipo, total, dias_max; de cualquier año), categorias (id → nombre), funcionarios (id, nombre), diagnostico',
+  ],
   'reportes/competencias' => [
     'descripcion' => 'Competidores (otras inmobiliarias) registrados en precaptaciones o avisos: por competidor, barrio, categoría y destinación.',
     'parametros' => ['tipo' => 'precaptaciones (por defecto) o avisos'],
