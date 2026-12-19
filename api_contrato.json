@@ -1,8 +1,21 @@
 {
-    "version": "1.5.0",
-    "fecha": "2026-12-18",
-    "huella": "d919dc070779",
+    "version": "1.6.0",
+    "fecha": "2026-12-19",
+    "huella": "b4ec8945de39",
     "historial": [
+        {
+            "version": "1.6.0",
+            "fecha": "2026-12-19",
+            "huella": "b4ec8945de39",
+            "resumen": "Nueva ruta reportes/cobro: gestión de cobro de Gestión contractual",
+            "detalle": {
+                "agregadas": [
+                    "reportes/cobro"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.5.0",
             "fecha": "2026-12-18",
@@ -1409,6 +1422,14 @@
                 "search",
                 "sexo",
                 "tiene_tarjeta",
+                "year"
+            ]
+        },
+        "reportes/cobro": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
                 "year"
             ]
         },
