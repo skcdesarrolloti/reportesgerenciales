@@ -518,7 +518,7 @@ return [
   'reportes/cobro' => [
     'descripcion' => 'Gestión de cobro del año (Cartera del panel inmobiliario): gestiones de cobro por funcionario, mes, contrato y tipo (canon, administración, servicios públicos; los recordatorios de fecha de pago aparte), deudas detectadas por el auxiliar 1380 con su desenlace (pagada, recuperado, escalada a prejurídico o siniestro, días a la primera gestión y al pago) y la foto de los deudores de hoy.',
     'parametros' => [],
-    'respuesta' => 'success, year, version, cartera, importaciones (total, primera, ultima, corte_ultima, del_anio), gestiones ([mes, funcionario, contrato, tipo, recordatorio]), deudas (id, m, emp, saldo, max, rec, hoy, pagada, esc, ng, dg, dp, de, h), hoy (total, saldo, normal, prejuridico, siniestro, sin_gestion, sin_gestion_30, mas_90, sin_cruce, por_funcionario, mayores), funcionarios, diagnostico',
+    'respuesta' => 'success, year, version, cartera, importaciones (total, primera, ultima, corte_ultima, del_anio), gestiones ([mes, funcionario, contrato, tipo, recordatorio]), deudas (id, m, emp, saldo, max, rec, hoy, pagada, esc, ng, dg, dp, de, h), hoy (total, saldo, normal, prejuridico, siniestro: la mayor entre la etapa del auxiliar y la escalada de la deuda abierta; sin_gestion, sin_gestion_30, mas_90, heredadas, sin_cruce, por_funcionario, mayores con h = ya debía en la primera importación), funcionarios (id, nombre; «u:N» = usuario de WordPress sin ficha de funcionario), diagnostico',
   ],
   'reportes/competencias' => [
     'descripcion' => 'Competidores (otras inmobiliarias) registrados en precaptaciones o avisos: por competidor, barrio, categoría y destinación.',
