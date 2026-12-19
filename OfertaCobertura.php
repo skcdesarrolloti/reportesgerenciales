@@ -1,0 +1,548 @@
+<?php
+// OfertaCobertura.php - Cobertura histórica de la oferta al corte: qué inmuebles estaban publicados (o arrendados) en una
+// fecha, por barrio, tipo y modalidad, aunque después se hayan retirado o republicado. Solo lectura.
+//
+//   GET reportes/oferta/cobertura
+//
+// reportes/oferta cuenta lo que HOY está en estado Público y se publicó antes del corte: un inmueble retirado en
+// diciembre no aparece en noviembre y uno republicado después del corte tampoco. Aquí se reconstruyen los intervalos de
+// publicación de cada inmueble con:
+//   - inmuebles.fecha_publicacion (la última publicación: el panel la sobrescribe al republicar),
+//   - historial del inmueble: Publicado, Despublicado, Cambio de estado ("…" → "Estado") y Vendido,
+//   - despublicaciones (fecha y estado del retiro),
+// y la ocupación con los contratos de arrendamiento (fecha del contrato, de entrega y de recibo, por separado).
+// Lo que no se puede reconstruir sale como «incierto», nunca como cero; la respuesta dice desde cuándo hay historial.
+//
+// Identificadores de inmueble seudonimizados (HMAC con la clave del servidor). Sin direcciones, propietarios ni
+// arrendatarios.
+
+require_once __DIR__ . '/DemandaArriendo.php';
+
+class OfertaCobertura
+{
+  const VERSION = 1;
+  const ZONA = 'America/Bogota';
+  const PUBLICOS = ['publico', 'publicado'];
+  // Nombres que se escriben distinto y son el mismo barrio (los mismos de cartera, DistrictCoverage::key).
+  const EQUIVALENCIAS = ['castillo grande' => 'castillogrande', 'boca grande' => 'bocagrande'];
+  // Un retiro registrado dos veces (despublicaciones e historial) a menos de esto, sin publicación entre ellos, es uno.
+  const DIAS_MISMO_RETIRO = 2;
+  // Un contrato en estos estados no ocupó el inmueble.
+  const CONTRATO_SIN_EFECTO = ['desistido', 'anulado', 'cancelado', 'rechazado'];
+  // Ocupación del mapa del panel comercial (PropertyMapService / commercial-property-map.js).
+  const MAPA_Z = 1.6449;     // 90 % de confianza
+  const MAPA_ERROR = 0.20;   // margen de error
+
+  // ======================================================================
+  //  Ruta
+  // ======================================================================
+
+  /** GET reportes/oferta/cobertura */
+  public static function cobertura()
+  {
+    $db = db();
+    $ahora = time();
+    $corte = self::corteParam($ahora);
+    $desde = self::desdeParam($corte);
+    $modalidades = self::lista(param('tipo_negocio', ''));
+    $modos = array_values(array_filter(array_map([self::class, 'modalidad'], $modalidades)));
+    if ($modalidades && count($modos) !== count($modalidades)) {
+      json(['success' => false, 'error' => true, 'message' => 'tipo_negocio: Arriendo, Venta o Arriendo/Venta (lista separada por comas).'], 400);
+    }
+    $tipo = trim((string) param('tipo_inmueble', ''));
+    $barrios = array_map([self::class, 'claveBarrio'], self::lista(param('barrio', '')));
+    $conInmuebles = (string) param('incluir_inmuebles', '0') === '1';
+
+    $datos = self::cargar($db, $desde, $corte);
+    $filtrados = array_values(array_filter($datos['inmuebles'], function ($i) use ($modos, $tipo, $barrios) {
+      if ($modos && !in_array($i['modalidad'], $modos, true)) return false;
+      if ($tipo !== '' && DemandaArriendo::clave((string) $i['tipo']) !== DemandaArriendo::clave($tipo)) return false;
+      if ($barrios && !in_array($i['clave_barrio'], $barrios, true)) return false;
+      return true;
+    }));
+    $ids = self::idsCatalogo($db);
+    $agregado = self::agregar($filtrados, $ids, $corte);
+    $resp = [
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso($ahora),
+      'corte' => ['fecha' => DemandaArriendo::iso($corte), 'extraccion' => DemandaArriendo::iso($ahora), 'ventana_desde' => DemandaArriendo::iso($desde),
+        'nota' => 'Disponibilidad al instante del corte. Días publicados y consultas: dentro de la ventana (por defecto, el mes del corte).'],
+      'filters' => ['tipo_negocio' => $modos ?: null, 'tipo_inmueble' => $tipo !== '' ? $tipo : null, 'barrio' => $barrios ?: null],
+      'cobertura_historica' => self::coberturaHistorica($datos['historial_desde'], $corte),
+      'totales' => $agregado['totales'],
+      'conciliacion_oferta' => $agregado['conciliacion_oferta'],
+      'por_barrio' => $agregado['por_barrio'],
+      'inmuebles' => $conInmuebles ? array_map([self::class, 'publico'], $filtrados) : null,
+      'meta' => self::meta(),
+    ];
+    json($resp);
+  }
+
+  // ======================================================================
+  //  Carga (base de datos)
+  // ======================================================================
+
+  /**
+   * Inmuebles con sus intervalos, situación al corte, contrato vigente, días publicados y consultas en [desde, corte].
+   * @return array{inmuebles: array, historial_desde: array}
+   */
+  public static function cargar(mysqli $db, int $desde, int $corte, bool $conConsultas = true): array
+  {
+    $p = DB_PREFIX;
+    $inm = "{$p}jet_cct_inmuebles";
+    $cols = self::columnas($db, $inm);
+    $o = fn(string $c) => isset($cols[$c]) ? "`{$c}`" : "NULL AS `{$c}`";
+    $filas = self::q($db, "SELECT TRIM(CAST(codigo AS CHAR)) AS codigo, estado, fecha_publicacion, tipo_inmueble, tipo_negocio, barrio,
+        precio_arriendo, precio_venta, precio_admin, {$o('area_construida')}, {$o('area_privada')}, {$o('habitaciones')}
+      FROM {$inm} WHERE TRIM(COALESCE(codigo, '')) <> '' AND TRIM(COALESCE(tipo_negocio, '')) <> ''");
+
+    $eventos = [];
+    $desdeHist = ['despublicaciones' => null, 'historial_del_inmueble' => null, 'contratos' => null];
+    $min = function (string $k, ?int $ts) use (&$desdeHist) { if ($ts !== null) $desdeHist[$k] = $desdeHist[$k] === null ? $ts : min($desdeHist[$k], $ts); };
+    $des = "{$p}jet_cct_despublicaciones";
+    if (self::existe($db, $des)) {
+      foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, cct_created, estado FROM {$des}") as $r) {
+        $ts = DemandaArriendo::ts($r['fecha']) ?? DemandaArriendo::ts($r['cct_created']);
+        if ($ts === null) continue;
+        $min('despublicaciones', $ts);
+        $eventos[$r['codigo']][] = ['ts' => $ts, 'tipo' => 'retiro', 'motivo' => trim((string) $r['estado']) ?: null, 'fuente' => 'despublicaciones'];
+      }
+    }
+    $his = "{$p}jet_cct_historial_del_inmueble";
+    if (self::existe($db, $his)) {
+      foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, cct_created, tipo_reporte, LEFT(COALESCE(observacion, ''), 200) AS obs
+        FROM {$his} WHERE tipo_reporte IN ('Publicado', 'Despublicado', 'Cambio de estado', 'Vendido')") as $r) {
+        $ts = DemandaArriendo::ts($r['fecha']) ?? DemandaArriendo::ts($r['cct_created']);
+        $e = self::eventoHistorial((string) $r['tipo_reporte'], (string) $r['obs']);
+        if ($ts === null || $e === null) continue;
+        $min('historial_del_inmueble', $ts);
+        $eventos[$r['codigo']][] = ['ts' => $ts, 'fuente' => 'historial_del_inmueble'] + $e;
+      }
+    }
+    $contratos = [];
+    $con = "{$p}jet_cct_contratos_arrendamiento";
+    if (self::existe($db, $con)) {
+      foreach (self::q($db, "SELECT _ID, TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, inicio_contrato, fin_contrato, fecha_entrega, fecha_recibo, estado
+        FROM {$con} WHERE TRIM(COALESCE(id_inmueble, '')) <> ''") as $r) {
+        $c = ['id' => (int) $r['_ID'], 'fecha' => DemandaArriendo::ts($r['fecha']), 'inicio' => DemandaArriendo::ts($r['inicio_contrato']),
+          'fin' => DemandaArriendo::ts($r['fin_contrato']), 'entrega' => DemandaArriendo::ts($r['fecha_entrega']), 'recibo' => DemandaArriendo::ts($r['fecha_recibo']),
+          'estado' => trim((string) $r['estado'])];
+        $min('contratos', $c['entrega']);
+        $contratos[$r['codigo']][] = $c;
+      }
+    }
+    $consultas = $conConsultas ? self::consultas($db, $desde, $corte) : [];
+
+    $secreto = DemandaArriendo::secretoSeudonimo();
+    $out = [];
+    foreach ($filas as $r) {
+      $codigo = (string) $r['codigo'];
+      $modalidad = self::modalidad($r['tipo_negocio']);
+      if ($modalidad === null) continue;
+      $intervalos = self::intervalos(DemandaArriendo::ts($r['fecha_publicacion']), $eventos[$codigo] ?? [], (string) $r['estado']);
+      $situacion = self::alCorte($intervalos, $corte);
+      $contrato = $modalidad !== 'venta' ? self::contratoAlCorte($contratos[$codigo] ?? [], $corte) : null;
+      $dias = self::diasPublicado($intervalos, $desde, $corte);
+      $out[] = [
+        'codigo' => $codigo,
+        'ref' => 'i_' . substr(hash_hmac('sha256', 'inmueble:' . $codigo, $secreto), 0, 16),
+        'barrio' => trim((string) $r['barrio']) ?: null,
+        'clave_barrio' => self::claveBarrio((string) $r['barrio']) ?: 'sin barrio',
+        'tipo' => trim((string) $r['tipo_inmueble']) ?: null,
+        'modalidad' => $modalidad,
+        'estado_actual' => trim((string) $r['estado']) ?: null,
+        'publico_hoy' => self::esPublico((string) $r['estado']),
+        'fecha_publicacion' => DemandaArriendo::ts($r['fecha_publicacion']),
+        'intervalos' => $intervalos,
+        'situacion' => $situacion,
+        'contrato' => $contrato,
+        'canon' => $modalidad !== 'venta' ? self::numero($r['precio_arriendo']) : null,
+        'precio_venta' => $modalidad !== 'arriendo' ? self::numero($r['precio_venta']) : null,
+        'administracion' => self::numero($r['precio_admin']),
+        'area' => self::area($r['area_privada'] ?? null) ?? self::area($r['area_construida'] ?? null),
+        'habitaciones' => ctype_digit(trim((string) ($r['habitaciones'] ?? ''))) ? (int) trim((string) $r['habitaciones']) : null,
+        'dias_publicado' => $dias,
+        'consultas' => $consultas[$codigo] ?? ['unicas' => 0, 'tareas' => 0, 'por_canal' => []],
+      ];
+    }
+    return ['inmuebles' => $out, 'historial_desde' => $desdeHist];
+  }
+
+  /** Consultas por anuncio (tareas de Arriendo o Venta con id_inmueble) creadas en [desde, hasta]: únicas por contacto. */
+  private static function consultas(mysqli $db, int $desde, int $hasta): array
+  {
+    $fecha = ReporteTickets::fechaSql('t.fecha');
+    $out = [];
+    $vistos = [];
+    foreach (self::q($db, "SELECT TRIM(CAST(t.id_inmueble AS CHAR)) AS codigo, t._ID, t.medio, t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante
+      FROM " . DB_PREFIX . "jet_cct_tickets t
+      WHERE TRIM(COALESCE(t.id_inmueble, '')) NOT IN ('', '0')
+        AND UPPER(TRIM(COALESCE(t.tema_ayuda, ''))) IN ('ARRIENDO', 'VENTA')
+        AND {$fecha} BETWEEN '" . date('Y-m-d H:i:s', $desde) . "' AND '" . date('Y-m-d H:i:s', $hasta) . "'") as $r) {
+      $c = (string) $r['codigo'];
+      $out[$c] = $out[$c] ?? ['unicas' => 0, 'tareas' => 0, 'por_canal' => []];
+      $out[$c]['tareas']++;
+      $clave = DemandaArriendo::claveContacto($r) ?? ('tarea:' . $r['_ID']);
+      if (!isset($vistos[$c][$clave])) {
+        $vistos[$c][$clave] = true;
+        $out[$c]['unicas']++;
+        $canal = trim((string) $r['medio']) ?: 'Sin canal';
+        $out[$c]['por_canal'][$canal] = ($out[$c]['por_canal'][$canal] ?? 0) + 1;
+      }
+    }
+    return $out;
+  }
+
+  /** Barrios del catálogo: clave => [_ID, …] (para identificar el barrio). */
+  public static function idsCatalogo(mysqli $db): array
+  {
+    $t = DB_PREFIX . 'jet_cct_barrios';
+    if (!self::existe($db, $t)) return [];
+    $out = [];
+    foreach (self::q($db, "SELECT _ID, barrio FROM {$t} WHERE TRIM(COALESCE(barrio, '')) <> '' ORDER BY _ID") as $r) {
+      $out[self::claveBarrio((string) $r['barrio'])][] = (int) $r['_ID'];
+    }
+    return $out;
+  }
+
+  // ======================================================================
+  //  Reglas (sin base de datos; tests/OfertaCoberturaTest.php)
+  // ======================================================================
+
+  /** Clave de un barrio: minúsculas, sin tildes, espacios simples y equivalencias conocidas. */
+  public static function claveBarrio(string $nombre): string
+  {
+    $s = DemandaArriendo::clave(strip_tags($nombre));
+    return self::EQUIVALENCIAS[$s] ?? $s;
+  }
+
+  /** Modalidad de un tipo de negocio: arriendo, venta o mixta (Arriendo/Venta cuenta una sola vez). null si no es ninguno. */
+  public static function modalidad($tipoNegocio): ?string
+  {
+    $k = DemandaArriendo::clave((string) $tipoNegocio);
+    $arr = strpos($k, 'arriendo') !== false;
+    $ven = strpos($k, 'venta') !== false;
+    if ($arr && $ven) return 'mixta';
+    if ($k === 'mixta') return 'mixta';
+    if ($arr) return 'arriendo';
+    if ($ven) return 'venta';
+    return null;
+  }
+
+  public static function esPublico(string $estado): bool
+  {
+    return in_array(DemandaArriendo::clave($estado), self::PUBLICOS, true);
+  }
+
+  /** Evento de publicación o retiro de una fila del historial del inmueble, o null. */
+  public static function eventoHistorial(string $tipoReporte, string $observacion): ?array
+  {
+    $t = DemandaArriendo::clave($tipoReporte);
+    if ($t === 'publicado') return ['tipo' => 'publicacion', 'motivo' => null];
+    if ($t === 'vendido') return ['tipo' => 'retiro', 'motivo' => 'Vendido'];
+    if ($t === 'despublicado') {
+      return ['tipo' => 'retiro', 'motivo' => preg_match('/despublicado como ([^.]+)\./u', $observacion, $m) ? trim($m[1]) : null];
+    }
+    if ($t === 'cambio de estado' && preg_match('/→\s*"([^"]*)"/u', $observacion, $m)) {
+      return self::esPublico($m[1]) ? ['tipo' => 'publicacion', 'motivo' => null] : ['tipo' => 'retiro', 'motivo' => trim($m[1]) ?: null];
+    }
+    return null;
+  }
+
+  /**
+   * Intervalos de publicación. $eventos: [['ts', 'tipo' => publicacion|retiro, 'motivo', 'fuente']]. Cada intervalo:
+   * inicio (null = desconocido), fin (null = sigue o sin fecha), origen_inicio, origen_fin, motivo_fin, vigente,
+   * fin_desconocido. Un retiro sin publicación conocida antes abre un intervalo de inicio desconocido.
+   */
+  public static function intervalos(?int $fechaPublicacion, array $eventos, string $estadoActual): array
+  {
+    if ($fechaPublicacion !== null) $eventos[] = ['ts' => $fechaPublicacion, 'tipo' => 'publicacion', 'motivo' => null, 'fuente' => 'inmuebles.fecha_publicacion'];
+    usort($eventos, fn($a, $b) => [$a['ts'], $a['tipo'] === 'publicacion' ? 0 : 1] <=> [$b['ts'], $b['tipo'] === 'publicacion' ? 0 : 1]);
+    $out = [];
+    $abierto = null;
+    $ultimoRetiro = null;
+    foreach ($eventos as $e) {
+      if ($e['tipo'] === 'publicacion') {
+        if ($abierto === null) $abierto = ['inicio' => $e['ts'], 'origen_inicio' => $e['fuente']];
+        continue;
+      }
+      if ($abierto !== null) {
+        $out[] = $abierto + ['fin' => $e['ts'], 'origen_fin' => $e['fuente'], 'motivo_fin' => $e['motivo'], 'vigente' => false, 'fin_desconocido' => false];
+        $abierto = null;
+        $ultimoRetiro = count($out) - 1;
+        continue;
+      }
+      if ($ultimoRetiro !== null && $e['ts'] - $out[$ultimoRetiro]['fin'] <= self::DIAS_MISMO_RETIRO * 86400) {
+        if ($out[$ultimoRetiro]['motivo_fin'] === null) $out[$ultimoRetiro]['motivo_fin'] = $e['motivo'];
+        continue; // el mismo retiro registrado en otra tabla
+      }
+      $out[] = ['inicio' => null, 'origen_inicio' => null, 'fin' => $e['ts'], 'origen_fin' => $e['fuente'], 'motivo_fin' => $e['motivo'],
+        'vigente' => false, 'fin_desconocido' => false];
+      $ultimoRetiro = count($out) - 1;
+    }
+    $publico = self::esPublico($estadoActual);
+    if ($abierto !== null) {
+      $out[] = $abierto + ['fin' => null, 'origen_fin' => null, 'motivo_fin' => $publico ? null : ($estadoActual !== '' ? $estadoActual : null),
+        'vigente' => $publico, 'fin_desconocido' => !$publico];
+    } elseif ($publico && (!$out || $out[count($out) - 1]['fin'] !== null)) {
+      // Público hoy sin fecha de publicación posterior al último retiro: publicado en una fecha desconocida.
+      $out[] = ['inicio' => null, 'origen_inicio' => null, 'fin' => null, 'origen_fin' => null, 'motivo_fin' => null, 'vigente' => true, 'fin_desconocido' => false,
+        'despues_de' => $out ? $out[count($out) - 1]['fin'] : null];
+    }
+    return $out;
+  }
+
+  /** ¿Publicado al corte? disponible, incierto (falta una fecha para saberlo) o no. */
+  public static function alCorte(array $intervalos, int $corte): string
+  {
+    $mejor = 'no';
+    foreach ($intervalos as $i) {
+      $inicio = $i['inicio'];
+      $fin = $i['fin'];
+      if ($inicio !== null && $inicio > $corte) continue;
+      if ($fin !== null && $fin <= $corte) continue;
+      if (isset($i['despues_de']) && $i['despues_de'] !== null && $i['despues_de'] >= $corte) continue;
+      $seguro = $inicio !== null && ($fin !== null || $i['vigente']);
+      if ($seguro) return 'disponible';
+      $mejor = 'incierto';
+    }
+    return $mejor;
+  }
+
+  /** Contrato que ocupaba el inmueble al corte: entregado antes y no recibido todavía. null si ninguno. */
+  public static function contratoAlCorte(array $contratos, int $corte): ?array
+  {
+    $elegido = null;
+    foreach ($contratos as $c) {
+      $estado = DemandaArriendo::clave((string) ($c['estado'] ?? ''));
+      foreach (self::CONTRATO_SIN_EFECTO as $x) if (strpos($estado, $x) === 0) continue 2;
+      if ($c['entrega'] === null || $c['entrega'] > $corte) continue;
+      if ($c['recibo'] !== null && $c['recibo'] <= $corte) continue;
+      if ($elegido === null || $c['entrega'] > $elegido['entrega']) $elegido = $c;
+    }
+    return $elegido;
+  }
+
+  /** Días publicados dentro de [desde, hasta] con los intervalos de fechas conocidas; incierto si alguno no las tiene (cota inferior). */
+  public static function diasPublicado(array $intervalos, int $desde, int $hasta): array
+  {
+    $seg = 0;
+    $incierto = false;
+    foreach ($intervalos as $i) {
+      $fin = $i['fin'] ?? ($i['vigente'] ? $hasta : null);
+      if ($i['inicio'] === null || $fin === null) {
+        if (($i['fin'] === null || $i['fin'] > $desde) && ($i['inicio'] === null || $i['inicio'] < $hasta)) $incierto = true;
+        continue;
+      }
+      $a = max($i['inicio'], $desde);
+      $b = min($fin, $hasta);
+      if ($b > $a) $seg += $b - $a;
+    }
+    // Con un intervalo sin fechas, los días conocidos son una cota inferior; si no hay ninguno, null (nunca cero).
+    return ['dias' => $incierto && $seg === 0 ? null : round($seg / 86400, 1), 'incierto' => $incierto];
+  }
+
+  /** Ocupación del mapa: arrendados / (publicados de arriendo o mixtos no arrendados + arrendados) × 100. */
+  public static function ocupacion(int $publicados, int $arrendados): ?float
+  {
+    $total = $publicados + $arrendados;
+    return $total > 0 ? round($arrendados / $total * 100, 1) : null;
+  }
+
+  /**
+   * Muestra mínima del mapa para un barrio de N viviendas (proporción desconocida: p = 0,5, la de mayor varianza):
+   * n = ⌈N·z²·0,25 / (e²·(N−1) + z²·0,25)⌉. Con z = 1,6449 (90 %) y e = 20 %, 2.085 viviendas piden 17 inmuebles.
+   */
+  public static function muestraMinima(int $viviendas, float $z = self::MAPA_Z, float $error = self::MAPA_ERROR): int
+  {
+    if ($viviendas <= 0) return 0;
+    return (int) ceil($viviendas * $z * $z * 0.25 / ($error * $error * ($viviendas - 1) + $z * $z * 0.25));
+  }
+
+  /** Totales, conciliación con reportes/oferta y por barrio (un inmueble mixto cuenta una vez, en mixta). */
+  public static function agregar(array $inmuebles, array $idsCatalogo, int $corte): array
+  {
+    $vacio = fn() => ['publicados' => ['arriendo' => 0, 'mixta' => 0, 'venta' => 0, 'total' => 0], 'inciertos' => 0, 'arrendados' => 0,
+      'retirados_despues_del_corte' => 0, 'republicados_despues_del_corte' => 0, 'consultas_unicas' => 0, '_canon' => [], '_admin' => [], '_area' => [], '_dias' => [],
+      'dias_inciertos' => 0, 'por_tipo' => []];
+    $tot = $vacio();
+    $por = [];
+    $nombres = [];
+    $oferta = 0;
+    foreach ($inmuebles as $i) {
+      $k = $i['clave_barrio'];
+      $nombres[$k] = $nombres[$k] ?? ($i['barrio'] ?? 'Sin barrio');
+      $por[$k] = $por[$k] ?? $vacio();
+      $disp = $i['situacion'] === 'disponible';
+      $arrendado = $i['contrato'] !== null;
+      // Lo que devolvería reportes/oferta con year=all y este corte: público hoy y publicado (última vez) antes del corte.
+      $enOferta = $i['publico_hoy'] && $i['fecha_publicacion'] !== null && $i['fecha_publicacion'] <= $corte;
+      if ($enOferta) $oferta++;
+      foreach ([&$por[$k], &$tot] as &$a) {
+        if ($disp && !($arrendado && $i['modalidad'] === 'arriendo')) {
+          $a['publicados'][$i['modalidad']]++;
+          $a['publicados']['total']++;
+          $t = $i['tipo'] ?? 'Sin tipo';
+          $a['por_tipo'][$t] = ($a['por_tipo'][$t] ?? 0) + 1;
+          if (!$i['publico_hoy']) $a['retirados_despues_del_corte']++;
+          elseif ($i['fecha_publicacion'] !== null && $i['fecha_publicacion'] > $corte) $a['republicados_despues_del_corte']++;
+          if ($i['canon'] !== null) $a['_canon'][] = $i['canon'];
+          if ($i['administracion'] !== null) $a['_admin'][] = $i['administracion'];
+          if ($i['area'] !== null) $a['_area'][] = $i['area'];
+        }
+        if ($i['situacion'] === 'incierto') $a['inciertos']++;
+        if ($arrendado) $a['arrendados']++;
+        if ($i['dias_publicado']['dias'] > 0) $a['_dias'][] = $i['dias_publicado']['dias'];
+        if ($i['dias_publicado']['incierto']) $a['dias_inciertos']++;
+        $a['consultas_unicas'] += $i['consultas']['unicas'];
+      }
+      unset($a);
+    }
+    $fin = function (array $a) {
+      $a['ocupacion_pct'] = self::ocupacion($a['publicados']['arriendo'] + $a['publicados']['mixta'], $a['arrendados']);
+      foreach (['canon' => '_canon', 'administracion' => '_admin', 'area_m2' => '_area', 'dias_publicado' => '_dias'] as $k => $src) {
+        $a[$k] = ['mediana' => DemandaArriendo::percentil($a[$src], 0.5), 'con_dato' => count($a[$src])];
+        unset($a[$src]);
+      }
+      arsort($a['por_tipo']);
+      return $a;
+    };
+    $lista = [];
+    foreach ($por as $k => $a) {
+      $lista[] = ['barrio' => $nombres[$k], 'clave' => $k, 'barrio_ids' => $idsCatalogo[$k] ?? [], 'en_catalogo' => isset($idsCatalogo[$k])] + $fin($a);
+    }
+    usort($lista, fn($a, $b) => [$b['publicados']['total'], $b['arrendados'], $a['clave']] <=> [$a['publicados']['total'], $a['arrendados'], $b['clave']]);
+    $totales = $fin($tot);
+    return [
+      'totales' => $totales,
+      'conciliacion_oferta' => [
+        'reportes_oferta' => $oferta,
+        'cobertura' => $totales['publicados']['total'],
+        'retirados_despues_del_corte' => $totales['retirados_despues_del_corte'],
+        'republicados_despues_del_corte' => $totales['republicados_despues_del_corte'],
+        'nota' => 'reportes_oferta: lo que devuelve reportes/oferta con year=all y este corte (público hoy y publicado antes del corte). '
+          . 'La cobertura suma los retirados después del corte y los republicados después del corte que estaban publicados en esa fecha, '
+          . 'y descuenta los de arriendo arrendados al corte. La diferencia cambia con la fecha de extracción.',
+      ],
+      'por_barrio' => $lista,
+    ];
+  }
+
+  /** Lo que sale de un inmueble (sin su código). */
+  public static function publico(array $i): array
+  {
+    $iso = fn($ts) => $ts !== null ? DemandaArriendo::iso((int) $ts) : null;
+    return [
+      'ref' => $i['ref'], 'barrio' => $i['barrio'], 'clave_barrio' => $i['clave_barrio'], 'tipo' => $i['tipo'], 'modalidad' => $i['modalidad'],
+      'situacion_al_corte' => $i['situacion'], 'estado_actual' => $i['estado_actual'],
+      'intervalos' => array_map(fn($x) => ['inicio' => $iso($x['inicio']), 'fin' => $iso($x['fin']), 'origen_inicio' => $x['origen_inicio'],
+        'origen_fin' => $x['origen_fin'], 'motivo_fin' => $x['motivo_fin'], 'vigente' => $x['vigente'], 'fin_desconocido' => $x['fin_desconocido']], $i['intervalos']),
+      'contrato_al_corte' => $i['contrato'] ? ['fecha_contrato' => $iso($i['contrato']['fecha']), 'fecha_entrega' => $iso($i['contrato']['entrega']),
+        'inicio' => $iso($i['contrato']['inicio']), 'fin' => $iso($i['contrato']['fin'])] : null,
+      'canon' => $i['canon'], 'precio_venta' => $i['precio_venta'], 'administracion' => $i['administracion'], 'area_m2' => $i['area'],
+      'habitaciones' => $i['habitaciones'], 'dias_publicado' => $i['dias_publicado'], 'consultas' => $i['consultas'],
+    ];
+  }
+
+  /** Desde cuándo hay historial de cada fuente y si el corte queda cubierto. */
+  public static function coberturaHistorica(array $desde, int $corte): array
+  {
+    $retiros = array_filter([$desde['despublicaciones'] ?? null, $desde['historial_del_inmueble'] ?? null], fn($v) => $v !== null);
+    $inicio = $retiros ? min($retiros) : null;
+    return [
+      'despublicaciones_desde' => $desde['despublicaciones'] ?? null ? DemandaArriendo::iso($desde['despublicaciones']) : null,
+      'historial_del_inmueble_desde' => $desde['historial_del_inmueble'] ?? null ? DemandaArriendo::iso($desde['historial_del_inmueble']) : null,
+      'contratos_entregados_desde' => $desde['contratos'] ?? null ? DemandaArriendo::iso($desde['contratos']) : null,
+      'completa' => $inicio !== null && $corte >= $inicio,
+      'sin_datos_antes_de' => $inicio !== null ? DemandaArriendo::iso($inicio) : null,
+      'nota' => 'Antes del primer retiro registrado no se sabe qué inmuebles se retiraron: para esos cortes la cobertura es una cota inferior '
+        . 'y los inciertos crecen. El panel sobrescribe fecha_publicacion al republicar: una publicación anterior sin registro en el historial queda con inicio desconocido.',
+    ];
+  }
+
+  public static function meta(): array
+  {
+    return [
+      'situacion' => 'disponible: publicado al corte con fechas conocidas; incierto: falta una fecha para saberlo (inicio o retiro sin registro); no: no estaba publicado.',
+      'modalidad' => 'arriendo, venta o mixta (Arriendo/Venta, Arriendo-Venta, Arriendo y Venta): un inmueble mixto cuenta una sola vez.',
+      'arrendados' => 'Contrato de arrendamiento entregado antes del corte y no recibido (fecha_entrega ≤ corte < fecha_recibo), sin contar desistidos o anulados. '
+        . 'La fecha del contrato (firma) y la de entrega van por separado. Un inmueble solo en arriendo y arrendado no cuenta como publicado; uno mixto sí (se vende arrendado).',
+      'ocupacion' => 'La del mapa del panel comercial: arrendados / (publicados de arriendo o mixtos + arrendados) × 100. Muestra mínima por barrio con N viviendas: '
+        . 'n = ⌈N·z²·0,25 / (e²·(N−1) + z²·0,25)⌉ (proporción desconocida p = 0,5; z = 1,6449 al 90 %; e = 20 %). Las viviendas son del Censo DANE 2018 '
+        . 'en los polígonos MIDAS 2025 del panel: no están en esta respuesta ni se mezclan con la demanda.',
+      'consultas' => 'Tareas de Arriendo o Venta con el inmueble (anuncio) creadas en la ventana; únicas = contactos distintos.',
+      'pendiente' => [
+        'impresiones y campaña por inmueble (los portales no las guardan en esta base)',
+        'código del polígono del mapa y tipo de territorio (barrio oficial, sector, urbanización) en el catálogo de barrios',
+        'viviendas del mapa por barrio (fuente DANE 2018, en el panel comercial)',
+      ],
+      'privacidad' => 'ref es un seudónimo estable del inmueble. Sin direcciones, propietarios, arrendatarios ni valores del contrato.',
+    ];
+  }
+
+  // ======================================================================
+  //  Utilidades
+  // ======================================================================
+
+  private static function corteParam(int $ahora): int
+  {
+    $f = trim((string) param('fecha_corte', ''));
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $f)) return min($ahora, strtotime($f . ' 23:59:59'));
+    $y = (int) param('cutoff_year', 0);
+    $m = (int) param('cutoff_month', 0);
+    if ($y > 0 && $m >= 1 && $m <= 12) return min($ahora, strtotime(sprintf('%04d-%02d-01 00:00:00', $y, $m) . ' +1 month') - 1);
+    return $ahora;
+  }
+
+  private static function desdeParam(int $corte): int
+  {
+    $f = trim((string) param('desde', ''));
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $f)) return min($corte, strtotime($f . ' 00:00:00'));
+    return strtotime(date('Y-m-01 00:00:00', $corte));
+  }
+
+  private static function numero($raw): ?int
+  {
+    $s = trim((string) $raw);
+    if ($s === '') return null;
+    // "1500000.00" es un decimal; "1.500.000" son miles.
+    if (preg_match('/^\d+[.,]\d{1,2}$/', $s)) $s = preg_replace('/[.,]\d{1,2}$/', '', $s);
+    $n = (int) preg_replace('/\D+/', '', $s);
+    return $n > 0 ? $n : null;
+  }
+
+  private static function area($raw): ?float
+  {
+    $s = str_replace(',', '.', trim((string) $raw));
+    if (!is_numeric($s) || (float) $s <= 0) return null;
+    return round((float) $s, 1);
+  }
+
+  private static function lista($v): array
+  {
+    if (is_array($v)) $v = implode(',', $v);
+    return array_values(array_filter(array_map('trim', explode(',', (string) $v)), fn($x) => $x !== ''));
+  }
+
+  private static function q(mysqli $db, string $sql): array
+  {
+    $res = $db->query($sql);
+    if (!$res) json(['success' => false, 'error' => true, 'message' => 'Error consultando la cobertura de la oferta', 'detail' => $db->error], 500);
+    return fetch_all_assoc($res);
+  }
+
+  private static function existe(mysqli $db, string $tabla): bool
+  {
+    $r = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($tabla) . "'");
+    return $r && $r->num_rows > 0;
+  }
+
+  private static function columnas(mysqli $db, string $tabla): array
+  {
+    $out = [];
+    $r = $db->query('SHOW COLUMNS FROM `' . str_replace('`', '``', $tabla) . '`');
+    if ($r) while ($c = $r->fetch_assoc()) $out[$c['Field']] = true;
+    return $out;
+  }
+}

@@ -45,6 +45,9 @@ class ApiCatalogo
       'reportes/colocaciones/indicadores', 'reportes/financiero',
       // Inteligencia de demanda (RentalDemand, Seguimiento de los objetivos estratégicos).
       'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
+      'reportes/tickets/conversion/detalle', 'reportes/tickets/conversion/eventos', 'reportes/tickets/conversion/tiempos',
+      // Cobertura y demanda por barrio (DistrictCoverage): oferta con year=all y corte, por modalidad, y el directorio.
+      'reportes/oferta', 'barrios/listar',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [

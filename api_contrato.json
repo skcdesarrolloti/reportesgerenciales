@@ -1,8 +1,32 @@
 {
-    "version": "1.10.0",
+    "version": "1.11.0",
     "fecha": "2026-12-19",
-    "huella": "d19da1b9b81c",
+    "huella": "027bd844fca2",
     "historial": [
+        {
+            "version": "1.11.0",
+            "fecha": "2026-12-19",
+            "huella": "027bd844fca2",
+            "resumen": "Cobertura y demanda por barrio: nueva reportes/oferta/cobertura (inventario publicado y arrendado al corte, reconstruido con historial, despublicaciones y contratos; inciertos aparte; mixta una vez; conciliación con reportes/oferta); barrios/listar?detalle=1 con id y clave; detalle: demanda solo con requisitos del cliente (tipo null si nace de un anuncio, canon sin tickets.precio, sin preferencia), origen_busqueda, preferencia_barrio, incluir_oferta=1 (oferta compatible al solicitar) y resumen.demanda_por_barrio; cartera consume reportes/oferta y barrios/listar",
+            "detalle": {
+                "agregadas": [
+                    "reportes/oferta/cobertura"
+                ],
+                "quitadas": [],
+                "cambiadas": {
+                    "barrios/listar": {
+                        "parametros_nuevos": [
+                            "detalle"
+                        ]
+                    },
+                    "reportes/tickets/conversion/detalle": {
+                        "parametros_nuevos": [
+                            "incluir_oferta"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.10.0",
             "fecha": "2026-12-19",
@@ -272,7 +296,9 @@
             "metodos": [
                 "GET"
             ],
-            "parametros": []
+            "parametros": [
+                "detalle"
+            ]
         },
         "compensacion/administracion-mantenimiento": {
             "metodos": [
@@ -1723,6 +1749,21 @@
                 "year"
             ]
         },
+        "reportes/oferta/cobertura": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "barrio",
+                "cutoff_month",
+                "cutoff_year",
+                "desde",
+                "fecha_corte",
+                "incluir_inmuebles",
+                "tipo_inmueble",
+                "tipo_negocio"
+            ]
+        },
         "reportes/pendientes-actualizacion": {
             "metodos": [
                 "GET"
@@ -1917,6 +1958,7 @@
                 "id_empleado",
                 "id_ticket",
                 "incluir_calidad",
+                "incluir_oferta",
                 "limit",
                 "medio",
                 "month",
