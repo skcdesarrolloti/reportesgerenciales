@@ -78,6 +78,12 @@ contiene("estado del proceso con contacto", "'contactado','seguimiento','pendien
 check("proceso antes que razones", true, strpos($conProceso, "w.`status`") < strpos($conProceso, "p.`razones`"));
 check("sin proceso no usa w", false, strpos($contacto, "w.`status`") !== false);
 
+// Quien logró el primer contacto: una cerrada con «No interesado» después de hablar sigue contactada.
+$conPrimer = PrecaptacionesConversion::expresionContacto(["razones", "contactado"], "(CONV)", "(F)", true, true);
+contiene("primer contacto registrado", "WHEN COALESCE(w.`contacted_by`, '') <> '' THEN 1", $conPrimer);
+check("primer contacto antes que razones", true, strpos($conPrimer, "w.`contacted_by`") < strpos($conPrimer, "p.`razones`"));
+check("sin la columna no la usa", false, strpos($conProceso, "contacted_by") !== false);
+
 // Por quien registró vs por responsable: un asesor retirado registró 84, pero el proceso
 // pasó 81 a otra persona y solo le quedaron las 3 convertidas (salía 100% de conversión).
 $crudas = [
