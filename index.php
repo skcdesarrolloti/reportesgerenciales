@@ -56,6 +56,10 @@ require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/ReportePortales.php';
 require_once __DIR__ . '/CaptacionesEventos.php';
+require_once __DIR__ . '/MotivosCatalogo.php';
+require_once __DIR__ . '/CalidadAtencion.php';
+require_once __DIR__ . '/MotivosCierre.php';
+require_once __DIR__ . '/MercadeoOportunidades.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
 require_once __DIR__ . '/ReporteClubPPH.php';
@@ -467,6 +471,22 @@ switch ($route) {
   case 'reportes/oferta/cobertura':
     if ($method !== 'GET') method_not_allowed('GET');
     OfertaCobertura::cobertura();
+    break;
+  case 'reportes/mercadeo/oportunidades':
+    if ($method !== 'GET') method_not_allowed('GET');
+    MercadeoOportunidades::oportunidades();
+    break;
+  case 'reportes/tickets/calidad':
+    if ($method !== 'GET') method_not_allowed('GET');
+    CalidadAtencion::calidadTareas();
+    break;
+  case 'reportes/tickets/motivos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    MotivosCierre::reporte();
+    break;
+  case 'reportes/encuestas':
+    if ($method !== 'GET') method_not_allowed('GET');
+    CalidadAtencion::encuestas();
     break;
   case 'reportes/captaciones/eventos':
     if ($method !== 'GET') method_not_allowed('GET');

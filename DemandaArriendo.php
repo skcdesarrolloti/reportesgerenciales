@@ -253,7 +253,7 @@ class DemandaArriendo
   {
     $rol = strtolower(trim($rol));
     if ($tipo === 'anonimo') {
-      return ['ok' => false, 'http' => 401, 'mensaje' => 'El detalle de búsquedas pide el token de la API (X-Reportes-Token) o una sesión de Reportes gerenciales.'];
+      return ['ok' => false, 'http' => 401, 'mensaje' => 'Esta consulta pide el token de la API (X-Reportes-Token) o una sesión de Reportes gerenciales.'];
     }
     if ($tipo === 'sesion') {
       if (!$perfil) return ['ok' => false, 'http' => 401, 'mensaje' => 'La sesión no es válida o venció.'];

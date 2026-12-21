@@ -49,6 +49,8 @@ class ApiCatalogo
       // Cobertura y demanda por barrio (DistrictCoverage): oferta con year=all y corte, por modalidad, y el directorio.
       'reportes/oferta', 'reportes/oferta/cobertura', 'barrios/listar',
       'compensacion/informe-anual', 'compensacion/variables', 'reportes/precaptaciones/conversion',
+      // Calidad del servicio (ServiceQuality, AdvisorDevelopment): cierres y postergaciones con su encuesta.
+      'reportes/tickets/calidad',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [
@@ -65,6 +67,9 @@ class ApiCatalogo
   // Rutas confirmadas para un consumidor que todavía no las llama (el traslado de la inteligencia de demanda al panel
   // comercial). La prueba exige que existan y acepten GET; cuando el panel las llame, pasan a CONSUMIDORES.
   const CONSUMIDORES_PREVISTOS = [
+    // Propuesta «Oportunidades de Mercadeo y resultados comerciales» (fase 1.1, solo lectura): cuando Gestión Financiera la
+    // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
+    'cartera' => ['reportes/mercadeo/oportunidades', 'reportes/captaciones/eventos'],
     'panel comercial' => [
       'reportes/tickets/conversion', 'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
       'ejecucion/mensual', 'reportes/colocaciones/indicadores',

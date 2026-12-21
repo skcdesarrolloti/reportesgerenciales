@@ -1,8 +1,24 @@
 {
-    "version": "1.14.0",
+    "version": "1.15.0",
     "fecha": "2026-12-21",
-    "huella": "527e59fa4f3d",
+    "huella": "6b439b261f5c",
     "historial": [
+        {
+            "version": "1.15.0",
+            "fecha": "2026-12-21",
+            "huella": "6b439b261f5c",
+            "resumen": "Calidad y motivos: reportes/tickets/calidad (cada cierre o postergación de arriendo con su encuesta, contrato de cartera ServiceQuality), reportes/encuestas (encuestas de atención de los dos paneles, agregables y sin datos del cliente), reportes/tickets/motivos (motivos de cierre, desistimiento y postergación con código fijo y las ocho categorías, por confirmar y contraste con la encuesta); Mercadeo: reportes/mercadeo/oportunidades (cada tarea de captación como oportunidad de propietario, con o sin captación: origen, necesidad, gestión, calificación propuesta, resultado con ref, cuadro por mes y canal, cobertura fiable por campo)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/encuestas",
+                    "reportes/mercadeo/oportunidades",
+                    "reportes/tickets/calidad",
+                    "reportes/tickets/motivos"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.14.0",
             "fecha": "2026-12-21",
@@ -1699,6 +1715,14 @@
                 "year"
             ]
         },
+        "reportes/encuestas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
         "reportes/estudios-aseguradoras": {
             "metodos": [
                 "GET"
@@ -1776,6 +1800,22 @@
             ],
             "parametros": [
                 "year"
+            ]
+        },
+        "reportes/mercadeo/oportunidades": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "canal",
+                "cursor",
+                "ejemplos",
+                "estado",
+                "fecha_base",
+                "incluir_resumen",
+                "limit",
+                "limite",
+                "linea"
             ]
         },
         "reportes/oferta": {
@@ -2017,6 +2057,17 @@
                 "year"
             ]
         },
+        "reportes/tickets/calidad": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "month_from",
+                "month_to",
+                "tema",
+                "year"
+            ]
+        },
         "reportes/tickets/cerrar": {
             "metodos": [
                 "POST"
@@ -2141,6 +2192,14 @@
                 "POST"
             ],
             "parametros": []
+        },
+        "reportes/tickets/motivos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
         },
         "tipos/area": {
             "metodos": [

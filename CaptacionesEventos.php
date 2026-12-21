@@ -313,7 +313,7 @@ class CaptacionesEventos
   }
 
   /** Inmuebles con sus hechos, contratos, intervalos y tareas de captación. */
-  private static function cargar(mysqli $db): array
+  public static function cargar(mysqli $db): array
   {
     $p = DB_PREFIX;
     $ts = fn($v) => self::fecha($v);
