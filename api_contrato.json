@@ -1,8 +1,23 @@
 {
-    "version": "1.11.0",
-    "fecha": "2026-12-19",
-    "huella": "027bd844fca2",
+    "version": "1.12.0",
+    "fecha": "2026-12-21",
+    "huella": "b7897284014e",
     "historial": [
+        {
+            "version": "1.12.0",
+            "fecha": "2026-12-21",
+            "huella": "b7897284014e",
+            "resumen": "Portales: reportes/portales/conciliacion (elegibles frente al registro del panel de portales, por operación), reportes/portales/anuncios (estado deseado, registrado y observado, precio y causa de rechazo) y reportes/portales/cupos (cupos internos; contrato pendiente); oferta/cobertura añade estrato, ruta, área privada y última modificación de la ficha",
+            "detalle": {
+                "agregadas": [
+                    "reportes/portales/anuncios",
+                    "reportes/portales/conciliacion",
+                    "reportes/portales/cupos"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.11.0",
             "fecha": "2026-12-19",
@@ -1783,6 +1798,41 @@
                 "id_empleado",
                 "limit",
                 "offset"
+            ]
+        },
+        "reportes/portales/anuncios": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "ambiente",
+                "cursor",
+                "estado",
+                "incluir_codigo",
+                "limit",
+                "portal"
+            ]
+        },
+        "reportes/portales/conciliacion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "ambiente",
+                "clase",
+                "cursor",
+                "incluir_codigo",
+                "incluir_detalle",
+                "limit",
+                "portal"
+            ]
+        },
+        "reportes/portales/cupos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "incluir_codigo"
             ]
         },
         "reportes/precaptaciones": {

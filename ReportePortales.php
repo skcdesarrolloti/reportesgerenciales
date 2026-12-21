@@ -1,0 +1,571 @@
+<?php
+// ReportePortales.php - Auditoría de anuncios en portales (Finca Raíz, Ciencuadras, Proppit y Mercado Libre). Solo lectura.
+//
+//   GET reportes/portales/conciliacion   inventario elegible frente a lo registrado en cada portal, por operación
+//   GET reportes/portales/anuncios       un registro por anuncio, con lo último que respondió el portal
+//   GET reportes/portales/cupos          cupos internos de destacados: límite, asignados, en uso y pendientes
+//
+// La fuente es el panel de portales (proyecto portales-sucasa), que escribe en esta misma base: integrations, properties
+// (code = código SKC) y property_sync_statuses (un registro por inmueble, portal y variante). Reportes no llama a los
+// portales, no publica y no retira nada.
+//
+// ALCANCE: esto concilia contra el REGISTRO del panel, no contra una lectura del catálogo del portal. Un anuncio
+// registrado como publicado puede no estar visible, y las copias repetidas o los anuncios que el panel no conoce no se ven
+// aquí. El precio y la operación del portal salen de su última respuesta guardada, cuando la trae. Lo que no se sabe sale
+// null («pendiente»), nunca cero.
+
+require_once __DIR__ . '/DemandaArriendo.php';
+require_once __DIR__ . '/OfertaCobertura.php';
+
+class ReportePortales
+{
+  const VERSION = 1;
+  const LIMITE = 500;
+
+  // Cómo publica cada portal un inmueble en arriendo y venta (según los mapeadores del panel de portales):
+  // una = un aviso con una sola operación (arriendo si tiene canon); juntas = un aviso con las dos; separadas = dos avisos.
+  const PORTALES = [
+    'fincaraiz' => ['nombre' => 'Finca Raíz', 'mixto' => 'una'],
+    'ciencuadras' => ['nombre' => 'Ciencuadras', 'mixto' => 'juntas'],
+    'proppit' => ['nombre' => 'Proppit', 'mixto' => 'una'],
+    'mercadolibre' => ['nombre' => 'Mercado Libre', 'mixto' => 'separadas'],
+  ];
+
+  const CLASES = ['coincide', 'precio_distinto', 'ausente', 'en_proceso', 'rechazado', 'contrato_vigente', 'retiro_pendiente',
+    'operacion_no_elegible', 'por_homologar'];
+
+  // Productos destacados: columna de cupo (funcionarios y límite en confi_sistema) => [portal, producto, unidad, columna del inmueble].
+  const PRODUCTOS = [
+    'finca_raiz_silver' => ['fincaraiz', 'Silver', 'cupo_simultaneo', 'finca_raiz_silver'],
+    'finca_raiz_gold' => ['fincaraiz', 'Gold', 'cupo_simultaneo', 'finca_raiz_gold'],
+    'finca_raiz_black' => ['fincaraiz', 'Black', 'cupo_simultaneo', 'finca_raiz_black'],
+    'ciencuadras_ascendidos' => ['ciencuadras', 'Ascendidos', 'ascenso_por_uso', 'ciencuadras_ascendido'],
+    'ciencuadras_destacados' => ['ciencuadras', 'Destacados', 'cupo_simultaneo', 'ciencuadras_destacado'],
+    'proppit_promocionados' => ['proppit', 'Promocionados', 'cupo_simultaneo', 'proppit_promocionado'],
+    'mercado_libre_destacados' => ['mercadolibre', 'Destacados', 'cupo_simultaneo', 'mercado_libre_destacado'],
+  ];
+  // Cargos que reciben cupos (WordPressHighlightService::QUOTA_CARGO_IDS del panel de portales).
+  const CARGOS_CON_CUPO = ['13', '14', '12', '11', '1', '6', '9', '10', '17'];
+
+  // ======================================================================
+  //  Rutas
+  // ======================================================================
+
+  /** GET reportes/portales/conciliacion */
+  public static function conciliacion()
+  {
+    $conCodigo = self::acceso();
+    $db = db();
+    $f = self::filtros();
+    $clase = trim((string) param('clase', ''));
+    if ($clase !== '' && !in_array($clase, self::CLASES, true)) {
+      json(['success' => false, 'error' => true, 'message' => 'clase: ' . implode(', ', self::CLASES) . '.'], 400);
+    }
+    $base = self::base($db, $f);
+    $fuente = self::inmuebles($db);
+    $detalle = [];
+    $resumen = [];
+    foreach ($base['portales'] as $slug) {
+      $regs = $base['registros'][$slug] ?? [];
+      $filas = $regs ? self::conciliarPortal($slug, $fuente['inmuebles'], $regs) : [];
+      $resumen[] = self::resumenPortal($slug, $regs, $filas);
+      foreach ($filas as $x) if ($clase === '' || $x['clase'] === $clase) $detalle[] = $x;
+    }
+    $conDetalle = (string) param('incluir_detalle', '0') === '1';
+    $pag = self::pagina($detalle, $f);
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['portal' => $f['portal'], 'ambiente' => $f['ambiente'], 'clase' => $clase ?: null],
+      'inventario' => $fuente['resumen'],
+      'portales' => $resumen,
+      'paginacion' => $conDetalle ? $pag['paginacion'] : null,
+      'detalle' => $conDetalle ? array_map(fn($x) => self::salidaConciliacion($x, $conCodigo), $pag['filas']) : null,
+      'meta' => self::meta(),
+    ]);
+  }
+
+  /** GET reportes/portales/anuncios */
+  public static function anuncios()
+  {
+    $conCodigo = self::acceso();
+    $db = db();
+    $f = self::filtros();
+    $estado = trim((string) param('estado', ''));
+    $base = self::base($db, $f);
+    $inmuebles = self::inmuebles($db)['inmuebles'];
+    $filas = [];
+    foreach ($base['portales'] as $slug) {
+      foreach ($base['registros'][$slug] ?? [] as $r) {
+        if ($estado !== '' && $r['estado'] !== $estado) continue;
+        $filas[] = self::anuncio($slug, $r, $inmuebles[$r['codigo']] ?? null, $conCodigo);
+      }
+    }
+    $pag = self::pagina($filas, $f);
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['portal' => $f['portal'], 'ambiente' => $f['ambiente'], 'estado' => $estado ?: null],
+      'paginacion' => $pag['paginacion'],
+      'anuncios' => $pag['filas'],
+      'meta' => self::meta(),
+    ]);
+  }
+
+  /** GET reportes/portales/cupos */
+  public static function cupos()
+  {
+    self::acceso();
+    $db = db();
+    $p = DB_PREFIX;
+    $limites = [];
+    foreach (self::q($db, "SELECT funcion, valor FROM {$p}jet_cct_confi_sistema WHERE funcion IN ('" . implode("','", array_keys(self::PRODUCTOS)) . "')") as $r) {
+      if (is_numeric(trim((string) $r['valor']))) $limites[$r['funcion']] = (int) $r['valor'];
+    }
+    $colsF = self::columnas($db, "{$p}jet_cct_funcionarios");
+    $colsI = self::columnas($db, "{$p}jet_cct_inmuebles");
+    $asignados = [];
+    $fichas = [];
+    foreach (self::PRODUCTOS as $k => [, , , $colInm]) {
+      if (isset($colsF[$k])) {
+        $r = self::q($db, "SELECT SUM(GREATEST(0, CAST(COALESCE(NULLIF(TRIM(`{$k}`), ''), '0') AS SIGNED))) AS n FROM {$p}jet_cct_funcionarios
+          WHERE activo = 'Si' AND TRIM(id_cargo) IN ('" . implode("','", self::CARGOS_CON_CUPO) . "')");
+        $asignados[$k] = (int) ($r[0]['n'] ?? 0);
+      }
+      if (isset($colsI[$colInm])) {
+        $fichas[$k] = ['publicos' => 0, 'no_publicos' => 0];
+        foreach (self::q($db, "SELECT DISTINCT TRIM(CAST(codigo AS CHAR)) AS codigo, estado FROM {$p}jet_cct_inmuebles
+          WHERE LOWER(TRIM(COALESCE(`{$colInm}`, ''))) IN ('1', 'si', 'sí', 'yes', 'true', 'activo', 'activa', 'destacado', 'promocionado')") as $r) {
+          $fichas[$k][OfertaCobertura::esPublico((string) $r['estado']) ? 'publicos' : 'no_publicos']++;
+        }
+      }
+    }
+    $pendientes = null;
+    if (self::existe($db, "{$p}skc_destacado_solicitudes")) {
+      $pendientes = array_fill_keys(array_keys(self::PRODUCTOS), 0);
+      foreach (self::q($db, "SELECT portal, COUNT(*) AS n FROM {$p}skc_destacado_solicitudes WHERE estado = 'pendiente' GROUP BY portal") as $r) {
+        if (isset($pendientes[$r['portal']])) $pendientes[$r['portal']] = (int) $r['n'];
+      }
+    }
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso(time()),
+      'productos' => self::productos($limites, $asignados, $fichas, $pendientes),
+      'meta' => [
+        'limite_interno' => 'Límite general configurado en el panel de portales. No es el contrato: no sirve para calcular el uso de lo pagado.',
+        'asignados' => 'Suma de los cupos repartidos a los funcionarios activos con cargo habilitado.',
+        'marcados' => 'Inmuebles con el destacado marcado en su ficha. no_publicos: marcados que ya no están públicos (cupo por revisar). La ficha no prueba que el portal lo muestre destacado.',
+        'pendiente' => 'contratados, consumidos, saldo, uso_pct, vigencia y comprobante salen null hasta registrar el contrato y la lectura del proveedor.',
+        'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso son unidades diferentes.',
+      ],
+    ]);
+  }
+
+  // ======================================================================
+  //  Reglas (sin base de datos; tests/ReportePortalesTest.php)
+  // ======================================================================
+
+  /** Productos con lo que se sabe hoy; lo del contrato queda null. */
+  public static function productos(array $limites, array $asignados, array $fichas, ?array $pendientes): array
+  {
+    $out = [];
+    foreach (self::PRODUCTOS as $k => [$portal, $producto, $unidad]) {
+      $lim = $limites[$k] ?? null;
+      $asig = $asignados[$k] ?? null;
+      $out[] = ['clave' => $k, 'portal' => $portal, 'producto' => $producto, 'unidad' => $unidad,
+        'limite_interno' => $lim, 'asignados' => $asig,
+        'sin_asignar' => $lim !== null && $asig !== null ? $lim - $asig : null,
+        'marcados' => $fichas[$k] ?? null, 'solicitudes_pendientes' => $pendientes[$k] ?? null,
+        'contratados' => null, 'consumidos' => null, 'saldo' => null, 'uso_pct' => null, 'estado' => 'pendiente_contrato'];
+    }
+    return $out;
+  }
+
+  /** Operaciones que hoy se pueden anunciar: público, con precio y, en arriendo, sin contrato entregado. [operacion => precio] */
+  public static function elegibles(array $i): array
+  {
+    if (!$i['publico']) return [];
+    $out = [];
+    if ($i['modalidad'] !== 'venta' && $i['canon'] !== null && !$i['contrato_vigente']) $out['arriendo'] = $i['canon'];
+    if ($i['modalidad'] !== 'arriendo' && $i['precio_venta'] !== null) $out['venta'] = $i['precio_venta'];
+    return $out;
+  }
+
+  /** Lo último que respondió el portal: operaciones con precio, administración, fotos, destacado y si está activo. */
+  public static function observado(string $slug, $respuesta): array
+  {
+    $vacio = ['operaciones' => [], 'administracion' => null, 'fotos' => null, 'destacado' => null, 'activo' => null];
+    $j = is_array($respuesta) ? $respuesta : json_decode((string) $respuesta, true);
+    if (!is_array($j)) return $vacio;
+    $num = fn($v) => is_numeric($v) && (float) $v > 0 ? (int) round((float) $v) : null;
+    $out = $vacio;
+    if ($slug === 'fincaraiz') {
+      $v = $j['listing_verification'] ?? null;
+      if (!is_array($v) || !isset($v['offer'])) return $vacio;
+      $out['operaciones'][$v['offer'] === 'sell' ? 'venta' : 'arriendo'] = $num($v['price'] ?? null);
+      $out['administracion'] = $num($v['administration']['price'] ?? null);
+      $out['fotos'] = is_array($v['photos'] ?? null) ? count($v['photos']) : null;
+      $out['activo'] = isset($v['status']) ? (int) $v['status'] === 4 : null;
+    } elseif ($slug === 'proppit') {
+      $v = null;
+      foreach ([$j['response']['data'] ?? null, $j['data'] ?? null, $j['response'] ?? null, $j] as $c) {
+        if (is_array($c) && is_array($c['operations'] ?? null)) { $v = $c; break; }
+      }
+      if ($v === null) return $vacio;
+      foreach ($v['operations'] as $o) {
+        if (isset($o['type'])) $out['operaciones'][$o['type'] === 'sell' ? 'venta' : 'arriendo'] = $num($o['price']['value'] ?? null);
+      }
+      $out['administracion'] = $num($v['property']['communityFees']['value'] ?? $v['communityFees']['value'] ?? null);
+      $out['fotos'] = is_array($v['multimedia']['pictures'] ?? null) ? count($v['multimedia']['pictures']) : null;
+      $out['destacado'] = isset($v['isBoosted']) ? (bool) $v['isBoosted'] : null;
+    } elseif ($slug === 'ciencuadras') {
+      if (isset($j['portal_check']['active'])) $out['activo'] = (bool) $j['portal_check']['active'];
+      $m = $j['property_check']['message'][0] ?? null;
+      if (is_array($m) && isset($m['transactionTypeId'])) {
+        $t = (int) $m['transactionTypeId'];
+        if ($t === 1 || $t === 3) $out['operaciones']['venta'] = $num($m['sellingPrice'] ?? null);
+        if ($t === 2 || $t === 3) $out['operaciones']['arriendo'] = $num($m['leasingFee'] ?? null);
+        if ($out['activo'] === null && isset($m['active'])) $out['activo'] = DemandaArriendo::clave((string) $m['active']) === 'activo';
+      }
+    } elseif ($slug === 'mercadolibre') {
+      foreach ([$j, $j['data'] ?? null, $j['item'] ?? null, $j['item']['data'] ?? null] as $c) {
+        if (!is_array($c) || !isset($c['price'])) continue;
+        $out['operaciones']['_'] = $num($c['price']); // la operación es la variante del registro
+        $out['fotos'] = is_array($c['pictures'] ?? null) ? count($c['pictures']) : null;
+        $out['activo'] = isset($c['status']) && is_string($c['status']) ? $c['status'] === 'active' : null;
+        break;
+      }
+    }
+    return $out;
+  }
+
+  /** Operaciones de un registro: [[operacion => precio|null], origen]. Origen: portal, variante o regla. */
+  public static function operacionesRegistro(string $slug, array $r, ?array $i): array
+  {
+    $obs = $r['observado']['operaciones'];
+    $variante = ['sale' => 'venta', 'rent' => 'arriendo'][$r['variante']] ?? null;
+    if ($variante !== null) return [[$variante => $obs['_'] ?? $obs[$variante] ?? null], 'variante'];
+    unset($obs['_']);
+    if ($obs) return [$obs, 'portal'];
+    if ($i === null) return [[], null];
+    if ($i['modalidad'] !== 'mixta') return [[$i['modalidad'] => null], 'regla'];
+    if ((self::PORTALES[$slug]['mixto'] ?? '') === 'una') return [[$i['canon'] !== null ? 'arriendo' : 'venta' => null], 'regla'];
+    return [['arriendo' => null, 'venta' => null], 'regla'];
+  }
+
+  /**
+   * Hallazgos de un inmueble en un portal: una fila por operación, con una sola clase. $i null: el registro no
+   * corresponde a ningún inmueble. $regs: registros del portal para ese código.
+   */
+  public static function evaluar(string $slug, ?array $i, array $regs): array
+  {
+    $eleg = $i !== null ? self::elegibles($i) : [];
+    $filas = [];
+    $cubiertas = [];
+    foreach ($regs as $r) {
+      if (!in_array($r['estado'], ['synced', 'pending', 'syncing', 'error'], true)) continue; // pausado, cerrado o sin enviar
+      [$ops, $origen] = self::operacionesRegistro($slug, $r, $i);
+      if (!$ops) $ops = ['' => null];
+      foreach ($ops as $op => $precio) {
+        $op = $op === '' ? null : $op;
+        $fila = ['portal' => $slug, 'inmueble' => $i, 'codigo' => $r['codigo'], 'registro' => $r, 'operacion' => $op, 'origen_operacion' => $origen,
+          'precio_ficha' => $op !== null ? ($eleg[$op] ?? null) : null, 'precio_portal' => $precio, 'motivo' => null];
+        $esElegible = $op !== null && isset($eleg[$op]);
+        if ($i === null) {
+          if ($r['estado'] === 'error' && !$r['external_id']) continue;
+          $fila['clase'] = 'por_homologar';
+        } elseif (in_array($r['estado'], ['pending', 'syncing'], true)) {
+          $fila['clase'] = $esElegible ? 'en_proceso' : ($i['publico'] ? self::claseNoElegible($i, $op) : 'retiro_pendiente');
+        } elseif ($r['estado'] === 'error') {
+          if ($esElegible) { $fila['clase'] = 'rechazado'; $fila['motivo'] = self::causa($r['error']); }
+          elseif ($r['external_id'] && !$i['publico']) { $fila['clase'] = 'retiro_pendiente'; $fila['motivo'] = self::causa($r['error']); }
+          else continue;
+        } elseif (!$esElegible) {
+          if ($r['observado']['activo'] === false) continue; // el portal ya lo dio por inactivo
+          $fila['clase'] = $i['publico'] ? self::claseNoElegible($i, $op) : 'retiro_pendiente';
+          if (!$i['publico']) $fila['motivo'] = 'estado_' . str_replace(' ', '_', DemandaArriendo::clave((string) $i['estado']));
+        } elseif ($r['observado']['activo'] === false) {
+          $fila['clase'] = 'ausente';
+          $fila['motivo'] = 'inactivo_en_portal';
+        } else {
+          $fila['clase'] = $precio !== null && $precio !== $eleg[$op] ? 'precio_distinto' : 'coincide';
+        }
+        if ($esElegible) $cubiertas[$op] = true;
+        $filas[] = $fila;
+      }
+    }
+    // Ausentes: en un portal de una sola operación por aviso basta con que una esté cubierta.
+    $faltan = array_diff_key($eleg, $cubiertas);
+    if (self::PORTALES[$slug]['mixto'] === 'una') $faltan = $cubiertas ? [] : array_slice($faltan, 0, 1, true);
+    foreach ($faltan as $op => $precio) {
+      $pausado = array_filter($regs, fn($r) => in_array($r['estado'], ['paused', 'closed'], true));
+      $filas[] = ['portal' => $slug, 'inmueble' => $i, 'codigo' => $i['codigo'], 'registro' => $regs ? reset($regs) : null, 'operacion' => $op,
+        'origen_operacion' => null, 'precio_ficha' => $precio, 'precio_portal' => null, 'clase' => 'ausente',
+        'motivo' => $pausado ? 'pausado_en_el_panel' : ($regs ? 'sin_aviso_de_la_operacion' : 'nunca_enviado')];
+    }
+    return $filas;
+  }
+
+  private static function claseNoElegible(array $i, ?string $op): string
+  {
+    return $op === 'arriendo' && $i['contrato_vigente'] ? 'contrato_vigente' : 'operacion_no_elegible';
+  }
+
+  /** Todas las filas de un portal: inmuebles públicos y registros de cualquiera. */
+  public static function conciliarPortal(string $slug, array $inmuebles, array $registros): array
+  {
+    $por = [];
+    foreach ($registros as $r) $por[$r['codigo']][] = $r;
+    $filas = [];
+    foreach ($inmuebles as $codigo => $i) {
+      if (!$i['publico'] && !isset($por[$codigo])) continue;
+      array_push($filas, ...self::evaluar($slug, $i, $por[$codigo] ?? []));
+      unset($por[$codigo]);
+    }
+    foreach ($por as $regs) array_push($filas, ...self::evaluar($slug, null, $regs));
+    return $filas;
+  }
+
+  public static function resumenPortal(string $slug, array $regs, array $filas): array
+  {
+    $base = ['portal' => $slug, 'nombre' => self::PORTALES[$slug]['nombre'], 'publicacion_mixta' => self::PORTALES[$slug]['mixto']];
+    if (!$regs) {
+      return $base + ['estado' => 'sin_registros', 'registros' => null, 'clases' => null, 'por_operacion' => null, 'causas_rechazo' => null, 'precio_verificado' => null,
+        'cambios_sin_enviar' => null, 'ultima_confirmacion' => null];
+    }
+    $clases = array_fill_keys(self::CLASES, 0);
+    $ops = ['arriendo' => $clases, 'venta' => $clases];
+    $causas = [];
+    $conPrecio = $publicados = $sinEnviar = 0;
+    foreach ($filas as $x) {
+      $clases[$x['clase']]++;
+      if ($x['operacion'] !== null) $ops[$x['operacion']][$x['clase']]++;
+      if ($x['clase'] === 'rechazado') $causas[$x['motivo']] = ($causas[$x['motivo']] ?? 0) + 1;
+      if (in_array($x['clase'], ['coincide', 'precio_distinto'], true)) {
+        $publicados++;
+        if ($x['precio_portal'] !== null) $conPrecio++;
+        if (self::cambioSinEnviar($x['inmueble'], $x['registro'])) $sinEnviar++;
+      }
+    }
+    arsort($causas);
+    $estados = array_count_values(array_column($regs, 'estado'));
+    $conf = array_filter(array_column($regs, 'confirmado'));
+    return $base + ['estado' => 'segun_registro', 'registros' => ['total' => count($regs), 'por_estado' => $estados], 'clases' => $clases, 'por_operacion' => $ops,
+      'causas_rechazo' => $causas ?: new stdClass(), 'precio_verificado' => ['publicados' => $publicados, 'con_precio_del_portal' => $conPrecio],
+      'cambios_sin_enviar' => $sinEnviar, 'ultima_confirmacion' => $conf ? DemandaArriendo::iso(max($conf)) : null];
+  }
+
+  /** La ficha cambió después de la última confirmación del portal. null si falta una de las dos fechas. */
+  public static function cambioSinEnviar(?array $i, ?array $r): ?bool
+  {
+    if (($i['modificado'] ?? null) === null || ($r['confirmado'] ?? null) === null) return null;
+    return $i['modificado'] > $r['confirmado'];
+  }
+
+  /** Categoría de un error del portal. El texto crudo no sale: puede traer la petición completa. */
+  public static function causa(?string $error): string
+  {
+    $e = DemandaArriendo::clave((string) $error);
+    $reglas = [
+      'sin_cupo' => '/no[ _]quota/', 'venta_y_arriendo_no_admitidos' => '/sellandrentnotsupported/', 'ya_existe' => '/already exists|duplicate entry/',
+      'area' => '/requiere (totalarea|floorarea)|\barea\b[^"]{0,60}(mayor|debe)/', 'ubicacion' => '/(faltan?|requiere|debe)[^"]{0,40}(coordenadas|latitud|longitud)|no se encontro (la ciudad|el departamento)/',
+      'fotos' => '/\bfotos?\b|"images":\[\{/', 'precio' => '/precio[^"]{0,30}(debe|mayor)|existir precio/', 'dato_invalido' => '/el campo \w+ debe/', 'tarea_sin_resultado' => '/task_expired|task id not found/',
+      'identidad_desconocida' => '/remote_identity_unknown|referencias ambiguas/', 'fallo_del_portal' => '/server error|timeout|timed out|\b50[0-4]\b|\b429\b/',
+    ];
+    if ($e === '') return 'sin_detalle';
+    foreach ($reglas as $causa => $re) if (preg_match($re, $e)) return $causa;
+    return 'otra';
+  }
+
+  private static function anuncio(string $slug, array $r, ?array $i, bool $conCodigo): array
+  {
+    [$ops, $origen] = self::operacionesRegistro($slug, $r, $i);
+    $iso = fn(?int $t) => $t !== null ? DemandaArriendo::iso($t) : null;
+    $o = $r['observado'];
+    $eleg = $i !== null ? self::elegibles($i) : [];
+    $salida = ['portal' => $slug, 'ref' => OfertaCobertura::ref($r['codigo']), 'homologado' => $i !== null, 'variante' => $r['variante'],
+      'operaciones' => array_map(fn($op, $p) => ['operacion' => $op, 'precio_portal' => $p, 'precio_ficha' => $eleg[$op] ?? null], array_keys($ops), $ops),
+      'origen_operacion' => $origen,
+      'estado_deseado' => $i === null ? null : ($eleg ? 'publicado' : 'retirado'),
+      'estado_registrado' => $r['estado'],
+      'estado_observado' => $o['activo'] === null ? null : ($o['activo'] ? 'activo' : 'inactivo'),
+      'causa_rechazo' => $r['estado'] === 'error' ? self::causa($r['error']) : null,
+      'intentos' => $r['intentos'], 'fecha_envio' => $iso($r['intento']), 'fecha_confirmacion' => $iso($r['confirmado']),
+      'cambio_sin_enviar' => self::cambioSinEnviar($i, $r),
+      'administracion_portal' => $o['administracion'], 'administracion_ficha' => $i['administracion'] ?? null,
+      'fotos_portal' => $o['fotos'], 'destacado_portal' => $o['destacado'], 'fecha_retiro' => null];
+    if ($conCodigo) $salida += ['codigo' => $r['codigo'], 'id_externo' => $r['external_id'], 'url' => $r['url']];
+    return $salida;
+  }
+
+  private static function salidaConciliacion(array $x, bool $conCodigo): array
+  {
+    $r = $x['registro'];
+    $i = $x['inmueble'];
+    $salida = ['portal' => $x['portal'], 'ref' => OfertaCobertura::ref($x['codigo']), 'operacion' => $x['operacion'], 'clase' => $x['clase'], 'motivo' => $x['motivo'],
+      'precio_ficha' => $x['precio_ficha'], 'precio_portal' => $x['precio_portal'], 'origen_operacion' => $x['origen_operacion'],
+      'barrio' => $i['barrio'] ?? null, 'tipo' => $i['tipo'] ?? null, 'modalidad' => $i['modalidad'] ?? null, 'estado_ficha' => $i['estado'] ?? null,
+      'estado_registrado' => $r['estado'] ?? null, 'fecha_confirmacion' => ($r['confirmado'] ?? null) !== null ? DemandaArriendo::iso($r['confirmado']) : null,
+      'cambio_sin_enviar' => self::cambioSinEnviar($i, $r)];
+    if ($conCodigo) $salida += ['codigo' => $x['codigo'], 'id_externo' => $r['external_id'] ?? null, 'url' => $r['url'] ?? null];
+    return $salida;
+  }
+
+  public static function meta(): array
+  {
+    return [
+      'alcance' => 'Compara la ficha SKC con el registro del panel de portales, no con una lectura del catálogo del portal. No prueba visibilidad pública ni detecta copias repetidas o anuncios que el panel no conoce.',
+      'elegible' => 'Inmueble Público, con precio de la operación y, en arriendo, sin contrato entregado vigente. Un mixto arrendado solo es elegible en venta. Que falte en un portal es un faltante solo si Mercadeo lo destinó a él.',
+      'publicacion_mixta' => 'una: un aviso con una sola operación (arriendo si tiene canon); juntas: un aviso con las dos; separadas: un aviso por operación (dos cupos).',
+      'clases' => [
+        'coincide' => 'Publicado según el registro. Si precio_portal es null, el precio no está verificado.',
+        'precio_distinto' => 'El precio de la última respuesta del portal no es el de la ficha (canon sin administración).',
+        'ausente' => 'Elegible y sin aviso publicado (motivo: nunca_enviado, pausado_en_el_panel, sin_aviso_de_la_operacion o inactivo_en_portal).',
+        'en_proceso' => 'Enviado, sin respuesta final.', 'rechazado' => 'El último envío falló (motivo = causa).',
+        'contrato_vigente' => 'Anunciado en arriendo con un contrato entregado vigente.',
+        'retiro_pendiente' => 'El inmueble ya no es Público y el registro no confirma su retiro: revisar si sigue visible.',
+        'operacion_no_elegible' => 'Público, pero anunciado en una operación que la ficha no tiene o sin precio.',
+        'por_homologar' => 'El registro no corresponde a ningún inmueble del inventario.',
+      ],
+      'pendiente' => [
+        'lectura directa del catálogo de cada portal guardada con su fecha (duplicados, visibles sin registro)', 'fecha de retiro e historial de cambios por anuncio',
+        'contratos, consumo y saldo por paquete', 'impresiones, visitas, contactos e inversión por anuncio y día',
+      ],
+      'uso' => 'Solo para revisión: no ejecuta altas, bajas ni compras.',
+    ];
+  }
+
+  // ======================================================================
+  //  Base de datos
+  // ======================================================================
+
+  /** Exige token o sesión de administrador. Devuelve si se pueden mostrar el código comercial y los enlaces. */
+  private static function acceso(): bool
+  {
+    $a = DemandaArriendo::alcance();
+    if ($a['rol'] !== 'gerencia') {
+      json(['success' => false, 'error' => true, 'message' => 'La auditoría de portales es para gerencia y mercadeo (token con rol gerencia o sesión de administrador).'], 403);
+    }
+    return (string) param('incluir_codigo', '0') === '1';
+  }
+
+  private static function filtros(): array
+  {
+    $portal = DemandaArriendo::clave((string) param('portal', ''));
+    if ($portal !== '' && !isset(self::PORTALES[$portal])) {
+      json(['success' => false, 'error' => true, 'message' => 'portal: ' . implode(', ', array_keys(self::PORTALES)) . '.'], 400);
+    }
+    $limit = (int) param('limit', self::LIMITE);
+    return ['portal' => $portal ?: null, 'ambiente' => trim((string) param('ambiente', 'production')) ?: 'production',
+      'limit' => max(1, min(self::LIMITE, $limit ?: self::LIMITE)), 'cursor' => max(0, (int) param('cursor', 0))];
+  }
+
+  private static function pagina(array $filas, array $f): array
+  {
+    $pag = array_slice($filas, $f['cursor'], $f['limit']);
+    $fin = $f['cursor'] + count($pag);
+    return ['filas' => $pag, 'paginacion' => ['total' => count($filas), 'limit' => $f['limit'], 'cursor' => $f['cursor'],
+      'siguiente_cursor' => $fin < count($filas) ? $fin : null]];
+  }
+
+  /** Registros del panel de portales por portal. */
+  private static function base(mysqli $db, array $f): array
+  {
+    foreach (['property_sync_statuses', 'properties', 'integrations'] as $t) {
+      if (!self::existe($db, $t)) {
+        json(['success' => false, 'error' => true, 'message' => "No está la tabla {$t} del panel de portales en esta base."], 503);
+      }
+    }
+    $slugs = $f['portal'] ? [$f['portal']] : array_keys(self::PORTALES);
+    $out = [];
+    foreach (self::q($db, "SELECT i.slug, TRIM(p.code) AS codigo, s.portal_variant, s.sync_status, s.external_id, s.external_url, s.last_response, s.last_error,
+        s.last_synced_at, s.last_attempt_at, s.attempts
+      FROM property_sync_statuses s JOIN integrations i ON i.id = s.integration_id JOIN properties p ON p.id = s.property_id
+      WHERE i.slug IN ('" . implode("','", $slugs) . "') AND s.environment = '" . $db->real_escape_string($f['ambiente']) . "' ORDER BY s.id") as $r) {
+      $out[$r['slug']][] = ['codigo' => (string) $r['codigo'], 'variante' => (string) $r['portal_variant'], 'estado' => (string) $r['sync_status'],
+        'external_id' => $r['external_id'] ?: null, 'url' => $r['external_url'] ?: null, 'error' => $r['last_error'],
+        'observado' => self::observado($r['slug'], $r['last_response']), 'confirmado' => self::utc($r['last_synced_at']),
+        'intento' => self::utc($r['last_attempt_at']), 'intentos' => (int) $r['attempts']];
+    }
+    return ['portales' => $slugs, 'registros' => $out];
+  }
+
+  /** Inmuebles por código (si un código está repetido, gana la ficha pública). */
+  private static function inmuebles(mysqli $db): array
+  {
+    $p = DB_PREFIX;
+    $contratos = [];
+    if (self::existe($db, "{$p}jet_cct_contratos_arrendamiento")) {
+      foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha_entrega, fecha_recibo, estado FROM {$p}jet_cct_contratos_arrendamiento
+        WHERE TRIM(COALESCE(id_inmueble, '')) <> ''") as $r) {
+        $contratos[$r['codigo']][] = ['entrega' => DemandaArriendo::ts($r['fecha_entrega']), 'recibo' => DemandaArriendo::ts($r['fecha_recibo']), 'estado' => (string) $r['estado']];
+      }
+    }
+    $ahora = time();
+    $out = [];
+    $repetidos = [];
+    foreach (self::q($db, "SELECT TRIM(CAST(codigo AS CHAR)) AS codigo, estado, tipo_inmueble, tipo_negocio, barrio, precio_arriendo, precio_venta, precio_admin,
+        fecha_actualizacion, cct_modified FROM {$p}jet_cct_inmuebles WHERE TRIM(COALESCE(codigo, '')) <> '' ORDER BY _ID") as $r) {
+      $c = (string) $r['codigo'];
+      $publico = OfertaCobertura::esPublico((string) $r['estado']);
+      if (isset($out[$c])) {
+        $repetidos[$c] = true;
+        if ($out[$c]['publico'] || !$publico) continue;
+      }
+      $mod = array_filter([DemandaArriendo::ts($r['fecha_actualizacion']), DemandaArriendo::ts($r['cct_modified'])]);
+      $out[$c] = ['codigo' => $c, 'estado' => trim((string) $r['estado']) ?: null, 'publico' => $publico, 'modalidad' => OfertaCobertura::modalidad($r['tipo_negocio']),
+        'tipo' => trim((string) $r['tipo_inmueble']) ?: null, 'barrio' => trim((string) $r['barrio']) ?: null,
+        'canon' => OfertaCobertura::numero($r['precio_arriendo']), 'precio_venta' => OfertaCobertura::numero($r['precio_venta']),
+        'administracion' => OfertaCobertura::numero($r['precio_admin']), 'modificado' => $mod ? max($mod) : null,
+        'contrato_vigente' => OfertaCobertura::contratoAlCorte($contratos[$c] ?? [], $ahora) !== null];
+    }
+    $sinModalidad = 0;
+    $res = ['publicos' => 0, 'operaciones_elegibles' => ['arriendo' => 0, 'venta' => 0], 'mixtos' => 0, 'publicos_sin_operacion_elegible' => 0];
+    foreach ($out as $c => $i) {
+      if ($i['modalidad'] === null) {
+        if ($i['publico']) $sinModalidad++;
+        $out[$c]['modalidad'] = 'venta'; // sin tipo de negocio válido: queda sin precio elegible
+        $out[$c]['precio_venta'] = null;
+        $i = $out[$c];
+      }
+      if (!$i['publico']) continue;
+      $res['publicos']++;
+      if ($i['modalidad'] === 'mixta') $res['mixtos']++;
+      $e = self::elegibles($i);
+      foreach ($e as $op => $x) $res['operaciones_elegibles'][$op]++;
+      if (!$e) $res['publicos_sin_operacion_elegible']++;
+    }
+    return ['inmuebles' => $out, 'resumen' => $res + ['publicos_sin_tipo_de_negocio' => $sinModalidad, 'codigos_repetidos_en_la_ficha' => count($repetidos)]];
+  }
+
+  /** Fecha del panel de portales (Laravel guarda en UTC). */
+  private static function utc($v): ?int
+  {
+    if ($v === null || $v === '' || strpos((string) $v, '0000') === 0) return null;
+    try { return (new DateTimeImmutable((string) $v, new DateTimeZone('UTC')))->getTimestamp(); } catch (Exception $e) { return null; }
+  }
+
+  private static function q(mysqli $db, string $sql): array
+  {
+    $res = $db->query($sql);
+    if (!$res) json(['success' => false, 'error' => true, 'message' => 'Error consultando los portales', 'detail' => $db->error], 500);
+    return fetch_all_assoc($res);
+  }
+
+  private static function existe(mysqli $db, string $tabla): bool
+  {
+    $r = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($tabla) . "'");
+    return $r && $r->num_rows > 0;
+  }
+
+  private static function columnas(mysqli $db, string $tabla): array
+  {
+    $out = [];
+    $r = $db->query("SHOW COLUMNS FROM `{$tabla}`");
+    if ($r) while ($c = $r->fetch_assoc()) $out[$c['Field']] = true;
+    return $out;
+  }
+}

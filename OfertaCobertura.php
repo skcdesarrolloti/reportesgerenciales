@@ -94,7 +94,8 @@ class OfertaCobertura
     $cols = self::columnas($db, $inm);
     $o = fn(string $c) => isset($cols[$c]) ? "`{$c}`" : "NULL AS `{$c}`";
     $filas = self::q($db, "SELECT TRIM(CAST(codigo AS CHAR)) AS codigo, estado, fecha_publicacion, tipo_inmueble, tipo_negocio, barrio,
-        precio_arriendo, precio_venta, precio_admin, {$o('area_construida')}, {$o('area_privada')}, {$o('habitaciones')}
+        precio_arriendo, precio_venta, precio_admin, {$o('area_construida')}, {$o('area_privada')}, {$o('habitaciones')}, {$o('estrato')}, {$o('ruta')},
+        {$o('fecha_actualizacion')}, {$o('cct_modified')}
       FROM {$inm} WHERE TRIM(COALESCE(codigo, '')) <> '' AND TRIM(COALESCE(tipo_negocio, '')) <> ''");
 
     $eventos = [];
@@ -134,7 +135,6 @@ class OfertaCobertura
     }
     $consultas = $conConsultas ? self::consultas($db, $desde, $corte) : [];
 
-    $secreto = DemandaArriendo::secretoSeudonimo();
     $out = [];
     foreach ($filas as $r) {
       $codigo = (string) $r['codigo'];
@@ -146,7 +146,7 @@ class OfertaCobertura
       $dias = self::diasPublicado($intervalos, $desde, $corte);
       $out[] = [
         'codigo' => $codigo,
-        'ref' => 'i_' . substr(hash_hmac('sha256', 'inmueble:' . $codigo, $secreto), 0, 16),
+        'ref' => self::ref($codigo),
         'barrio' => trim((string) $r['barrio']) ?: null,
         'clave_barrio' => self::claveBarrio((string) $r['barrio']) ?: 'sin barrio',
         'tipo' => trim((string) $r['tipo_inmueble']) ?: null,
@@ -162,6 +162,10 @@ class OfertaCobertura
         'administracion' => self::numero($r['precio_admin']),
         'area' => self::area($r['area_privada'] ?? null) ?? self::area($r['area_construida'] ?? null),
         'habitaciones' => ctype_digit(trim((string) ($r['habitaciones'] ?? ''))) ? (int) trim((string) $r['habitaciones']) : null,
+        'estrato' => trim((string) ($r['estrato'] ?? '')) ?: null,
+        'ruta' => trim((string) ($r['ruta'] ?? '')) ?: null,
+        'area_privada' => self::area($r['area_privada'] ?? null),
+        'ficha_actualizada' => max(DemandaArriendo::ts($r['fecha_actualizacion'] ?? null) ?? 0, DemandaArriendo::ts($r['cct_modified'] ?? null) ?? 0) ?: null,
         'dias_publicado' => $dias,
         'consultas' => $consultas[$codigo] ?? ['unicas' => 0, 'tareas' => 0, 'por_canal' => []],
       ];
@@ -441,6 +445,8 @@ class OfertaCobertura
       'contrato_al_corte' => $i['contrato'] ? ['fecha_contrato' => $iso($i['contrato']['fecha']), 'fecha_entrega' => $iso($i['contrato']['entrega']),
         'inicio' => $iso($i['contrato']['inicio']), 'fin' => $iso($i['contrato']['fin'])] : null,
       'canon' => $i['canon'], 'precio_venta' => $i['precio_venta'], 'administracion' => $i['administracion'], 'area_m2' => $i['area'],
+      'area_privada_m2' => $i['area_privada'] ?? null, 'estrato' => $i['estrato'] ?? null, 'ruta' => $i['ruta'] ?? null,
+      'ficha_actualizada' => $iso($i['ficha_actualizada'] ?? null),
       'habitaciones' => $i['habitaciones'], 'dias_publicado' => $i['dias_publicado'], 'consultas' => $i['consultas'],
     ];
   }
@@ -502,7 +508,13 @@ class OfertaCobertura
     return strtotime(date('Y-m-01 00:00:00', $corte));
   }
 
-  private static function numero($raw): ?int
+  /** Seudónimo estable de un inmueble (el mismo en cobertura y en portales). */
+  public static function ref(string $codigo): string
+  {
+    return 'i_' . substr(hash_hmac('sha256', 'inmueble:' . $codigo, DemandaArriendo::secretoSeudonimo()), 0, 16);
+  }
+
+  public static function numero($raw): ?int
   {
     $s = trim((string) $raw);
     if ($s === '') return null;

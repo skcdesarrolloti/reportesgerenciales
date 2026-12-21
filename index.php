@@ -54,6 +54,7 @@ require_once __DIR__ . '/ReporteCitas.php';
 require_once __DIR__ . '/DemandaArriendo.php';
 require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
+require_once __DIR__ . '/ReportePortales.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
 require_once __DIR__ . '/ReporteClubPPH.php';
@@ -465,6 +466,18 @@ switch ($route) {
   case 'reportes/oferta/cobertura':
     if ($method !== 'GET') method_not_allowed('GET');
     OfertaCobertura::cobertura();
+    break;
+  case 'reportes/portales/conciliacion':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReportePortales::conciliacion();
+    break;
+  case 'reportes/portales/anuncios':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReportePortales::anuncios();
+    break;
+  case 'reportes/portales/cupos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReportePortales::cupos();
     break;
   case 'reportes/avisos':
     if ($method !== 'GET') method_not_allowed('GET');

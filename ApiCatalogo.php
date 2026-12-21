@@ -47,7 +47,8 @@ class ApiCatalogo
       'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
       'reportes/tickets/conversion/detalle', 'reportes/tickets/conversion/eventos', 'reportes/tickets/conversion/tiempos',
       // Cobertura y demanda por barrio (DistrictCoverage): oferta con year=all y corte, por modalidad, y el directorio.
-      'reportes/oferta', 'barrios/listar',
+      'reportes/oferta', 'reportes/oferta/cobertura', 'barrios/listar',
+      'compensacion/informe-anual', 'compensacion/variables', 'reportes/precaptaciones/conversion',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [
@@ -453,7 +454,7 @@ class ApiCatalogo
   {
     $modo = class_exists('ApiClaves') ? ApiClaves::modoEfectivo() : 'abierta';
     $base = 'Servidores (cartera y paneles): el token único de la API en la cabecera X-Reportes-Token (REPORTES_API_TOKEN en config.php, el mismo valor en todos). Navegador y vistas ?embed=1 firmadas: la sesión de acceso por cargo en Authorization: Bearer.'
-      . ' Excepción: reportes/tickets/conversion/detalle, /eventos y /tiempos (demanda de arriendo, datos por persona) y reportes/tickets/intervenciones piden siempre token o sesión, en cualquier modo; con token se envía rol (gerencia, equipo o consultor) y una sesión que no es de administrador solo ve sus tareas. reportes/tickets/intervenciones/registrar solo acepta el token.';
+      . ' Excepción: reportes/tickets/conversion/detalle, /eventos y /tiempos (demanda de arriendo, datos por persona) , reportes/tickets/intervenciones y reportes/portales/* (estas, solo gerencia) piden siempre token o sesión, en cualquier modo; con token se envía rol (gerencia, equipo o consultor) y una sesión que no es de administrador solo ve sus tareas. reportes/tickets/intervenciones/registrar solo acepta el token.';
     if (class_exists('ApiClaves') && ApiClaves::modo() !== ApiClaves::modoEfectivo()) $base .= ' Atención: se pidió el modo ' . ApiClaves::modo() . ', pero falta REPORTES_ENLACE_SECRET y se aplica registrar.';
     return [
       'abierta' => 'Modo abierta: no se pide token. ',
