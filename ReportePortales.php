@@ -544,10 +544,10 @@ class ReportePortales
       'cobertura' => [
         'completa' => 'El portal entregó todo su inventario: lo que no aparece ya no está.',
         'parcial' => 'El listado no cuadra con el cupo que el portal dice usar (pasa en Finca Raíz): no se afirma que algo falte y no_visible sale null.',
-        'referencias_conocidas' => 'Proppit no ofrece un listado: se consulta cada referencia registrada. No se ven anuncios que el panel no conozca.',
+        'referencias_conocidas' => 'Se consultó el estado de cada anuncio uno por uno. Ciencuadras: todos los de su inventario, que también trae inactivos y eliminados (esos no cuentan). Proppit: solo las referencias que el panel conoce.',
       ],
       'clases' => [
-        'coincide' => 'Visible en el portal. Si precio_portal es null, ese portal no informa el precio (Ciencuadras).', 'precio_distinto' => 'Visible con un precio distinto al de la ficha.',
+        'coincide' => 'Visible en el portal. Si precio_portal es null, el portal no informó el precio.', 'precio_distinto' => 'Visible con un precio distinto al de la ficha.',
         'duplicado' => 'Otro anuncio visible del mismo inmueble y operación. Las copias con la misma referencia solo se cuentan en duplicados.copias_adicionales.',
         'no_visible' => 'Elegible y no aparece. Es un faltante solo si Mercadeo lo destinó a ese portal.', 'retirado_visible' => 'El inmueble ya no es Público y el anuncio sigue visible.',
         'contrato_vigente' => 'Visible en arriendo con un contrato entregado vigente.', 'operacion_no_elegible' => 'Visible en una operación que la ficha no tiene o sin precio.',
