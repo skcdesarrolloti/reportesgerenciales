@@ -101,11 +101,13 @@ class DemandaArriendo
     $fuentes = self::fuentes($db, array_column($pagina['filas'], '_ID'));
     // incluir_oferta=1: oferta compatible al crear cada tarea (OfertaCobertura). Lee todo el inventario: pídalo solo si se usa.
     $indiceOferta = self::siNo(param('incluir_oferta', '0')) ? self::indiceOferta($db, $ahora) : null;
+    $idsBarrios = OfertaCobertura::idsCatalogo($db);
     $filas = [];
     foreach ($pagina['filas'] as $t) {
       $id = (int) $t['_ID'];
       $eventos = self::cronologia($t, self::fuentesDe($fuentes, $id), $ahora);
       $filas[] = self::fila($t, $eventos, self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora, $fuentes['inmuebles'] ?? [], $fuentes['barrios'] ?? [], $f['tema'], $indiceOferta);
+      $filas[count($filas) - 1]['demanda']['barrios_aceptados'] = self::barriosAceptados($filas[count($filas) - 1]['demanda'], $idsBarrios);
     }
     $resumen = self::resumen($universo['filas'], $universo['busquedas']);
     $resumen['por_asesor'] = self::conciliarPorAsesor($universo['filas'], $universo['busquedas'], self::nombres($db, array_column($universo['filas'], 'id_empleado')));
@@ -568,6 +570,7 @@ class DemandaArriendo
     foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.cct_modified, t.fecha_actualizacion, t.tema_ayuda, t.medio, t.sucursal,
         t.estado, t.estado_comercial, t.estado_administrativo, t.id_empleado, t.nombre_empleado, t.id_creador, t.creador_por, t.id_llamada,
         t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.fecha_cita, t.fecha_recordatorio,
+        {$opc('barrios_pedidos')}, {$opc('presupuesto_minimo')}, {$opc('incluye_administracion')},
         t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante, t.id_inmueble,
         LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto,
         {$opc('fecha_retomar')}, {$opc('motivo_cierre')}, {$opc('fecha_cierre')}, {$opc('motivo_postergacion')}
@@ -588,6 +591,7 @@ class DemandaArriendo
       $lo = function (string $c) use ($lc) { return isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`"; };
       foreach (self::q($db, "SELECT l._ID, l.id_ticket, l.fecha, l.cct_created, l.medio, l.id_empleado, l.merece_ticket,
           {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
+          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')},
           LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
         FROM {$llamadas} l WHERE {$donde}") as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
@@ -2150,7 +2154,7 @@ class DemandaArriendo
       'barrios_pedidos' => $pedidos,
       'barrios_pedidos_claves' => array_values(array_unique(array_map([OfertaCobertura::class, 'claveBarrio'], $pedidos))),
       'preferencia_barrio' => $pref['preferencia'],
-      'barrios_alternativos' => null,
+      'barrios_alternativos' => array_values(array_filter($pedidos, fn($b) => $codigo !== null || $b !== ($barrioCampo[0] ?? $pedidos[0]))),
       'habitaciones' => null,
       'area_m2' => null,
       'confirmacion' => null,
@@ -2160,8 +2164,17 @@ class DemandaArriendo
       'canon_tope' => $tope,
       'canon_tope_fuente' => $fuenteTope,
       'canon_tope_descartado' => $tope === null ? $descartado : null,
-      'canon_incluye_administracion' => null,
-      'canon_cotizado' => $precios ? ['minimo' => min($precios), 'maximo' => max($precios), 'inmuebles_con_precio' => count($precios),
+      'canon_incluye_administracion' => self::siNoTexto($t['incluye_administracion'] ?? null) ?? self::siNoTexto($llamada['incluye_administracion'] ?? null),
+      'canon_minimo' => ($min = self::numero($t['presupuesto_minimo'] ?? null) ?? self::numero($llamada['presupuesto_minimo'] ?? null)) !== null
+        && $min <= $rango[1] && ($tope === null || $min <= $tope) ? $min : null,
+      'moneda' => 'COP',
+      'estratos_aceptados' => null,
+      // El principal es el barrio de la solicitud, si el cliente lo pidió (el de un anuncio no cuenta).
+      'barrio_principal' => $codigo === null && $pedidos ? ($barrioCampo && in_array($barrioCampo[0], $pedidos, true) ? $barrioCampo[0] : $pedidos[0]) : null,
+      'anuncios_relacionados' => array_merge(
+        $codigo !== null ? [['ref' => OfertaCobertura::ref($codigo), 'relacion' => 'consultado']] : [],
+        array_map(fn($c) => ['ref' => OfertaCobertura::ref((string) $c), 'relacion' => 'cotizado'], array_values(array_diff(array_map('strval', array_keys($cotizados)), [(string) $codigo])))
+      ),      'canon_cotizado' => $precios ? ['minimo' => min($precios), 'maximo' => max($precios), 'inmuebles_con_precio' => count($precios),
         'administracion_minima' => $admins ? min($admins) : null, 'administracion_maxima' => $admins ? max($admins) : null] : null,
       'requisitos' => ($q = trim(mb_substr(strip_tags((string) ($t['factores'] ?? '')), 0, 300))) !== '' ? $q : null,
       'fecha_mudanza' => $llamada && trim((string) ($llamada['mes_inmueble'] ?? '')) !== '' ? trim((string) $llamada['mes_inmueble']) : null,
@@ -2179,14 +2192,18 @@ class DemandaArriendo
 
   /**
    * Barrios que pidió el cliente (campo de la tarea o, si no, de la llamada) y su preferencia: expresada, sin_preferencia
-   * (el campo dice cualquiera, indiferente…) o no_registrada. Si la tarea nace de un anuncio, el barrio es el del
-   * inmueble consultado: no es preferencia.
+   * (el campo dice cualquiera, indiferente…) o no_registrada. Si la tarea nace de un anuncio, barrio es el del inmueble
+   * consultado: no es preferencia. barrios_pedidos (desde diciembre de 2026) sí lo es siempre: lo que el cliente pide o
+   * acepta, separado por comas, sin el barrio del anuncio.
    */
   public static function barriosPedidos(array $t, ?array $llamada): array
   {
     $codigo = trim((string) ($t['id_inmueble'] ?? ''));
-    if (ctype_digit($codigo) && (int) $codigo > 0) return ['barrios' => [], 'preferencia' => 'no_registrada', 'origen' => 'anuncio'];
-    $lista = self::barrios($t['barrio'] ?? '');
+    $anuncio = ctype_digit($codigo) && (int) $codigo > 0;
+    $coma = fn($v) => array_values(array_unique(array_filter(array_map('trim', explode(',', strip_tags((string) $v))), fn($b) => $b !== '')));
+    $lista = $coma($t['barrios_pedidos'] ?? '') ?: $coma($llamada['barrios_pedidos'] ?? '');
+    if (!$lista && $anuncio) return ['barrios' => [], 'preferencia' => 'no_registrada', 'origen' => 'anuncio'];
+    if (!$lista) $lista = self::barrios($t['barrio'] ?? '');
     if (!$lista && $llamada) $lista = self::barrios($llamada['barrio'] ?? '');
     $sin = false;
     $out = [];
@@ -2194,7 +2211,7 @@ class DemandaArriendo
       if (in_array(self::clave($b), self::SIN_PREFERENCIA, true)) { $sin = true; continue; }
       $out[] = $b;
     }
-    return ['barrios' => $out, 'preferencia' => $out ? 'expresada' : ($sin ? 'sin_preferencia' : 'no_registrada'), 'origen' => 'independiente'];
+    return ['barrios' => $out, 'preferencia' => $out ? 'expresada' : ($sin ? 'sin_preferencia' : 'no_registrada'), 'origen' => $anuncio ? 'anuncio' : 'independiente'];
   }
 
   /**
@@ -2329,6 +2346,23 @@ class DemandaArriendo
     return $cache;
   }
 
+  /** «Sí» o «No» de un campo del panel; null si está vacío o dice otra cosa. */
+  private static function siNoTexto($v): ?bool
+  {
+    return ['si' => true, 'no' => false][self::clave((string) $v)] ?? null;
+  }
+
+  /** Barrios que el cliente pide o acepta con su identificador del catálogo; una búsqueda sigue siendo una. */
+  public static function barriosAceptados(array $demanda, array $idsCatalogo): array
+  {
+    $out = [];
+    foreach ($demanda['barrios_pedidos'] ?? [] as $b) {
+      $k = OfertaCobertura::claveBarrio($b);
+      $out[$k] = $out[$k] ?? ['barrio' => $b, 'clave' => $k, 'barrio_ids' => $idsCatalogo[$k] ?? [], 'principal' => $b === ($demanda['barrio_principal'] ?? null)];
+    }
+    return array_values($out);
+  }
+
   /** Añade a la demanda la oferta compatible al solicitar (null si no se pidió incluir_oferta). */
   public static function conOferta(array $demanda, ?int $creada, string $tema, ?array $indice): array
   {
@@ -2357,12 +2391,14 @@ class DemandaArriendo
     $p = DB_PREFIX;
     $ll = "{$p}jet_cct_cct_llamadas";
     $conLlamada = self::existe($db, $ll) && isset(self::columnas($db, $ll)['barrio']);
+    $pedT = isset(self::columnas($db, "{$p}jet_cct_tickets")['barrios_pedidos']) ? 't.barrios_pedidos' : 'NULL';
+    $pedL = $conLlamada && isset(self::columnas($db, $ll)['barrios_pedidos']) ? 'l.barrios_pedidos' : 'NULL';
     $out = [];
     foreach (array_chunk($ids, 1000) as $lote) {
-      foreach (self::q($db, 'SELECT t._ID, t.barrio, t.id_inmueble' . ($conLlamada ? ', l.barrio AS barrio_llamada' : ', NULL AS barrio_llamada') . "
+      foreach (self::q($db, "SELECT t._ID, t.barrio, t.id_inmueble, {$pedT} AS barrios_pedidos, {$pedL} AS pedidos_llamada" . ($conLlamada ? ', l.barrio AS barrio_llamada' : ', NULL AS barrio_llamada') . "
         FROM {$p}jet_cct_tickets t" . ($conLlamada ? " LEFT JOIN {$ll} l ON TRIM(COALESCE(t.id_llamada, '')) <> '' AND l._ID = t.id_llamada" : '') . '
         WHERE t._ID IN (' . implode(',', $lote) . ')') as $r) {
-        $out[(int) $r['_ID']] = self::barriosPedidos($r, ['barrio' => $r['barrio_llamada']]);
+        $out[(int) $r['_ID']] = self::barriosPedidos($r, ['barrio' => $r['barrio_llamada'], 'barrios_pedidos' => $r['pedidos_llamada']]);
       }
     }
     return $out;
@@ -2484,7 +2520,7 @@ class DemandaArriendo
       'unicos' => 'No sume búsquedas o tickets únicos de varios meses: pida el rango completo.',
       'desistimientos' => 'Los tipos de inmueble de los desistimientos son otro universo que la falta de oferta (causa de cierre).',
       'no_registrado' => [
-        'demanda.canon_incluye_administracion', 'demanda.barrios_alternativos (aceptados por el cliente)', 'demanda.habitaciones', 'demanda.area_m2',
+        'demanda.estratos_aceptados', 'demanda.habitaciones', 'demanda.area_m2',
         'demanda.confirmacion (fecha y fuente con que el cliente confirmó sus requisitos)', 'tipo de inmueble pedido cuando la tarea nace de un anuncio',
         'demanda.inventario_compatible_al_buscar y precio_minimo_disponible sin incluir_oferta=1 (con él se calculan con la cobertura histórica)',
         'fecha de cancelación y de reprogramación de una cita', 'evidencia de la visita (solo se sabe si la cita tiene observación)',
@@ -2509,6 +2545,9 @@ class DemandaArriendo
         . 'hitos.solicitud ya no toma llamadas de búsquedas anteriores; demanda.barrios ya no trae el barrio del inmueble consultado.',
       'privacidad' => 'Sin teléfonos, correos, documentos, nombres del cliente ni textos de respuestas o notas. contacto.ref es un seudónimo estable.',
       'acceso' => 'Token de servidor (rol gerencia, equipo o consultor) o sesión: una sesión que no es de administrador solo ve sus tareas.',
+      'cambios_1_14_0' => 'barrios_pedidos, canon_minimo y canon_incluye_administracion salen de los campos nuevos del panel (barrios_pedidos, presupuesto_minimo, incluye_administracion); '
+        . 'una tarea que nace de un anuncio también trae los otros barrios que acepta el cliente. Nuevos: barrio_principal, barrios_aceptados (con identificadores; una búsqueda con varios sigue siendo una), '
+        . 'canon_minimo, moneda, estratos_aceptados y anuncios_relacionados.',
       'cambios_1_11_0' => 'demanda solo con requisitos del cliente: tipo_inmueble sale null si la tarea nace de un anuncio (el del anuncio va en tipo_inmueble_consultado); '
         . 'canon_tope ya no toma tickets.precio (precio de un anuncio o captación: queda en canon_tope_descartado); barrios_pedidos quita valores como «cualquiera» (preferencia_barrio = sin_preferencia); '
         . 'un barrio extraído del texto que es el del anuncio no es barrio_pedido. Nuevos: origen_busqueda, preferencia_barrio, barrios_pedidos_claves, tipo_inmueble_consultado, '

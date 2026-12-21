@@ -116,7 +116,7 @@ ok($indep['canon_tope'] === 2000000 && $indep['tipo_inmueble'] === 'Apartamento'
 $sin = $dd(['barrio' => 'Cualquiera', 'tipo_inmueble' => 'Apartamento']);
 ok($sin['preferencia_barrio'] === 'sin_preferencia' && $sin['barrios_pedidos'] === [], 'cualquiera = sin preferencia, no un barrio');
 ok($dd([])['preferencia_barrio'] === 'no_registrada', 'sin dato: no registrada');
-ok($indep['habitaciones'] === null && $indep['barrios_alternativos'] === null, 'lo que el panel no registra sale null');
+ok($indep['habitaciones'] === null && $indep['barrios_alternativos'] === ['Crespo'], 'lo que el panel no registra sale null; el segundo barrio es alternativo');
 
 // --- Demanda por barrio: dos barrios suman uno en cada barrio y uno en el consolidado
 $tareas = [

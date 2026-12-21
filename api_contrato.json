@@ -1,8 +1,21 @@
 {
-    "version": "1.13.0",
+    "version": "1.14.0",
     "fecha": "2026-12-21",
-    "huella": "8a1dc3ed8db6",
+    "huella": "527e59fa4f3d",
     "historial": [
+        {
+            "version": "1.14.0",
+            "fecha": "2026-12-21",
+            "huella": "527e59fa4f3d",
+            "resumen": "Captaciones: nueva reportes/captaciones/eventos (captada, publicada, reactivada, retirada, colocada y anulada, incremental, con ref, versión y control); ejecucion/mensual de Captaciones trae ref, id_captacion, fecha_captacion y fecha_publicacion con zona; el detalle de demanda usa los barrios que acepta el cliente, el presupuesto mínimo y la administración que ya guarda el panel; la cobertura lee «Publicado nuevamente»",
+            "detalle": {
+                "agregadas": [
+                    "reportes/captaciones/eventos"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.13.0",
             "fecha": "2026-12-21",
@@ -1519,6 +1532,16 @@
                 "tipo_inmueble",
                 "tipo_negocio",
                 "year"
+            ]
+        },
+        "reportes/captaciones/eventos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "cursor",
+                "ejemplos",
+                "limit"
             ]
         },
         "reportes/captaciones/indicadores": {

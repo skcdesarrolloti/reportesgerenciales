@@ -3199,6 +3199,28 @@ class Ejecucion
   // ============================================================
   // ================== EJECUCIÃƒâ€œN MENSUAL =======================
   // ============================================================
+  /**
+   * Identifica cada captación del detalle: ref seudónima del inmueble (la de reportes/oferta/cobertura), id_captacion (el de
+   * reportes/captaciones/eventos) y sus fechas con zona. fecha_evento es la publicación en la hora de la base (UTC en el
+   * hosting) y se conserva como estaba.
+   */
+  public static function identificarCaptaciones(array &$porMes): void
+  {
+    foreach ($porMes as &$filas) {
+      foreach ($filas as &$r) {
+        if (!array_key_exists('_codigo', $r)) continue;
+        $iso = fn($v) => ($t = CaptacionesEventos::fecha($v)) !== null ? DemandaArriendo::iso($t) : null;
+        $r['ref'] = trim((string) $r['_codigo']) !== '' ? OfertaCobertura::ref(trim((string) $r['_codigo'])) : null;
+        $r['id_captacion'] = 'cap:i' . $r['_ID'];
+        $r['fecha_publicacion'] = $iso($r['_publicacion']);
+        $r['fecha_captacion'] = $iso($r['_captacion']);
+        unset($r['_codigo'], $r['_publicacion'], $r['_captacion']);
+      }
+      unset($r);
+    }
+    unset($filas);
+  }
+
   public static function mensualTipoData($year, $tipo = 'Precaptaciones', $tipoValor = '', $idEmpleado = null, $includeDetalle = true, $includeDebug = false, $requestedArea = '')
   {
     $db   = db();
@@ -4793,6 +4815,8 @@ class Ejecucion
         'p',
         ['estado']
       );
+      $codigoExpr = self::hasColumn($db, $cfg['tabla_op_full'], 'codigo') ? 'TRIM(CAST(p.`codigo` AS CHAR))' : 'NULL';
+      $captacionExpr = self::hasColumn($db, $cfg['tabla_op_full'], 'fecha_captacion') ? 'p.`fecha_captacion`' : 'NULL';
       $detalleSql = "
             SELECT
                 MONTH({$dateExpr}) AS month,
@@ -4800,6 +4824,9 @@ class Ejecucion
                 p.`{$idField}` AS id_empleado,
                 COALESCE(f.nombre, 'Sin nombre') AS funcionario,
                 {$dateExpr} AS fecha_evento,
+                {$codigoExpr} AS _codigo,
+                p.`{$cfg['date_col']}` AS _publicacion,
+                {$captacionExpr} AS _captacion,
                 {$idInmuebleExpr} AS id_inmueble,
                 {$tipoInmuebleExpr} AS tipo_inmueble,
                 {$categoriaExpr} AS categoria,
@@ -4822,6 +4849,7 @@ class Ejecucion
             ORDER BY month ASC, p." . $cfg['date_col'] . " ASC
         ";
       $appendDetalleRows($detalleSql);
+      self::identificarCaptaciones($detallesByMonth);
     } elseif (
       $includeDetalle &&
       ($tipoNorm === 'avisos nuevos' || $tipoNorm === 'avisos retoques')

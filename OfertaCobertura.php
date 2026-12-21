@@ -113,7 +113,7 @@ class OfertaCobertura
     $his = "{$p}jet_cct_historial_del_inmueble";
     if (self::existe($db, $his)) {
       foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, cct_created, tipo_reporte, LEFT(COALESCE(observacion, ''), 200) AS obs
-        FROM {$his} WHERE tipo_reporte IN ('Publicado', 'Despublicado', 'Cambio de estado', 'Vendido')") as $r) {
+        FROM {$his} WHERE tipo_reporte IN ('Publicado', 'Publicado nuevamente', 'Despublicado', 'Cambio de estado', 'Vendido')") as $r) {
         $ts = DemandaArriendo::ts($r['fecha']) ?? DemandaArriendo::ts($r['cct_created']);
         $e = self::eventoHistorial((string) $r['tipo_reporte'], (string) $r['obs']);
         if ($ts === null || $e === null) continue;
@@ -243,7 +243,7 @@ class OfertaCobertura
   public static function eventoHistorial(string $tipoReporte, string $observacion): ?array
   {
     $t = DemandaArriendo::clave($tipoReporte);
-    if ($t === 'publicado') return ['tipo' => 'publicacion', 'motivo' => null];
+    if ($t === 'publicado' || $t === 'publicado nuevamente') return ['tipo' => 'publicacion', 'motivo' => null];
     if ($t === 'vendido') return ['tipo' => 'retiro', 'motivo' => 'Vendido'];
     if ($t === 'despublicado') {
       return ['tipo' => 'retiro', 'motivo' => preg_match('/despublicado como ([^.]+)\./u', $observacion, $m) ? trim($m[1]) : null];
