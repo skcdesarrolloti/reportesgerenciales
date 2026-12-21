@@ -1,8 +1,21 @@
 {
-    "version": "1.12.0",
+    "version": "1.13.0",
     "fecha": "2026-12-21",
-    "huella": "b7897284014e",
+    "huella": "8a1dc3ed8db6",
     "historial": [
+        {
+            "version": "1.13.0",
+            "fecha": "2026-12-21",
+            "huella": "8a1dc3ed8db6",
+            "resumen": "Portales: reportes/portales/lectura (lo que cada portal mostró en su lectura diaria: visibles, duplicados, retirados aún visibles, precios, cupo y cambios); anuncios añade visible_en_lectura, primera y última vista, fecha de retiro y copias; cupos añade el cupo que informa cada proveedor",
+            "detalle": {
+                "agregadas": [
+                    "reportes/portales/lectura"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.12.0",
             "fecha": "2026-12-21",
@@ -1833,6 +1846,22 @@
             ],
             "parametros": [
                 "incluir_codigo"
+            ]
+        },
+        "reportes/portales/lectura": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "ambiente",
+                "clase",
+                "cursor",
+                "dias",
+                "incluir_cambios",
+                "incluir_codigo",
+                "incluir_detalle",
+                "limit",
+                "portal"
             ]
         },
         "reportes/precaptaciones": {

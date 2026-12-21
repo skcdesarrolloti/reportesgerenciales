@@ -76,5 +76,24 @@ $c = $RP::productos(['finca_raiz_silver' => 50], ['finca_raiz_silver' => 45], []
 ok($c[0]['sin_asignar'] === 5 && $c[0]['contratados'] === null && $c[0]['uso_pct'] === null && $c[1]['limite_interno'] === null, 'cupos: sin contrato queda pendiente');
 ok(OfertaCobertura::ref('100') === OfertaCobertura::ref('100') && strpos(OfertaCobertura::ref('100'), 'i_') === 0, 'la referencia es la misma de la cobertura');
 
-echo $fallas ? "\n{$fallas} fallas\n" : "\nTodo bien\n";
+// --- Lectura diaria del portal
+$v = fn(array $x = []) => $x + ['referencia' => 'r1', 'codigo' => '100', 'operacion' => null, 'activo' => true, 'copias' => 1, 'precio_venta' => null, 'canon' => null,
+  'administracion' => null, 'fotos' => null, 'destacado' => null, 'url' => null, 'primera_vista' => 1000, 'ultima_vista' => 2000, 'retirado' => null];
+$inv = ['100' => $inm(), '200' => $inm(['codigo' => '200']), '300' => $inm(['codigo' => '300', 'publico' => false, 'estado' => 'Arrendado'])];
+$leidos = [$v(['copias' => 3]), $v(['referencia' => 'r1b']), $v(['referencia' => 'r3', 'codigo' => '300']), $v(['referencia' => 'rx', 'codigo' => null])];
+$f = $RP::conciliarLectura('ciencuadras', $inv, $leidos, 'complete');
+$n = array_count_values(array_column($f, 'clase'));
+ok($n === ['coincide' => 1, 'duplicado' => 1, 'no_visible' => 1, 'retirado_visible' => 1, 'por_homologar' => 1], 'lectura: visible, duplicado, no visible, retirado aún visible y sin homologar');
+ok($RP::duplicados($leidos) === ['inmuebles' => 1, 'copias_adicionales' => 3], 'copias repetidas: 3 en una referencia y 1 en otra son 3 de más');
+ok(!in_array('no_visible', array_column($RP::conciliarLectura('ciencuadras', $inv, $leidos, 'partial'), 'clase'), true), 'cobertura parcial: no afirma que falte nada');
+ok($RP::conciliarLectura('proppit', ['100' => $inm()], [$v(['operacion' => 'rent', 'canon' => 1900000])], 'references')[0]['clase'] === 'precio_distinto', 'precio distinto visto en el portal');
+$lec = ['valida' => ['fecha' => 100000, 'estado' => 'partial', 'cobertura' => 'partial', 'anuncios' => 4, 'referencias' => 4, 'fallidos' => 0, 'cupo' => ['contracted' => 700, 'used' => 714, 'remaining' => -14], 'error' => null],
+  'ultima' => ['fecha' => 200000, 'estado' => 'error', 'cobertura' => null, 'anuncios' => null, 'referencias' => null, 'fallidos' => 0, 'cupo' => null, 'error' => 'x']];
+$r = $RP::resumenLectura('fincaraiz', $lec, $leidos, $f, 100000 + 40 * 3600);
+ok($r['estado'] === 'desactualizada' && $r['ultimo_intento']['resultado'] === 'fallida' && $r['clases']['no_visible'] === null, 'fallo posterior: conserva la válida, la marca desactualizada');
+ok($r['cupo']['paquetes'][0]['uso_pct'] === 102.0 && $r['cupo']['paquetes'][0]['revisar_exceso'] === true, 'uso sobre lo contratado; más de 100 % se revisa');
+$r = $RP::resumenLectura('proppit', null, [], null, 0);
+ok($r['estado'] === 'sin_lecturas' && $r['clases'] === null && $r['cupo'] === null, 'sin lecturas: pendiente, no cero');
+
+echo $fallas ?"\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);

@@ -3,14 +3,16 @@
 //
 //   GET reportes/portales/conciliacion   inventario elegible frente a lo registrado en cada portal, por operación
 //   GET reportes/portales/anuncios       un registro por anuncio, con lo último que respondió el portal
-//   GET reportes/portales/cupos          cupos internos de destacados: límite, asignados, en uso y pendientes
+//   GET reportes/portales/lectura        inventario elegible frente a lo que el portal mostró en su última lectura diaria
+//   GET reportes/portales/cupos          cupos internos de destacados y los que informa cada proveedor
 //
 // La fuente es el panel de portales (proyecto portales-sucasa), que escribe en esta misma base: integrations, properties
-// (code = código SKC) y property_sync_statuses (un registro por inmueble, portal y variante). Reportes no llama a los
-// portales, no publica y no retira nada.
+// (code = código SKC), property_sync_statuses (un registro por inmueble, portal y variante) y, desde su tarea diaria
+// portals:read-catalog, portal_catalog_readings, _listings y _changes. Reportes no llama a los portales, no publica y no
+// retira nada.
 //
-// ALCANCE: esto concilia contra el REGISTRO del panel, no contra una lectura del catálogo del portal. Un anuncio
-// registrado como publicado puede no estar visible, y las copias repetidas o los anuncios que el panel no conoce no se ven
+// ALCANCE: «conciliacion» y «anuncios» usan el REGISTRO del panel; «lectura», lo que se vio en el portal. En el registro, un
+// anuncio registrado como publicado puede no estar visible, y las copias repetidas o los anuncios que el panel no conoce no se ven
 // aquí. El precio y la operación del portal salen de su última respuesta guardada, cuando la trae. Lo que no se sabe sale
 // null («pendiente»), nunca cero.
 
@@ -33,6 +35,10 @@ class ReportePortales
 
   const CLASES = ['coincide', 'precio_distinto', 'ausente', 'en_proceso', 'rechazado', 'contrato_vigente', 'retiro_pendiente',
     'operacion_no_elegible', 'por_homologar'];
+
+  const CLASES_LECTURA = ['coincide', 'precio_distinto', 'duplicado', 'no_visible', 'retirado_visible', 'contrato_vigente', 'operacion_no_elegible', 'por_homologar'];
+  // Una lectura diaria con más de este tiempo se marca desactualizada.
+  const HORAS_VIGENCIA = 36;
 
   // Productos destacados: columna de cupo (funcionarios y límite en confi_sistema) => [portal, producto, unidad, columna del inmueble].
   const PRODUCTOS = [
@@ -96,10 +102,12 @@ class ReportePortales
     $base = self::base($db, $f);
     $inmuebles = self::inmuebles($db)['inmuebles'];
     $filas = [];
+    $vistos = [];
+    foreach (self::vistos($db, $f['ambiente']) as $slug => $l) foreach ($l as $v) $vistos[$slug . '|' . mb_strtolower($v['referencia'])] = $v;
     foreach ($base['portales'] as $slug) {
       foreach ($base['registros'][$slug] ?? [] as $r) {
         if ($estado !== '' && $r['estado'] !== $estado) continue;
-        $filas[] = self::anuncio($slug, $r, $inmuebles[$r['codigo']] ?? null, $conCodigo);
+        $filas[] = self::anuncio($slug, $r, $inmuebles[$r['codigo']] ?? null, $conCodigo, $vistos[$slug . '|' . mb_strtolower((string) $r['external_id'])] ?? null);
       }
     }
     $pag = self::pagina($filas, $f);
@@ -111,6 +119,46 @@ class ReportePortales
       'paginacion' => $pag['paginacion'],
       'anuncios' => $pag['filas'],
       'meta' => self::meta(),
+    ]);
+  }
+
+  /** GET reportes/portales/lectura */
+  public static function lectura()
+  {
+    $conCodigo = self::acceso();
+    $db = db();
+    $f = self::filtros();
+    $clase = trim((string) param('clase', ''));
+    if ($clase !== '' && !in_array($clase, self::CLASES_LECTURA, true)) {
+      json(['success' => false, 'error' => true, 'message' => 'clase: ' . implode(', ', self::CLASES_LECTURA) . '.'], 400);
+    }
+    $dias = max(1, min(90, (int) param('dias', 7) ?: 7));
+    $slugs = $f['portal'] ? [$f['portal']] : array_keys(self::PORTALES);
+    $lecturas = self::lecturas($db, $f['ambiente']);
+    $vistos = self::vistos($db, $f['ambiente']);
+    $fuente = self::inmuebles($db);
+    $portales = [];
+    $detalle = [];
+    foreach ($slugs as $slug) {
+      $l = $lecturas[$slug] ?? null;
+      $activos = array_values(array_filter($vistos[$slug] ?? [], fn($v) => $v['activo']));
+      $filas = $l !== null && $l['valida'] !== null ? self::conciliarLectura($slug, $fuente['inmuebles'], $activos, $l['valida']['cobertura']) : null;
+      $portales[] = self::resumenLectura($slug, $l, $activos, $filas, time());
+      foreach ($filas ?? [] as $x) if ($clase === '' || $x['clase'] === $clase) $detalle[] = $x;
+    }
+    $conDetalle = (string) param('incluir_detalle', '0') === '1';
+    $pag = self::pagina($detalle, $f);
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['portal' => $f['portal'], 'ambiente' => $f['ambiente'], 'clase' => $clase ?: null, 'dias' => $dias],
+      'inventario' => $fuente['resumen'],
+      'portales' => $portales,
+      'paginacion' => $conDetalle ? $pag['paginacion'] : null,
+      'detalle' => $conDetalle ? array_map(fn($x) => self::salidaConciliacion($x, $conCodigo), $pag['filas']) : null,
+      'cambios' => (string) param('incluir_cambios', '0') === '1' ? self::cambios($db, $slugs, $f['ambiente'], $dias, $conCodigo) : null,
+      'meta' => self::metaLectura(),
     ]);
   }
 
@@ -154,11 +202,13 @@ class ReportePortales
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso(time()),
       'productos' => self::productos($limites, $asignados, $fichas, $pendientes),
+      'proveedores' => self::cuposProveedores(self::lecturas($db, 'production')),
       'meta' => [
         'limite_interno' => 'Límite general configurado en el panel de portales. No es el contrato: no sirve para calcular el uso de lo pagado.',
         'asignados' => 'Suma de los cupos repartidos a los funcionarios activos con cargo habilitado.',
         'marcados' => 'Inmuebles con el destacado marcado en su ficha. no_publicos: marcados que ya no están públicos (cupo por revisar). La ficha no prueba que el portal lo muestre destacado.',
         'pendiente' => 'contratados, consumidos, saldo, uso_pct, vigencia y comprobante salen null hasta registrar el contrato y la lectura del proveedor.',
+        'proveedores' => 'Cupo de avisos que informa la API del portal (Finca Raíz y Mercado Libre). Es otro producto: no se suma con los destacados.',
         'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso son unidades diferentes.',
       ],
     ]);
@@ -380,7 +430,135 @@ class ReportePortales
     return 'otra';
   }
 
-  private static function anuncio(string $slug, array $r, ?array $i, bool $conCodigo): array
+  /**
+   * Compara el inventario elegible con los anuncios que el portal mostró en su última lectura válida. Mismas reglas de
+   * operación y precio que la conciliación contra el registro; aquí retirado_visible y no_visible sí son observados.
+   * Con cobertura parcial no se afirma que algo falte.
+   */
+  public static function conciliarLectura(string $slug, array $inmuebles, array $activos, ?string $cobertura): array
+  {
+    $regs = [];
+    foreach ($activos as $v) {
+      $regs[] = ['codigo' => $v['codigo'] ?? '', 'variante' => in_array($v['operacion'], ['sale', 'rent'], true) ? $v['operacion'] : 'default', 'estado' => 'synced',
+        'external_id' => $v['referencia'], 'url' => $v['url'], 'error' => null, 'confirmado' => $v['ultima_vista'], 'intento' => null, 'intentos' => 0,
+        'copias' => $v['copias'],
+        'observado' => ['operaciones' => array_filter(['venta' => $v['precio_venta'], 'arriendo' => $v['canon']], fn($p) => $p !== null),
+          'administracion' => $v['administracion'], 'fotos' => $v['fotos'], 'destacado' => $v['destacado'], 'activo' => true]];
+    }
+    $cambio = ['retiro_pendiente' => 'retirado_visible', 'ausente' => 'no_visible'];
+    $visto = [];
+    $out = [];
+    foreach (self::conciliarPortal($slug, $inmuebles, $regs) as $x) {
+      if ($x['clase'] === 'ausente') {
+        if ($cobertura === 'partial') continue;
+        $x['motivo'] = 'no_aparece_en_la_lectura';
+        $x['registro'] = null;
+      }
+      $x['clase'] = $cambio[$x['clase']] ?? $x['clase'];
+      if (in_array($x['clase'], ['coincide', 'precio_distinto'], true)) {
+        $k = $x['codigo'] . '|' . $x['operacion'];
+        if (isset($visto[$k])) $x['clase'] = 'duplicado';
+        $visto[$k] = true;
+      }
+      $out[] = $x;
+    }
+    return $out;
+  }
+
+  /** Copias de más: anuncios activos por encima del primero de cada inmueble (y operación, si el portal la separa). */
+  public static function duplicados(array $activos): array
+  {
+    $grupos = [];
+    foreach ($activos as $v) {
+      if ($v['codigo'] === null) continue;
+      $k = $v['codigo'] . '|' . ($v['operacion'] ?? '');
+      $grupos[$k] = ($grupos[$k] ?? 0) + $v['copias'];
+    }
+    $rep = array_filter($grupos, fn($n) => $n > 1);
+    return ['inmuebles' => count($rep), 'copias_adicionales' => array_sum($rep) - count($rep)];
+  }
+
+  /** Resumen de un portal según su última lectura válida. Sin lecturas, o la parte que no se pudo ver, null. */
+  public static function resumenLectura(string $slug, ?array $l, array $activos, ?array $filas, int $ahora): array
+  {
+    $iso = fn(?int $t) => $t !== null ? DemandaArriendo::iso($t) : null;
+    $v = $l['valida'] ?? null;
+    $u = $l['ultima'] ?? null;
+    $out = ['portal' => $slug, 'nombre' => self::PORTALES[$slug]['nombre'],
+      'estado' => $l === null ? 'sin_lecturas' : ($v === null ? 'sin_lectura_valida' : ($ahora - $v['fecha'] > self::HORAS_VIGENCIA * 3600 ? 'desactualizada' : 'vigente')),
+      'lectura_valida' => $v ? ['fecha' => $iso($v['fecha']), 'cobertura' => ['complete' => 'completa', 'partial' => 'parcial', 'references' => 'referencias_conocidas'][$v['cobertura']] ?? null,
+        'anuncios' => $v['anuncios'], 'referencias' => $v['referencias'], 'sin_comprobar' => $v['fallidos']] : null,
+      'ultimo_intento' => $u ? ['fecha' => $iso($u['fecha']), 'resultado' => ['ok' => 'correcta', 'partial' => 'parcial', 'error' => 'fallida'][$u['estado']] ?? $u['estado'], 'error' => $u['error']] : null,
+      'clases' => null, 'duplicados' => null, 'precio_verificado' => null, 'cupo' => self::cupoProveedor($slug, $v['cupo'] ?? null, $iso($v['fecha'] ?? null))];
+    if ($filas === null) return $out;
+    $clases = array_fill_keys(self::CLASES_LECTURA, 0);
+    $precio = $visibles = 0;
+    foreach ($filas as $x) {
+      $clases[$x['clase']]++;
+      if (in_array($x['clase'], ['coincide', 'precio_distinto'], true)) { $visibles++; if ($x['precio_portal'] !== null) $precio++; }
+    }
+    if ($v['cobertura'] === 'partial') $clases['no_visible'] = null;
+    $out['clases'] = $clases;
+    $out['duplicados'] = self::duplicados($activos);
+    $out['precio_verificado'] = ['visibles' => $visibles, 'con_precio_del_portal' => $precio];
+    return $out;
+  }
+
+  /** Cupo que informa el proveedor. uso_pct solo si hay contratados; por encima de 100 se marca para revisar. */
+  public static function cupoProveedor(string $slug, ?array $c, ?string $fecha): ?array
+  {
+    if (!$c) return null;
+    $uso = function ($cont, $usado) { return $cont > 0 && $usado !== null ? round($usado / $cont * 100, 1) : null; };
+    if (isset($c['packages'])) {
+      $paq = [];
+      foreach ($c['packages'] as $p) {
+        foreach ($p['details'] ?: [['type' => null, 'contracted' => null, 'used' => null, 'remaining' => null]] as $d) {
+          $pct = $uso($d['contracted'], $d['used']);
+          $paq[] = ['paquete' => $p['name'], 'producto' => $d['type'], 'unidad' => 'cupo_simultaneo', 'inicio' => $p['starts_at'], 'fin' => $p['expires_at'],
+            'contratados' => $d['contracted'], 'consumidos' => $d['used'], 'saldo' => $d['remaining'], 'uso_pct' => $pct, 'revisar_exceso' => $pct !== null && $pct > 100];
+        }
+      }
+      return ['fecha' => $fecha, 'fuente' => 'api_del_proveedor', 'paquetes' => $paq];
+    }
+    $pct = $uso($c['contracted'] ?? null, $c['used'] ?? null);
+    return ['fecha' => $fecha, 'fuente' => 'api_del_proveedor', 'paquetes' => [['paquete' => 'Avisos ' . self::PORTALES[$slug]['nombre'], 'producto' => null, 'unidad' => 'cupo_simultaneo',
+      'inicio' => null, 'fin' => null, 'contratados' => $c['contracted'] ?? null, 'consumidos' => $c['used'] ?? null, 'saldo' => $c['remaining'] ?? null,
+      'uso_pct' => $pct, 'revisar_exceso' => $pct !== null && $pct > 100]]];
+  }
+
+  /** Cupo informado por cada proveedor en su última lectura válida; null si no lo informa. */
+  public static function cuposProveedores(array $lecturas): array
+  {
+    $out = [];
+    foreach (array_keys(self::PORTALES) as $slug) {
+      $v = $lecturas[$slug]['valida'] ?? null;
+      $out[] = ['portal' => $slug, 'cupo' => self::cupoProveedor($slug, $v['cupo'] ?? null, $v !== null ? DemandaArriendo::iso($v['fecha']) : null)];
+    }
+    return $out;
+  }
+
+  public static function metaLectura(): array
+  {
+    return [
+      'fuente' => 'Tarea diaria del panel de portales (portals:read-catalog, 2:30 a. m.): consulta cada portal y guarda sus anuncios y sus cambios. No publica ni retira.',
+      'cobertura' => [
+        'completa' => 'El portal entregó todo su inventario: lo que no aparece ya no está.',
+        'parcial' => 'El listado no cuadra con el cupo que el portal dice usar (pasa en Finca Raíz): no se afirma que algo falte y no_visible sale null.',
+        'referencias_conocidas' => 'Proppit no ofrece un listado: se consulta cada referencia registrada. No se ven anuncios que el panel no conozca.',
+      ],
+      'clases' => [
+        'coincide' => 'Visible en el portal. Si precio_portal es null, ese portal no informa el precio (Ciencuadras).', 'precio_distinto' => 'Visible con un precio distinto al de la ficha.',
+        'duplicado' => 'Otro anuncio visible del mismo inmueble y operación. Las copias con la misma referencia solo se cuentan en duplicados.copias_adicionales.',
+        'no_visible' => 'Elegible y no aparece. Es un faltante solo si Mercadeo lo destinó a ese portal.', 'retirado_visible' => 'El inmueble ya no es Público y el anuncio sigue visible.',
+        'contrato_vigente' => 'Visible en arriendo con un contrato entregado vigente.', 'operacion_no_elegible' => 'Visible en una operación que la ficha no tiene o sin precio.',
+        'por_homologar' => 'Visible, sin un inmueble SKC que le corresponda.',
+      ],
+      'estado' => 'vigente: última lectura válida de menos de ' . self::HORAS_VIGENCIA . ' horas. Si una lectura falla se conserva la anterior y ultimo_intento dice por qué.',
+      'uso' => 'Solo para revisión: no ejecuta altas, bajas ni compras.',
+    ];
+  }
+
+  private static function anuncio(string $slug, array $r, ?array $i, bool $conCodigo, ?array $v = null): array
   {
     [$ops, $origen] = self::operacionesRegistro($slug, $r, $i);
     $iso = fn(?int $t) => $t !== null ? DemandaArriendo::iso($t) : null;
@@ -396,7 +574,9 @@ class ReportePortales
       'intentos' => $r['intentos'], 'fecha_envio' => $iso($r['intento']), 'fecha_confirmacion' => $iso($r['confirmado']),
       'cambio_sin_enviar' => self::cambioSinEnviar($i, $r),
       'administracion_portal' => $o['administracion'], 'administracion_ficha' => $i['administracion'] ?? null,
-      'fotos_portal' => $o['fotos'], 'destacado_portal' => $o['destacado'], 'fecha_retiro' => null];
+      'fotos_portal' => $o['fotos'], 'destacado_portal' => $o['destacado'],
+      'visible_en_lectura' => $v !== null ? $v['activo'] : null, 'primera_vista' => $iso($v['primera_vista'] ?? null), 'ultima_vista' => $iso($v['ultima_vista'] ?? null),
+      'fecha_retiro' => $iso($v['retirado'] ?? null), 'copias' => $v['copias'] ?? null];
     if ($conCodigo) $salida += ['codigo' => $r['codigo'], 'id_externo' => $r['external_id'], 'url' => $r['url']];
     return $salida;
   }
@@ -405,7 +585,7 @@ class ReportePortales
   {
     $r = $x['registro'];
     $i = $x['inmueble'];
-    $salida = ['portal' => $x['portal'], 'ref' => OfertaCobertura::ref($x['codigo']), 'operacion' => $x['operacion'], 'clase' => $x['clase'], 'motivo' => $x['motivo'],
+    $salida = ['portal' => $x['portal'], 'ref' => $x['codigo'] !== '' ? OfertaCobertura::ref((string) $x['codigo']) : null, 'operacion' => $x['operacion'], 'clase' => $x['clase'], 'motivo' => $x['motivo'],
       'precio_ficha' => $x['precio_ficha'], 'precio_portal' => $x['precio_portal'], 'origen_operacion' => $x['origen_operacion'],
       'barrio' => $i['barrio'] ?? null, 'tipo' => $i['tipo'] ?? null, 'modalidad' => $i['modalidad'] ?? null, 'estado_ficha' => $i['estado'] ?? null,
       'estado_registrado' => $r['estado'] ?? null, 'fecha_confirmacion' => ($r['confirmado'] ?? null) !== null ? DemandaArriendo::iso($r['confirmado']) : null,
@@ -417,7 +597,7 @@ class ReportePortales
   public static function meta(): array
   {
     return [
-      'alcance' => 'Compara la ficha SKC con el registro del panel de portales, no con una lectura del catálogo del portal. No prueba visibilidad pública ni detecta copias repetidas o anuncios que el panel no conoce.',
+      'alcance' => 'Compara la ficha SKC con el registro del panel de portales, no con el catálogo del portal: no prueba visibilidad pública ni detecta copias repetidas. Para eso use reportes/portales/lectura.',
       'elegible' => 'Inmueble Público, con precio de la operación y, en arriendo, sin contrato entregado vigente. Un mixto arrendado solo es elegible en venta. Que falte en un portal es un faltante solo si Mercadeo lo destinó a él.',
       'publicacion_mixta' => 'una: un aviso con una sola operación (arriendo si tiene canon); juntas: un aviso con las dos; separadas: un aviso por operación (dos cupos).',
       'clases' => [
@@ -431,8 +611,7 @@ class ReportePortales
         'por_homologar' => 'El registro no corresponde a ningún inmueble del inventario.',
       ],
       'pendiente' => [
-        'lectura directa del catálogo de cada portal guardada con su fecha (duplicados, visibles sin registro)', 'fecha de retiro e historial de cambios por anuncio',
-        'contratos, consumo y saldo por paquete', 'impresiones, visitas, contactos e inversión por anuncio y día',
+        'contratos, facturas y vigencia de los paquetes (Ciencuadras, Proppit y destacados)', 'impresiones, visitas, contactos e inversión por anuncio y día',
       ],
       'uso' => 'Solo para revisión: no ejecuta altas, bajas ni compras.',
     ];
@@ -469,6 +648,58 @@ class ReportePortales
     $fin = $f['cursor'] + count($pag);
     return ['filas' => $pag, 'paginacion' => ['total' => count($filas), 'limit' => $f['limit'], 'cursor' => $f['cursor'],
       'siguiente_cursor' => $fin < count($filas) ? $fin : null]];
+  }
+
+  /** Última lectura válida y último intento por portal. Sin las tablas, vacío. */
+  private static function lecturas(mysqli $db, string $ambiente): array
+  {
+    if (!self::existe($db, 'portal_catalog_readings')) return [];
+    $amb = $db->real_escape_string($ambiente);
+    $out = [];
+    foreach (["1=1" => 'ultima', "status IN ('ok', 'partial')" => 'valida'] as $cond => $k) {
+      foreach (self::q($db, "SELECT r.* FROM portal_catalog_readings r JOIN (SELECT MAX(id) AS id FROM portal_catalog_readings
+        WHERE environment = '{$amb}' AND {$cond} GROUP BY portal) m ON m.id = r.id") as $r) {
+        $out[$r['portal']] = $out[$r['portal']] ?? ['ultima' => null, 'valida' => null];
+        $n = fn(string $c) => $r[$c] !== null ? (int) $r[$c] : null;
+        $out[$r['portal']][$k] = ['fecha' => self::utc($r['finished_at']), 'estado' => $r['status'], 'cobertura' => $r['coverage'], 'anuncios' => $n('listings'),
+          'referencias' => $n('unique_references'), 'fallidos' => $n('failed_checks'), 'cupo' => json_decode((string) $r['quota'], true) ?: null, 'error' => $r['error']];
+      }
+    }
+    return $out;
+  }
+
+  /** Anuncios vistos en los portales: [portal => [fila]]. */
+  private static function vistos(mysqli $db, string $ambiente): array
+  {
+    if (!self::existe($db, 'portal_catalog_listings')) return [];
+    $n = fn($v) => $v !== null ? (int) $v : null;
+    $out = [];
+    foreach (self::q($db, "SELECT * FROM portal_catalog_listings WHERE environment = '" . $db->real_escape_string($ambiente) . "' ORDER BY id") as $r) {
+      $out[$r['portal']][] = ['referencia' => (string) $r['reference'], 'codigo' => $r['code'] !== null ? (string) $r['code'] : null, 'operacion' => $r['operation'],
+        'activo' => (int) $r['active'] === 1, 'copias' => (int) $r['copies'], 'precio_venta' => $n($r['sale_price']), 'canon' => $n($r['rent_price']),
+        'administracion' => $n($r['admin_price']), 'fotos' => $n($r['photos']), 'destacado' => $r['boosted'] !== null ? (int) $r['boosted'] === 1 : null, 'url' => $r['url'],
+        'primera_vista' => self::utc($r['first_seen_at']), 'ultima_vista' => self::utc($r['last_seen_at']), 'retirado' => self::utc($r['removed_at'])];
+    }
+    return $out;
+  }
+
+  /** Cambios de los últimos días, del más reciente al más antiguo (2.000 como máximo). */
+  private static function cambios(mysqli $db, array $slugs, string $ambiente, int $dias, bool $conCodigo): ?array
+  {
+    if (!self::existe($db, 'portal_catalog_changes')) return null;
+    $campos = ['active' => 'visible', 'code' => 'codigo', 'operation' => 'operacion', 'copies' => 'copias', 'sale_price' => 'precio_venta', 'rent_price' => 'canon',
+      'admin_price' => 'administracion', 'photos' => 'fotos', 'boosted' => 'destacado'];
+    $out = [];
+    foreach (self::q($db, "SELECT c.field, c.old_value, c.new_value, c.changed_at, l.portal, l.code, l.reference FROM portal_catalog_changes c
+      JOIN portal_catalog_listings l ON l.id = c.listing_id
+      WHERE l.environment = '" . $db->real_escape_string($ambiente) . "' AND l.portal IN ('" . implode("','", $slugs) . "')
+        AND c.changed_at >= '" . gmdate('Y-m-d H:i:s', time() - $dias * 86400) . "' ORDER BY c.id DESC LIMIT 2000") as $r) {
+      if ($r['field'] === 'code' && !$conCodigo) continue;
+      $x = ['portal' => $r['portal'], 'ref' => $r['code'] !== null ? OfertaCobertura::ref((string) $r['code']) : null, 'fecha' => DemandaArriendo::iso((int) self::utc($r['changed_at'])),
+        'campo' => $campos[$r['field']] ?? $r['field'], 'antes' => $r['old_value'], 'despues' => $r['new_value']];
+      $out[] = $conCodigo ? $x + ['codigo' => $r['code'], 'id_externo' => $r['reference']] : $x;
+    }
+    return $out;
   }
 
   /** Registros del panel de portales por portal. */

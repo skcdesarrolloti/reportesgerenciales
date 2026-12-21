@@ -475,6 +475,10 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     ReportePortales::anuncios();
     break;
+  case 'reportes/portales/lectura':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReportePortales::lectura();
+    break;
   case 'reportes/portales/cupos':
     if ($method !== 'GET') method_not_allowed('GET');
     ReportePortales::cupos();
