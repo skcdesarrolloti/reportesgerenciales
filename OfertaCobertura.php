@@ -171,6 +171,7 @@ class OfertaCobertura
         'intervalos' => $intervalos,
         'situacion' => $situacion,
         'contrato' => $contrato,
+        'contratos' => $modalidad !== 'venta' ? ($contratos[$codigo] ?? []) : [],
         'canon' => $modalidad !== 'venta' ? self::numero($r['precio_arriendo']) : null,
         'precio_venta' => $modalidad !== 'arriendo' ? self::numero($r['precio_venta']) : null,
         'administracion' => self::numero($r['precio_admin']),

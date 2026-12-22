@@ -478,6 +478,10 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     DemandaArriendo::caracterizacion();
     break;
+  case 'reportes/demanda/oferta':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DemandaArriendo::ofertaYSeguimiento();
+    break;
   case 'reportes/mercadeo/medios':
     if ($method !== 'GET') method_not_allowed('GET');
     MediosOrigen::medios();

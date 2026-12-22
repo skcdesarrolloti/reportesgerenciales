@@ -53,6 +53,20 @@ class DemandaRequisitos
     return $out;
   }
 
+  /**
+   * Lo primero que el cliente confirmó de cada campo en una cadena de tareas (OfertaCompatible). Lo que cambió después no
+   * cuenta: puede haberlo cambiado porque no había oferta. $filas en orden de id; $cadena: cadena().
+   */
+  public static function iniciales(array $cadena, array $filas): array
+  {
+    $out = [];
+    foreach ($filas as $f) {
+      if (!in_array((int) $f['id_ticket'], $cadena, true) || isset($out[$f['campo']]) || $f['estado'] === 'por_confirmar') continue;
+      $out[(string) $f['campo']] = ['estado' => (string) $f['estado'], 'valor' => trim((string) $f['valor']) !== '' ? json_decode((string) $f['valor'], true) : null, 'ts' => (int) $f['fecha']];
+    }
+    return $out;
+  }
+
   /** Tareas de la misma búsqueda, de la primera a esta (traslados). $busquedas: DemandaArriendo::busquedas. */
   public static function cadena(int $id, array $busquedas): array
   {
