@@ -6,6 +6,7 @@
 //   GET reportes/portales/lectura        inventario elegible frente a lo que el portal mostró en su última lectura diaria
 //   GET reportes/portales/cupos          cupos internos de destacados y los que informa cada proveedor
 //   GET reportes/portales/resultados     visitas, contactos, personas distintas y primer origen por portal
+//   GET reportes/portales/origen         búsquedas, estudios y entregas por el canal que llegó primero, y su costo
 //
 // La fuente es el panel de portales (proyecto portales-sucasa), que escribe en esta misma base: integrations, properties
 // (code = código SKC), property_sync_statuses (un registro por inmueble, portal y variante) y, desde su tarea diaria
@@ -263,6 +264,48 @@ class ReportePortales
     ]);
   }
 
+  /** GET reportes/portales/origen */
+  public static function origen()
+  {
+    self::acceso();
+    $db = db();
+    $mes = date('Y-m');
+    $desde = trim((string) param('desde', date('Y') . '-01')) ?: date('Y') . '-01';
+    $hasta = trim((string) param('hasta', $mes)) ?: $mes;
+    foreach ([$desde, $hasta] as $m) {
+      if (!preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $m)) json(['success' => false, 'error' => true, 'message' => 'desde y hasta van como AAAA-MM.'], 400);
+    }
+    if ($hasta < $desde) json(['success' => false, 'error' => true, 'message' => 'hasta no puede ser anterior a desde.'], 400);
+    $tema = DemandaArriendo::clave((string) param('tema', 'Arriendo')) === 'venta' ? 'Venta' : 'Arriendo';
+    $ini = "{$desde}-01";
+    $fin = min(date('Y-m-t', strtotime("{$hasta}-01")), date('Y-m-d'));
+    $listo = self::existe($db, 'portal_origins');
+    $u = DemandaArriendo::tareasDelPeriodo($db, $tema, $ini, $fin);
+    $origenes = [];
+    if ($listo) {
+      foreach (self::q($db, "SELECT ticket_id, ticket_channel, first_channel, assisting, status, reason, leads, updated_at FROM portal_origins WHERE topic = '{$tema}'") as $o) $origenes[(int) $o['ticket_id']] = $o;
+    }
+    $contratos = self::contratos(self::existe($db, 'portal_contracts') ? self::q($db, 'SELECT * FROM portal_contracts WHERE archived_at IS NULL') : null, date('Y-m-d'));
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['tema' => $tema, 'desde' => $desde, 'hasta' => $hasta, 'corte' => $fin],
+      'estado' => $listo ? ($origenes ? 'disponible' : 'sin_calcular') : 'sin_tablas',
+    ] + self::resumenOrigen($u['filas'], $u['busquedas'], $origenes, self::costosPeriodo($contratos, $ini, $fin)) + [
+      'meta' => [
+        'unidad' => 'Búsquedas únicas creadas en el periodo: una tarea trasladada y la que la reemplaza son una. Sin captaciones ni duplicados. Las recientes todavía pueden tener estudio o entrega después.',
+        'primero' => 'Canal del primer contacto conocido hasta 60 días antes de la tarea y después de la tarea anterior de esa persona. Sale de las llamadas de Comercial y de los contactos cargados de cada portal.',
+        'canal_tarea' => 'Medio que quedó en la tarea. No se cambia.',
+        'asiste' => 'Búsquedas donde el canal participó sin ser el primero. No se suman al total.',
+        'sin_confirmar' => 'Dos canales el mismo día sin la hora, o un correo igual con otro teléfono que cambiaría el resultado. Cuentan aparte, sin repartirlas.',
+        'sin_contacto' => 'Tareas sin un contacto registrado en esa ventana (por ejemplo, abiertas con una llamada de años atrás). Cuentan en el canal de la tarea.',
+        'costo' => 'Contratos registrados en el panel de portales, por los días del periodo que cubren. null si no cubren todo el periodo: sin base. Es el costo de todo el portal; lo comparten arriendo y venta.',
+        'contactos_cargados' => 'Búsquedas con algún contacto de los archivos de los portales. Si es 0, el primer canal sale solo de las llamadas, que casi siempre tienen un único registro por persona.',
+      ],
+    ]);
+  }
+
   /** Destacados enviados por el panel, por producto y resultado; null si la tabla aún no existe. */
   private static function activacionAutomatica(mysqli $db): ?array
   {
@@ -322,6 +365,95 @@ class ReportePortales
       if ($s !== null) $p = ['saldo' => (int) $s, 'estado' => 'saldo_del_proveedor'] + $p;
     }
     return $productos;
+  }
+
+  /**
+   * Búsquedas y resultados por canal. $origenes: [ticket_id => fila de portal_origins]; $costos: [portal => pesos o null].
+   * Una búsqueda cuenta una vez, en el canal que llegó primero; su resultado es el mejor de sus tareas.
+   */
+  public static function resumenOrigen(array $filas, array $busquedas, array $origenes, array $costos): array
+  {
+    $nombre = function (?string $c) {
+      if ($c === null || trim($c) === '') return null;
+      $k = str_replace(' ', '', DemandaArriendo::clave($c));
+      return self::PORTALES[$k]['nombre'] ?? ($k === 'ciencuadras' ? 'Ciencuadras' : trim($c));
+    };
+    $b = [];
+    foreach ($filas as $t) {
+      $id = (int) $t['_ID'];
+      $k = $busquedas[$id]['origen'] ?? $id;
+      $b[$k] = $b[$k] ?? ['tarea' => $t, 'id' => $id, 'estudio' => false, 'aprobada' => false, 'entrega' => false];
+      // La primera tarea de la búsqueda dice por dónde llegó.
+      if ($id === $k) { $b[$k]['tarea'] = $t; $b[$k]['id'] = $id; }
+      $b[$k]['estudio'] = $b[$k]['estudio'] || (int) $t['estudios'] > 0;
+      $b[$k]['aprobada'] = $b[$k]['aprobada'] || (int) $t['aprobado'] === 1;
+      $b[$k]['entrega'] = $b[$k]['entrega'] || (int) $t['vinculado'] === 1;
+    }
+    $cero = ['por_tarea' => 0, 'entregas_por_tarea' => 0, 'primero' => 0, 'estudios' => 0, 'aprobadas' => 0, 'entregas' => 0, 'asiste' => 0, 'sin_confirmar' => 0, 'sin_contacto' => 0];
+    $canales = [];
+    $total = ['busquedas' => count($b), 'estudios' => 0, 'aprobadas' => 0, 'entregas' => 0, 'confirmadas' => 0, 'sin_confirmar' => 0, 'sin_contacto' => 0, 'sin_calcular' => 0, 'otro_canal_primero' => 0, 'con_contactos_cargados' => 0];
+    foreach ($b as $x) {
+      $o = $origenes[$x['id']] ?? null;
+      $tarea = $nombre($o['ticket_channel'] ?? $x['tarea']['medio'] ?? null) ?? 'Sin medio';
+      $canales[$tarea] = $canales[$tarea] ?? $cero;
+      $canales[$tarea]['por_tarea']++;
+      foreach (['estudio' => 'estudios', 'aprobada' => 'aprobadas', 'entrega' => 'entregas'] as $de => $a) if ($x[$de]) $total[$a]++;
+      if ($x['entrega']) $canales[$tarea]['entregas_por_tarea']++;
+      if ((int) ($o['leads'] ?? 0) > 0) $total['con_contactos_cargados']++;
+      $primero = $nombre($o['first_channel'] ?? null) ?? $tarea;
+      $canales[$primero] = $canales[$primero] ?? $cero;
+      if (($o['status'] ?? null) === 'ambiguous') { $total['sin_confirmar']++; $canales[$tarea]['sin_confirmar']++; continue; }
+      if ($o === null) $total['sin_calcular']++;
+      elseif ($o['status'] === 'pending') { $total['sin_contacto']++; $canales[$primero]['sin_contacto']++; }
+      else { $total['confirmadas']++; if ($primero !== $tarea) $total['otro_canal_primero']++; }
+      $canales[$primero]['primero']++;
+      foreach (['estudio' => 'estudios', 'aprobada' => 'aprobadas', 'entrega' => 'entregas'] as $de => $a) if ($x[$de]) $canales[$primero][$a]++;
+      foreach (json_decode((string) ($o['assisting'] ?? ''), true) ?: [] as $c) {
+        $c = $nombre($c);
+        if ($c === null || $c === $primero) continue;
+        $canales[$c] = $canales[$c] ?? $cero;
+        $canales[$c]['asiste']++;
+      }
+    }
+    $slug = [];
+    foreach (self::PORTALES as $s => $p) $slug[$p['nombre']] = $s;
+    $out = [];
+    foreach ($canales as $canal => $c) {
+      $s = $slug[$canal] ?? null;
+      $costo = $s !== null ? $costos[$s] ?? null : null;
+      $out[] = ['canal' => (string) $canal, 'portal' => $s] + $c + ['costo' => $costo,
+        'costo_por_busqueda' => $costo !== null && $c['primero'] ? (int) round($costo / $c['primero']) : null,
+        'costo_por_entrega' => $costo !== null && $c['entregas'] ? (int) round($costo / $c['entregas']) : null];
+    }
+    usort($out, fn($x, $y) => [$y['primero'], $y['por_tarea'], $x['canal']] <=> [$x['primero'], $x['por_tarea'], $y['canal']]);
+    return ['total' => $total, 'canales' => $out];
+  }
+
+  /** Lo que costó cada portal entre dos fechas según sus contratos. null si no cubren todos los días o a alguno le falta el valor. */
+  public static function costosPeriodo(?array $contratos, string $desde, string $hasta): array
+  {
+    $out = [];
+    foreach (array_keys(self::PORTALES) as $slug) {
+      $pesos = 0.0;
+      $sinValor = false;
+      $dias = [];
+      foreach ($contratos ?? [] as $c) {
+        if ($c['portal'] !== $slug || !$c['inicio']) continue;
+        // El día en que vence ya es del contrato siguiente.
+        $a = max($desde, $c['inicio']);
+        $z = $c['fin'] ? min($hasta, date('Y-m-d', strtotime($c['fin'] . ' -1 day'))) : $hasta;
+        if ($a > $z) continue;
+        if ($c['costo_mensual'] === null) { $sinValor = true; continue; }
+        for ($d = strtotime("{$a} 12:00"), $f = strtotime("{$z} 12:00"); $d <= $f; $d += 86400) {
+          if (isset($dias[$d])) continue; // Dos contratos el mismo día: no se suma dos veces.
+          $dias[$d] = true;
+          $pesos += $c['costo_mensual'] * 12 / 365.25;
+        }
+      }
+      $necesarios = (int) round((strtotime("{$hasta} 12:00") - strtotime("{$desde} 12:00")) / 86400) + 1;
+      $out[$slug] = !$sinValor && count($dias) >= $necesarios ? (int) round($pesos) : null;
+    }
+    return $out;
   }
 
   /** Contratos registrados en el panel de portales (portal_contracts), con lo usado que ya calculó. null si aún no existe la tabla. */

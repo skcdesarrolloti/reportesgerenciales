@@ -508,6 +508,10 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     ReportePortales::cupos();
     break;
+  case 'reportes/portales/origen':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReportePortales::origen();
+    break;
   case 'reportes/portales/resultados':
     if ($method !== 'GET') method_not_allowed('GET');
     ReportePortales::resultados();

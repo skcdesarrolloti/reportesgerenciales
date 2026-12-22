@@ -1,8 +1,21 @@
 {
-    "version": "1.16.0",
+    "version": "1.17.0",
     "fecha": "2026-12-22",
-    "huella": "5ed3ea65c9a9",
+    "huella": "75fca06efa5f",
     "historial": [
+        {
+            "version": "1.17.0",
+            "fecha": "2026-12-22",
+            "huella": "75fca06efa5f",
+            "resumen": "Por qué canal llegó primero cada búsqueda (reportes/portales/origen) y contratos con lo pagado y lo usado",
+            "detalle": {
+                "agregadas": [
+                    "reportes/portales/origen"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.16.0",
             "fecha": "2026-12-22",
@@ -1938,6 +1951,17 @@
                 "incluir_detalle",
                 "limit",
                 "portal"
+            ]
+        },
+        "reportes/portales/origen": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "desde",
+                "hasta",
+                "incluir_codigo",
+                "tema"
             ]
         },
         "reportes/portales/resultados": {

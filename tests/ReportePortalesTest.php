@@ -73,6 +73,20 @@ ok($RP::cambioSinEnviar($inm(['modificado' => 3000]), $reg()) === true && $RP::c
 ok($RP::causa('... sellAndRentNotSupported ...') === 'venta_y_arriendo_no_admitidos' && $RP::causa('Faltan coordenadas.') === 'ubicacion', 'causas del rechazo');
 ok($RP::causa('') === 'sin_detalle' && $RP::causa('algo raro') === 'otra', 'causa desconocida');
 $c = $RP::productos(['finca_raiz_silver' => 50], ['finca_raiz_silver' => 45], [], null);
+// --- Primer canal
+$tarea = fn($id, $medio, $x = []) => $x + ['_ID' => $id, 'medio' => $medio, 'estudios' => 0, 'aprobado' => 0, 'vinculado' => 0];
+$org = fn($tc, $fc, $st, $as = [], $leads = 0) => ['ticket_channel' => $tc, 'first_channel' => $fc, 'status' => $st, 'assisting' => json_encode($as), 'leads' => $leads];
+$filasO = [$tarea(1, 'Finca Raíz', ['estudios' => 1, 'aprobado' => 1, 'vinculado' => 1]), $tarea(2, 'Finca Raíz'), $tarea(3, 'Finca Raíz', ['estudios' => 1]), $tarea(4, 'Aviso'), $tarea(5, 'Proppit'), $tarea(6, 'Cien Cuadras')];
+$ro = $RP::resumenOrigen($filasO, [1 => ['origen' => 1], 2 => ['origen' => 2], 3 => ['origen' => 2]],
+  [1 => $org('fincaraiz', 'proppit', 'confirmed', ['fincaraiz'], 1), 2 => $org('fincaraiz', 'fincaraiz', 'confirmed'), 4 => $org('Aviso', 'Aviso', 'pending'), 5 => $org('proppit', 'fincaraiz', 'ambiguous')], ['proppit' => 1000, 'fincaraiz' => null]);
+$cn = array_column($ro['canales'], null, 'canal');
+ok($ro['total']['busquedas'] === 5 && $ro['total']['otro_canal_primero'] === 1 && $ro['total']['sin_confirmar'] === 1 && $ro['total']['sin_contacto'] === 1 && $ro['total']['sin_calcular'] === 1, 'origen: una búsqueda trasladada cuenta una vez');
+ok($cn['Proppit']['primero'] === 1 && $cn['Proppit']['entregas'] === 1 && $cn['Proppit']['costo_por_entrega'] === 1000 && $cn['Proppit']['sin_confirmar'] === 1, 'origen: la entrega es del canal que llegó primero');
+ok($cn['Finca Raíz']['por_tarea'] === 2 && $cn['Finca Raíz']['entregas_por_tarea'] === 1 && $cn['Finca Raíz']['primero'] === 1 && $cn['Finca Raíz']['asiste'] === 1 && $cn['Finca Raíz']['estudios'] === 1 && $cn['Finca Raíz']['costo'] === null, 'origen: Finca Raíz asiste y no suma dos veces');
+ok(isset($cn['Ciencuadras']) && array_sum(array_column($ro['canales'], 'primero')) + 1 === 5 && array_sum(array_column($ro['canales'], 'entregas')) === 1, 'origen: los primeros más los sin confirmar son el total');
+$ct = fn($p, $i, $f, $m) => ['portal' => $p, 'inicio' => $i, 'fin' => $f, 'costo_mensual' => $m];
+$cp = $RP::costosPeriodo([$ct('fincaraiz', '2025-09-29', '2026-09-29', 1000), $ct('fincaraiz', '2026-09-29', '2027-09-29', 2000), $ct('proppit', '2026-02-01', '2027-02-01', 500), $ct('ciencuadras', '2026-01-01', '2027-01-01', null)], '2026-01-01', '2026-12-31');
+ok($cp['fincaraiz'] > 14900 && $cp['fincaraiz'] < 15200 && $cp['proppit'] === null && $cp['ciencuadras'] === null && $cp['mercadolibre'] === null, 'origen: sin cubrir todo el periodo no hay costo');
 $filaContrato = ['portal' => 'fincaraiz', 'name' => 'Plan 700', 'account' => null, 'starts_on' => '2026-01-01', 'ends_on' => '2027-01-01', 'cost' => '12000000', 'billing' => 'total', 'evidence' => 'Factura 1',
   'usage' => json_encode([['product' => 'finca_raiz_silver', 'label' => 'Asciende tu anuncio', 'cycle' => 'month', 'quantity' => 56, 'used' => 35, 'remaining' => 21, 'over' => 0, 'percent' => 62.5, 'source' => 'reading', 'as_of' => '2026-12-22T07:30:00+00:00', 'renews_on' => '2026-12-29', 'unused_projection' => 10],
     ['product' => 'avisos', 'label' => 'Anuncios publicados', 'cycle' => 'simultaneous', 'quantity' => 700, 'used' => null, 'remaining' => null, 'over' => null, 'percent' => null, 'source' => null, 'as_of' => null, 'renews_on' => null, 'unused_projection' => null]])];

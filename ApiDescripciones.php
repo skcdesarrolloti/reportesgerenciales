@@ -439,6 +439,11 @@ return [
     'parametros' => ['desde' => 'Mes inicial AAAA-MM (por defecto el actual)', 'hasta' => 'Mes final AAAA-MM (por defecto el inicial)', 'rol' => 'Con token: solo gerencia'],
     'respuesta' => 'success, version, generado, filters, estado (disponible, sin_tablas), portales[] {portal, nombre, impresiones, visitas, contactos, contactos_cargados, sin_inmueble, personas, personas_en_otro_portal, primer_origen, costo, costo_por_contacto}, personas, personas_en_varios_portales, meta',
   ],
+  'reportes/portales/origen' => [
+    'descripcion' => 'Por qué canal llegó primero cada búsqueda de arriendo o venta, con sus estudios, aprobaciones y entregas, frente al medio que quedó en la tarea. Marca aparte las que no se pueden confirmar. Con los contratos registrados da el costo por búsqueda y por entrega de cada portal. No devuelve datos personales ni códigos de tareas. Pide token (rol gerencia) o sesión de administrador.',
+    'parametros' => ['tema' => 'Arriendo (por defecto) o Venta: nunca se mezclan', 'desde' => 'Mes inicial de creación de la tarea AAAA-MM (por defecto enero)', 'hasta' => 'Mes final AAAA-MM (por defecto el actual)', 'rol' => 'Con token: solo gerencia'],
+    'respuesta' => 'success, version, generado, filters, estado (disponible, sin_calcular, sin_tablas), total{busquedas, estudios, aprobadas, entregas, confirmadas, sin_confirmar, sin_contacto, sin_calcular, otro_canal_primero, con_contactos_cargados}, canales[] {canal, portal|null, por_tarea, entregas_por_tarea, primero, estudios, aprobadas, entregas, asiste, sin_confirmar, sin_contacto, costo, costo_por_busqueda, costo_por_entrega}, meta',
+  ],
   'reportes/portales/cupos' => [
     'descripcion' => 'Cupos internos de destacados por producto (Finca Raíz Silver, Gold y Black; Ciencuadras Ascendidos y Destacados; Proppit; Mercado Libre): límite configurado, asignados a funcionarios, inmuebles marcados y solicitudes pendientes. Incluye el saldo de destacados que informa Finca Raíz, el resultado de los que el panel activó solo y los contratos registrados en el panel de portales: lo pagado, la vigencia, el comprobante y lo usado de cada producto. Sin contrato registrado, contratados, consumidos y uso_pct salen null. Pide token (rol gerencia) o sesión de administrador.',
     'parametros' => ['rol' => 'Con token: solo gerencia'],

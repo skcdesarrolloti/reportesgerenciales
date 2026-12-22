@@ -446,6 +446,16 @@ class DemandaArriendo
     return ['filas' => $filas, 'busquedas' => $busquedas];
   }
 
+  /**
+   * El mismo universo de tareas para otros informes: tema (Arriendo o Venta) y creación entre dos fechas (AAAA-MM-DD), sin captaciones
+   * ni duplicados. ['filas' => tareas con estudios, aprobado, colocada, vinculado y grupo, 'busquedas' => [_ID => [origen…]]].
+   */
+  public static function tareasDelPeriodo(mysqli $db, string $tema, string $desde, string $hasta): array
+  {
+    return self::universo($db, ['year' => 0, 'month' => null, 'month_from' => null, 'month_to' => null, 'desde' => $desde, 'hasta' => $hasta, 'tema' => $tema, 'compradores' => true,
+      'ids' => [], 'sin_asesor' => false, 'estado_comercial' => [], 'estado' => [], 'estado_administrativo' => [], 'medio' => [], 'grupo' => [], 'conciliacion' => [], 'id_ticket' => []]);
+  }
+
   /** Tareas de arriendo cercanas (antes y después) de los mismos contactos, para encadenar traslados. */
   private static function vecinosTraslado(mysqli $db, array $f, array $filas): array
   {
