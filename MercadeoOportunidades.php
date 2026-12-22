@@ -13,12 +13,13 @@
 // Resultado: el inmueble ligado a la tarea (VinculoTareaInmueble, como reportes/captaciones/eventos) y sus eventos con la
 // misma ref, id_ciclo e id_captacion. Una tarea con varios inmuebles da una oportunidad por inmueble.
 //
-// Lo que el panel no guarda sale null y se dice en meta.pendiente: campaña, solicitud y área de Mercadeo, medio distinto
-// del canal, próxima acción escrita, fusiones (id canónico) y la historia de la calificación. Nunca se deduce.
+// Lo que el panel no guarda sale null y se dice en meta.pendiente: campaña, solicitud y área de Mercadeo,
+// próxima acción escrita, fusiones (id canónico) y la historia de la calificación. Nunca se deduce.
 
 require_once __DIR__ . '/CaptacionesEventos.php';
 require_once __DIR__ . '/MotivosCatalogo.php';
 require_once __DIR__ . '/CalidadAtencion.php';
+require_once __DIR__ . '/MediosOrigen.php';
 
 class MercadeoOportunidades
 {
@@ -195,7 +196,9 @@ class MercadeoOportunidades
       'id_precaptacion' => $prec ? (int) min($prec) : null, 'id_ticket_captacion' => (int) $t['_ID'], 'tema' => trim((string) $t['tema_ayuda']),
       'procedencia' => [
         'id_canal_origen' => self::canal($t['medio'] ?? null), 'canal' => trim((string) ($t['medio'] ?? '')) ?: null,
-        'medio_contacto' => null, 'id_campana' => null, 'area_generadora' => 'sin_atribuir', 'id_responsable' => trim((string) ($t['id_empleado'] ?? '')) ?: null,
+        // Origen y canal según MediosOrigen (sin tocar el medio): dónde nos conoció y por dónde escribió.
+        'origen' => $t['_origen']['origen'] ?? null, 'canal_contacto' => $t['_origen']['canal_contacto'] ?? null,
+        'medio_contacto' => $t['_origen']['canal_contacto']['nombre'] ?? null, 'id_campana' => null, 'area_generadora' => 'sin_atribuir', 'id_responsable' => trim((string) ($t['id_empleado'] ?? '')) ?: null,
         'evidencia_origen' => trim((string) ($t['medio'] ?? '')) !== '' ? 'medio_de_la_tarea' : ($prec ? 'precaptacion_en_ruta' : null), 'fecha_atribucion' => null,
       ],
       'necesidad' => [
@@ -436,7 +439,8 @@ class MercadeoOportunidades
       'mixta' => 'linea=arriendo incluye las mixtas, linea=venta también; en todas cuentan una vez. Sin modalidad conocida solo entran en todas.',
       'identificadores' => 'ref, id_ciclo e id_captacion son los de reportes/captaciones/eventos, reportes/oferta/cobertura y ejecucion/mensual. id_propietario es un seudónimo HMAC (cambia si cambia REPORTES_SEUDONIMO_CLAVE).',
       'incremental' => 'actualizado_desde trae lo creado o cambiado desde esa fecha. Actualice por id_oportunidad y version; confirme el cursor al completar el lote. Una tarea borrada deja de salir: compare control.total y control.huella.',
-      'pendiente' => ['procedencia.medio_contacto (el panel guarda un solo medio)', 'procedencia.id_campana', 'procedencia.area_generadora (sin evidencia de Mercadeo: sin_atribuir)', 'procedencia.fecha_atribucion',
+      'procedencia' => 'id_canal_origen y canal son el medio de la tarea. origen (dónde nos conoció) y canal_contacto (por dónde escribió) salen de ese medio con el catálogo de reportes/mercadeo/medios o de la corrección de la tarea; codigo null = por confirmar. Un cambio en el catálogo cambia version pero no updated_at.',
+      'pendiente' => ['procedencia.id_campana', 'procedencia.area_generadora (sin evidencia de Mercadeo: sin_atribuir)', 'procedencia.fecha_atribucion',
         'necesidad.id_solicitud_mercadeo', 'id_inmueble_provisional', 'historia de la calificación', 'control.id_canonico (fusiones)', 'control.anulada_en'],
       'privacidad' => 'Sin nombres, teléfonos, correos, documentos, dirección ni código comercial. Solo lectura.',
     ];
@@ -551,6 +555,15 @@ class MercadeoOportunidades
     }
   }
 
+  /** Oportunidades creadas entre dos días (AAAA-MM-DD, Bogotá), al corte de hoy, para otros informes. */
+  public static function delPeriodo(mysqli $db, string $desde, string $hasta): array
+  {
+    $zona = new DateTimeZone(OfertaCobertura::ZONA);
+    $a = (new DateTimeImmutable($desde . ' 00:00:00', $zona))->getTimestamp();
+    $b = (new DateTimeImmutable($hasta . ' 23:59:59', $zona))->getTimestamp();
+    return array_values(array_filter(self::cargar($db, time()), fn($o) => $o['_ts']['creada_en'] !== null && $o['_ts']['creada_en'] >= $a && $o['_ts']['creada_en'] <= $b));
+  }
+
   private static function cargar(mysqli $db, int $corte): array
   {
     $p = DB_PREFIX;
@@ -586,11 +599,14 @@ class MercadeoOportunidades
       }
     }
     self::completarModalidad($db, $tareas, $prec);
+    $catalogo = MediosOrigen::cargar($db);
+    $corregidas = MediosOrigen::correcciones($db, array_column($tareas, '_ID'));
     $secreto = DemandaArriendo::secretoSeudonimo();
     $elegidas = MotivosCatalogo::elegidasDeLaBase($db);
     $barrios = OfertaCobertura::idsCatalogo($db);
     $out = [];
     foreach ($tareas as $t) {
+      $t['_origen'] = MediosOrigen::resolver($catalogo, $t['medio'] ?? null, null, $corregidas[(int) $t['_ID']] ?? null);
       foreach (self::deTarea($t, array_values($porTarea[(int) $t['_ID']] ?? []), array_keys($prec[(int) $t['_ID']] ?? []), $corte, $secreto, $elegidas) as $o) {
         $o['necesidad']['barrio_ids'] = $o['necesidad']['clave_barrio'] !== null ? ($barrios[$o['necesidad']['clave_barrio']] ?? []) : [];
         $out[] = $o;

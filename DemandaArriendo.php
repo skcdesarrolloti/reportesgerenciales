@@ -27,6 +27,7 @@ require_once __DIR__ . '/MotivosEstudio.php';
 require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/DemandaRequisitos.php';
+require_once __DIR__ . '/MediosOrigen.php';
 
 class DemandaArriendo
 {
@@ -109,11 +110,14 @@ class DemandaArriendo
     $indiceOferta = self::siNo(param('incluir_oferta', '0')) ? self::indiceOferta($db, $ahora) : null;
     $idsBarrios = OfertaCobertura::idsCatalogo($db);
     $fichas = self::fichas($db, array_column($pagina['filas'], '_ID'), $universo['busquedas'], self::corteFicha());
+    $origenes = MediosOrigen::deTareas($db, MediosOrigen::cargar($db), $pagina['filas'], $universo['busquedas']);
     $filas = [];
     foreach ($pagina['filas'] as $t) {
       $id = (int) $t['_ID'];
       $eventos = self::cronologia($t, self::fuentesDe($fuentes, $id), $ahora);
-      $filas[] = self::fila($t, $eventos, ['ficha' => $fichas[$id] ?? []] + self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora, $fuentes['inmuebles'] ?? [], $fuentes['barrios'] ?? [], $f['tema'], $indiceOferta);
+      $filas[] = self::fila($t, $eventos, ['ficha' => $fichas[$id] ?? []] + self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora, $fuentes['inmuebles'] ?? [], $fuentes['barrios'] ?? [], $f['tema'], $indiceOferta) + ($origenes[$id] ?? []);
+      // Persona estable entre tareas: el mismo seudónimo de contacto.ref.
+      $filas[count($filas) - 1]['id_cliente_anonimo'] = $filas[count($filas) - 1]['contacto']['ref'];
       $filas[count($filas) - 1]['demanda']['barrios_aceptados'] = self::barriosAceptados($filas[count($filas) - 1]['demanda'], $idsBarrios);
     }
     $resumen = self::resumen($universo['filas'], $universo['busquedas']);

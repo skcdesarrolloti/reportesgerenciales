@@ -1,8 +1,22 @@
 {
-    "version": "1.19.0",
+    "version": "1.20.0",
     "fecha": "2026-12-22",
-    "huella": "5b7d1a02a1f2",
+    "huella": "043cdb095240",
     "historial": [
+        {
+            "version": "1.20.0",
+            "fecha": "2026-12-22",
+            "huella": "043cdb095240",
+            "resumen": "Medios: catálogo con el origen (dónde nos conoció) y el canal (por dónde escribió) de cada medio en reportes/mercadeo/medios, sin cambiar los registros; nueva ruta reportes/mercadeo/origenes con las búsquedas y los propietarios por origen, canal y mes; en el detalle de búsquedas, medio, medio_primer_contacto, primer_contacto, origen, canal_contacto e id_cliente_anonimo; en oportunidades, procedencia.origen y canal_contacto.",
+            "detalle": {
+                "agregadas": [
+                    "reportes/mercadeo/medios",
+                    "reportes/mercadeo/origenes"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.19.0",
             "fecha": "2026-12-22",
@@ -1891,6 +1905,12 @@
                 "year"
             ]
         },
+        "reportes/mercadeo/medios": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
         "reportes/mercadeo/oportunidades": {
             "metodos": [
                 "GET"
@@ -1905,6 +1925,16 @@
                 "limit",
                 "limite",
                 "linea"
+            ]
+        },
+        "reportes/mercadeo/origenes": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "desde",
+                "hasta",
+                "tema"
             ]
         },
         "reportes/oferta": {

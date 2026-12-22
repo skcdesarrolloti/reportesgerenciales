@@ -60,6 +60,7 @@ require_once __DIR__ . '/MotivosCatalogo.php';
 require_once __DIR__ . '/CalidadAtencion.php';
 require_once __DIR__ . '/MotivosCierre.php';
 require_once __DIR__ . '/MercadeoOportunidades.php';
+require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
 require_once __DIR__ . '/ReporteClubPPH.php';
@@ -476,6 +477,14 @@ switch ($route) {
   case 'reportes/demanda/caracterizacion':
     if ($method !== 'GET') method_not_allowed('GET');
     DemandaArriendo::caracterizacion();
+    break;
+  case 'reportes/mercadeo/medios':
+    if ($method !== 'GET') method_not_allowed('GET');
+    MediosOrigen::medios();
+    break;
+  case 'reportes/mercadeo/origenes':
+    if ($method !== 'GET') method_not_allowed('GET');
+    MediosOrigen::origenes();
     break;
   case 'reportes/mercadeo/oportunidades':
     if ($method !== 'GET') method_not_allowed('GET');
