@@ -10,7 +10,7 @@ Ruta: `GET reportes/oferta/cobertura` con `incluir_inmuebles=1`.
 | --- | --- |
 | `ref` | Referencia estable y única. Un código con dos fichas sale una sola vez |
 | `modalidad`, `estado_actual`, `situacion_al_corte`, `intervalos[]` | Ya existían; `intervalos[].motivo_fin` es la causa de cierre |
-| `fecha_validacion`, `origen_validacion` | Última actualización que confirma los datos o, sin ella, la publicación. `ficha_actualizada` sigue siendo la última edición: no es una validación |
+| `fecha_validacion`, `origen_validacion` | Última actualización registrada en el panel, con cualquier motivo, o, sin ella, la publicación. `ficha_actualizada` es la última edición de la ficha |
 | `promocion.codigo` | Código comercial. Solo con token de servidor (rol gerencia) o sesión de administrador |
 | `promocion.vence_revision` | Fecha local (AAAA-MM-DD) en que el panel lo da por vencido |
 | `promocion.estado` | `al_dia`, `alerta`, `vencido` o `no_publico` |
@@ -24,9 +24,8 @@ panel: `publicos` cuenta códigos y `fichas_del_panel`, las fichas como las cuen
 ## Reglas
 
 - Los plazos son los de Configuración › Inmuebles › Actualizaciones del panel comercial. Si allá cambian, aquí también.
-- Que actualizar **solo las fotos no renueve** el plazo es una regla nueva del panel que está **en prueba** con una persona.
-  Mientras no se active para todos (Configuración › Inmuebles › Actualizaciones), las fotos siguen renovando la fecha. Las
-  renovaciones anteriores hechas con fotos (154 en 2026) no se corrigen.
+- Cualquier actualización registrada en el panel renueva el plazo, **también la de fotos** (decisión de la inmobiliaria,
+  22-dic-2026).
 - Un vencido sigue publicado y sale en la respuesta. Solo deja de ser cotizable.
 - El estado y el vencimiento son del momento de la extracción, no del corte. Con un corte pasado, use los intervalos.
 - El Dashboard decide sobre cotizaciones y cambios de estado; esta ruta es de solo lectura.

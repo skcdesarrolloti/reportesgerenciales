@@ -547,8 +547,8 @@ class OfertaCobertura
         . 'n = ⌈N·z²·0,25 / (e²·(N−1) + z²·0,25)⌉ (proporción desconocida p = 0,5; z = 1,6449 al 90 %; e = 20 %). Las viviendas son del Censo DANE 2018 '
         . 'en los polígonos MIDAS 2025 del panel: no están en esta respuesta ni se mezclan con la demanda.',
       'consultas' => 'Tareas de Arriendo o Venta con el inmueble (anuncio) creadas en la ventana; únicas = contactos distintos.',
-      'actualizacion' => 'fecha_validacion: última actualización que confirma los datos del inmueble o, sin ella, su publicación (origen_validacion). Es distinta de ficha_actualizada, '
-        . 'que cambia con cualquier edición. Es la fecha con la que el panel decide: hasta que active para todos su regla de las fotos (hoy en prueba), algunas pudieron renovarse solo con fotos. '
+      'actualizacion' => 'fecha_validacion: última actualización del inmueble en el panel o, sin ella, su publicación (origen_validacion). Es distinta de ficha_actualizada, '
+        . 'que cambia con cualquier edición. Cuenta cualquier motivo de actualización del panel, también las fotos. '
         . 'promocion.vence_revision: día en que el panel lo da por vencido. estado: al_dia, alerta, vencido o no_publico. Un vencido sigue publicado, pero el panel no deja cotizarlo '
         . '(cotizable = false, motivo_bloqueo = actualizacion_vencida). Todo al momento de la extracción, no al corte.',
       'caracteristicas' => 'banos, parqueaderos, amoblado (Si o No) y destinacion salen de la ficha de hoy; null = sin dato. parqueaderos es 0 solo si la ficha dice que no tiene.',
