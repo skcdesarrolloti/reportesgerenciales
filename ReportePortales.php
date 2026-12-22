@@ -43,7 +43,7 @@ class ReportePortales
 
   // Productos destacados: columna de cupo (funcionarios y límite en confi_sistema) => [portal, producto, unidad, columna del inmueble].
   const PRODUCTOS = [
-    'finca_raiz_silver' => ['fincaraiz', 'Silver', 'cupo_simultaneo', 'finca_raiz_silver'],
+    'finca_raiz_silver' => ['fincaraiz', 'Silver', 'ascenso_por_uso', 'finca_raiz_silver'],
     'finca_raiz_gold' => ['fincaraiz', 'Gold', 'cupo_simultaneo', 'finca_raiz_gold'],
     'finca_raiz_black' => ['fincaraiz', 'Black', 'cupo_simultaneo', 'finca_raiz_black'],
     'ciencuadras_ascendidos' => ['ciencuadras', 'Ascendidos', 'ascenso_por_uso', 'ciencuadras_ascendido'],
@@ -213,7 +213,8 @@ class ReportePortales
         'pendiente' => 'contratados, consumidos, uso_pct, vigencia y comprobante salen null hasta registrar el contrato. saldo solo lo informa Finca Raíz, en su lectura diaria; en los demás sale null.',
         'activacion_automatica' => 'Destacados que el panel de portales activó en Finca Raíz (portals:highlights). Uno está confirmado cuando el anuncio lo muestra; en revision no se sabe si el portal lo aplicó. null: el panel aún no guarda estos envíos.',
         'proveedores' => 'Cupo de avisos que informa la API del portal (Finca Raíz y Mercado Libre). Es otro producto: no se suma con los destacados.',
-        'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso son unidades diferentes.',
+        'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso (dura 24 horas) son unidades diferentes. Finca Raíz Silver es «Asciende tu anuncio».',
+        'renovacion' => 'Finca Raíz renueva sus cupos el 29 de cada mes y Ciencuadras da su plan por 3 meses: cada activación gasta uno aunque el destacado ya haya terminado. En Proppit son a la vez y no vencen.',
       ],
     ]);
   }
