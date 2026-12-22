@@ -199,18 +199,22 @@ class ReportePortales
       }
     }
     $lecturas = self::lecturas($db, 'production');
+    $contratos = self::contratos(self::existe($db, 'portal_contracts')
+      ? self::q($db, 'SELECT * FROM portal_contracts WHERE archived_at IS NULL ORDER BY portal, starts_on DESC, id DESC') : null, date('Y-m-d'));
     json([
       'success' => true,
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso(time()),
-      'productos' => self::conSaldo(self::productos($limites, $asignados, $fichas, $pendientes), $lecturas['fincaraiz']['valida'] ?? null),
+      'productos' => self::conContrato(self::conSaldo(self::productos($limites, $asignados, $fichas, $pendientes), $lecturas['fincaraiz']['valida'] ?? null), $contratos),
+      'contratos' => $contratos,
       'proveedores' => self::cuposProveedores($lecturas),
       'activacion_automatica' => self::activacionAutomatica($db),
       'meta' => [
         'limite_interno' => 'Límite general configurado en el panel de portales. No es el contrato: no sirve para calcular el uso de lo pagado.',
         'asignados' => 'Suma de los cupos repartidos a los funcionarios activos con cargo habilitado.',
         'marcados' => 'Inmuebles con el destacado marcado en su ficha. no_publicos: marcados que ya no están públicos (cupo por revisar). La ficha no prueba que el portal lo muestre destacado.',
-        'pendiente' => 'contratados, consumidos, uso_pct, vigencia y comprobante salen null hasta registrar el contrato. saldo solo lo informa Finca Raíz, en su lectura diaria; en los demás sale null.',
+        'pendiente' => 'contratados, consumidos y uso_pct salen null hasta registrar el contrato en el panel de portales (Contratos). saldo es el que informa Finca Raíz en su lectura diaria o, si no lo informa, contratados menos consumidos.',
+        'contratos' => 'Lo pagado a cada portal, su vigencia y lo usado de cada producto. usado lo calcula cada hora el panel de portales: fuente portal (lo informa su lectura), visto (lo que alguien vio en su web más lo registrado después) o registrado (solo lo registrado aquí). null si no se sabe. sin_usar_proyectado: lo que quedaría sin usar al ritmo del periodo. contratos null: el panel aún no tiene esa tabla.',
         'activacion_automatica' => 'Destacados que el panel de portales activó en Finca Raíz (portals:highlights). Uno está confirmado cuando el anuncio lo muestra; en revision no se sabe si el portal lo aplicó. null: el panel aún no guarda estos envíos.',
         'proveedores' => 'Cupo de avisos que informa la API del portal (Finca Raíz y Mercado Libre). Es otro producto: no se suma con los destacados.',
         'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso (dura 24 horas) son unidades diferentes. Finca Raíz Silver es «Asciende tu anuncio».',
@@ -316,6 +320,51 @@ class ReportePortales
     foreach ($productos as &$p) {
       $s = $saldos[$ids[$p['clave']] ?? ''] ?? null;
       if ($s !== null) $p = ['saldo' => (int) $s, 'estado' => 'saldo_del_proveedor'] + $p;
+    }
+    return $productos;
+  }
+
+  /** Contratos registrados en el panel de portales (portal_contracts), con lo usado que ya calculó. null si aún no existe la tabla. */
+  public static function contratos(?array $filas, string $hoy): ?array
+  {
+    if ($filas === null) return null;
+    $fuentes = ['reading' => 'portal', 'seen' => 'visto', 'registered' => 'registrado'];
+    $ciclos = ['month' => 'mes', 'contract' => 'contrato', 'simultaneous' => 'a_la_vez'];
+    $n = fn($v) => $v !== null ? (int) $v : null;
+    $out = [];
+    foreach ($filas as $f) {
+      $inicio = $f['starts_on'] ? substr((string) $f['starts_on'], 0, 10) : null;
+      $fin = $f['ends_on'] ? substr((string) $f['ends_on'], 0, 10) : null;
+      $dias = $fin ? (int) round((strtotime($fin) - strtotime($hoy)) / 86400) : null;
+      $costo = $n($f['cost']);
+      $mensual = $f['billing'] === 'month' ? $costo : null;
+      if ($mensual === null && $costo !== null && $inicio && $fin) $mensual = (int) round($costo / max(1, (int) round((strtotime($fin) - strtotime($inicio)) / 86400 / 30.4375)));
+      $productos = [];
+      foreach (json_decode((string) ($f['usage'] ?? ''), true) ?: [] as $u) {
+        $productos[] = ['clave' => $u['product'], 'producto' => $u['label'], 'ciclo' => $ciclos[$u['cycle']] ?? $u['cycle'], 'contratados' => $n($u['quantity']),
+          'usados' => $n($u['used'] ?? null), 'libres' => $n($u['remaining'] ?? null), 'exceso' => $n($u['over'] ?? null), 'uso_pct' => $u['percent'] ?? null,
+          'fuente' => $fuentes[$u['source'] ?? ''] ?? null, 'fecha' => ($t = strtotime((string) ($u['as_of'] ?? ''))) ? DemandaArriendo::iso($t) : null,
+          'renueva' => $u['renews_on'] ?? null, 'sin_usar_proyectado' => $n($u['unused_projection'] ?? null)];
+      }
+      $out[] = ['portal' => $f['portal'], 'nombre' => self::PORTALES[$f['portal']]['nombre'] ?? $f['portal'], 'plan' => $f['name'], 'cuenta' => $f['account'] ?: null,
+        'inicio' => $inicio, 'fin' => $fin, 'dias_restantes' => $dias,
+        'estado' => $inicio && $inicio > $hoy ? 'por_empezar' : ($dias === null ? 'sin_fecha' : ($dias < 0 ? 'vencido' : ($dias <= 30 ? 'por_vencer' : 'vigente'))),
+        'costo' => $costo, 'cobro' => $f['billing'] === 'month' ? 'mensual' : 'total', 'costo_mensual' => $mensual, 'comprobante' => $f['evidence'] ?: null, 'productos' => $productos];
+    }
+    return $out;
+  }
+
+  /** Lo contratado y lo usado de cada destacado, si hay un contrato vigente que lo traiga. */
+  public static function conContrato(array $productos, ?array $contratos): array
+  {
+    $por = [];
+    foreach ($contratos ?? [] as $c) {
+      if (in_array($c['estado'], ['vencido', 'por_empezar'], true)) continue;
+      foreach ($c['productos'] as $x) $por[$x['clave']] = $por[$x['clave']] ?? $x;
+    }
+    foreach ($productos as &$p) {
+      $x = $por[$p['clave']] ?? null;
+      if ($x) $p = ['contratados' => $x['contratados'], 'consumidos' => $x['usados'], 'saldo' => $p['saldo'] ?? $x['libres'], 'uso_pct' => $x['uso_pct'], 'estado' => 'contrato_registrado'] + $p;
     }
     return $productos;
   }

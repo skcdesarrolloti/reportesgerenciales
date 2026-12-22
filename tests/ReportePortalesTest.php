@@ -73,6 +73,16 @@ ok($RP::cambioSinEnviar($inm(['modificado' => 3000]), $reg()) === true && $RP::c
 ok($RP::causa('... sellAndRentNotSupported ...') === 'venta_y_arriendo_no_admitidos' && $RP::causa('Faltan coordenadas.') === 'ubicacion', 'causas del rechazo');
 ok($RP::causa('') === 'sin_detalle' && $RP::causa('algo raro') === 'otra', 'causa desconocida');
 $c = $RP::productos(['finca_raiz_silver' => 50], ['finca_raiz_silver' => 45], [], null);
+$filaContrato = ['portal' => 'fincaraiz', 'name' => 'Plan 700', 'account' => null, 'starts_on' => '2026-01-01', 'ends_on' => '2027-01-01', 'cost' => '12000000', 'billing' => 'total', 'evidence' => 'Factura 1',
+  'usage' => json_encode([['product' => 'finca_raiz_silver', 'label' => 'Asciende tu anuncio', 'cycle' => 'month', 'quantity' => 56, 'used' => 35, 'remaining' => 21, 'over' => 0, 'percent' => 62.5, 'source' => 'reading', 'as_of' => '2026-12-22T07:30:00+00:00', 'renews_on' => '2026-12-29', 'unused_projection' => 10],
+    ['product' => 'avisos', 'label' => 'Anuncios publicados', 'cycle' => 'simultaneous', 'quantity' => 700, 'used' => null, 'remaining' => null, 'over' => null, 'percent' => null, 'source' => null, 'as_of' => null, 'renews_on' => null, 'unused_projection' => null]])];
+$con = $RP::contratos([$filaContrato], '2026-12-22');
+ok($con[0]['estado'] === 'por_vencer' && $con[0]['dias_restantes'] === 10 && $con[0]['costo_mensual'] === 1000000 && $con[0]['productos'][0]['fuente'] === 'portal', 'contratos: vigencia, costo al mes y fuente');
+ok($con[0]['productos'][1]['usados'] === null && $con[0]['productos'][1]['uso_pct'] === null && $RP::contratos(null, '2026-12-22') === null, 'contratos: lo que no se sabe queda null');
+$cc = $RP::conContrato($c, $con);
+ok($cc[0]['contratados'] === 56 && $cc[0]['consumidos'] === 35 && $cc[0]['saldo'] === 21 && $cc[0]['estado'] === 'contrato_registrado' && $cc[0]['limite_interno'] === 50 && $cc[1]['estado'] === 'pendiente_contrato', 'contratos: llenan solo su producto');
+$vencido = $RP::contratos([['ends_on' => '2026-12-01'] + $filaContrato], '2026-12-22');
+ok($vencido[0]['estado'] === 'vencido' && $RP::conContrato($c, $vencido)[0]['contratados'] === null, 'contratos: uno vencido no cuenta');
 ok($c[0]['sin_asignar'] === 5 && $c[0]['contratados'] === null && $c[0]['uso_pct'] === null && $c[1]['limite_interno'] === null, 'cupos: sin contrato queda pendiente');
 $cupo = ['contracted' => 700, 'used' => 700, 'remaining' => 0, 'products' => [['type' => 'FEATURED', 'identifier' => '_DESTACADO_GOLD_', 'name' => 'Destacado Gold', 'remaining' => 0],
   ['type' => 'TURBO', 'identifier' => 'TURBO_X1', 'name' => 'Asciende tu anuncio', 'remaining' => 54]]];
