@@ -54,6 +54,7 @@ require_once __DIR__ . '/ReporteCitas.php';
 require_once __DIR__ . '/DemandaArriendo.php';
 require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
+require_once __DIR__ . '/PromocionInmueble.php';
 require_once __DIR__ . '/ReportePortales.php';
 require_once __DIR__ . '/CaptacionesEventos.php';
 require_once __DIR__ . '/MotivosCatalogo.php';
@@ -473,6 +474,10 @@ switch ($route) {
   case 'reportes/oferta/cobertura':
     if ($method !== 'GET') method_not_allowed('GET');
     OfertaCobertura::cobertura();
+    break;
+  case 'reportes/oferta/promocion':
+    if ($method !== 'GET') method_not_allowed('GET');
+    PromocionInmueble::promocion();
     break;
   case 'reportes/demanda/caracterizacion':
     if ($method !== 'GET') method_not_allowed('GET');

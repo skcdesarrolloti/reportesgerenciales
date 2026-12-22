@@ -22,6 +22,7 @@
 
 require_once __DIR__ . '/DemandaArriendo.php';
 require_once __DIR__ . '/PlazosActualizacion.php';
+require_once __DIR__ . '/PromocionInmueble.php';
 
 class OfertaCobertura
 {
@@ -67,6 +68,7 @@ class OfertaCobertura
     }));
     $ids = self::idsCatalogo($db);
     $agregado = self::agregar($filtrados, $ids, $corte);
+    if ($conInmuebles) $filtrados = PromocionInmueble::completar($db, $filtrados, $desde, $corte);
     $conCodigo = self::puedeVerCodigo();
     $resp = [
       'success' => true,
@@ -516,7 +518,7 @@ class OfertaCobertura
         'vence_revision' => $dia($v['vence'] ?? null), 'estado' => $v['estado'] ?? 'no_publico', 'dias_desde_validacion' => $v['dias'] ?? null,
         'cotizable' => $v !== null && $v['estado'] !== 'vencido',
         'motivo_bloqueo' => $v === null ? 'no_publico' : ($v['estado'] === 'vencido' ? 'actualizacion_vencida' : null),
-      ],
+      ] + ($i['ciclo'] ?? []) + (array_key_exists('aviso', $i) ? ['aviso_al_propietario' => $i['aviso']] : []),
       'habitaciones' => $i['habitaciones'], 'dias_publicado' => $i['dias_publicado'], 'consultas' => $i['consultas'],
     ];
   }
@@ -552,6 +554,9 @@ class OfertaCobertura
         . 'que cambia con cualquier edición. Cuenta cualquier motivo de actualización del panel, también las fotos. '
         . 'promocion.vence_revision: día en que el panel lo da por vencido. estado: al_dia, alerta, vencido o no_publico. Un vencido sigue publicado, pero el panel no deja cotizarlo '
         . '(cotizable = false, motivo_bloqueo = actualizacion_vencida). Todo al momento de la extracción, no al corte.',
+      'promocion_ciclo' => 'promocion.desde y hasta: el ciclo de publicación dentro de la ventana pedida. leads: contactos distintos que preguntaron por el inmueble. cotizaciones: en las que se incluyó. '
+        . 'visitas: tarea y día, del historial del inmueble. estudios y ofertas: los de ese inmueble, con sus fechas. retoques: del aviso en fachada. null: no se puede comprobar (no es cero). '
+        . 'aviso_al_propietario: último aviso para confirmar los datos; sin nombres, teléfonos ni lo que escribió.',
       'caracteristicas' => 'banos, parqueaderos, amoblado (Si o No) y destinacion salen de la ficha de hoy; null = sin dato. parqueaderos es 0 solo si la ficha dice que no tiene.',
       'pendiente' => [
         'impresiones y campaña por inmueble (los portales no las guardan en esta base)',

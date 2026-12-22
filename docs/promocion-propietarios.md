@@ -1,6 +1,6 @@
 # Promoción de propietarios: qué entrega la API
 
-Respuesta a «Promoción y fidelización de propietarios · Integración con Dashboard Comercial». API 1.18.0, 22-dic-2026.
+Respuesta a «Promoción y fidelización de propietarios · Integración con Dashboard Comercial». API 1.22.0, 22-dic-2026.
 
 Ruta: `GET reportes/oferta/cobertura` con `incluir_inmuebles=1`.
 
@@ -30,7 +30,41 @@ panel: `publicos` cuenta códigos y `fichas_del_panel`, las fichas como las cuen
 - El estado y el vencimiento son del momento de la extracción, no del corte. Con un corte pasado, use los intervalos.
 - El Dashboard decide sobre cotizaciones y cambios de estado; esta ruta es de solo lectura.
 
-## Pendiente (no se devuelve; nunca como cero)
+## Qué pasó con el inmueble en su ciclo
 
-`promocion.desde`, `hasta`, `portales`, `leads`, `toques`, `cotizaciones`, `visitas`, `estudios`, `ofertas`, `retoques`,
-`cierres_arriendo` y `cierres_venta`. Las visitas no guardan el inmueble y las ofertas de compra no se registran todavía.
+También en `inmuebles[].promocion`. `null` es «no se puede comprobar»; nunca se cambia por cero.
+
+| Campo | Qué cuenta | Cuándo es `null` |
+| --- | --- | --- |
+| `desde`, `hasta` | Del inicio del ciclo o de la ventana (`desde` de la consulta), el mayor, al corte o al cierre del ciclo | Nunca |
+| `leads` | Contactos distintos que preguntaron por el inmueble (tarea de Arriendo o Venta con ese anuncio) | Si no hay ninguno: hay tareas sin inmueble |
+| `cotizaciones` | Cotizaciones que lo incluyeron, menos las que se sabe que no salieron | Nunca |
+| `visitas` | Tarea y día, del historial del inmueble. Sin trayectos ni visitas de captación | Si no hay ninguna: no todas se registran |
+| `estudios`, `estudios_fechas[]` | Estudios con ese inmueble | Si hubo un estudio sin inmueble en una tarea que lo consultó o lo cotizó |
+| `ofertas`, `ofertas_fechas[]` | Ofertas de compra | Si no hay ninguna: el registro está en prueba |
+| `retoques` | Retoques del aviso en fachada | Nunca |
+| `cierres_arriendo` | Contratos firmados en el ciclo, sin desistidos ni anulados | Nunca |
+| `cierres_venta` | Ventas registradas | Si ya no está público y no hay venta registrada |
+
+Con `estudios_fechas` y `ofertas_fechas` se puede aplicar cualquier umbral de días.
+
+Siguen en `null`: `toques` (las gestiones son de la tarea, no del inmueble) y `portales` (falta la evidencia de alta y baja en cada portal; fase de portales).
+
+## Contacto con el propietario
+
+El panel comercial le escribe al propietario por correo y WhatsApp antes de que venza la actualización (`docs/avisos-a-propietarios.md` del panel). **En prueba desde el 22-dic-2026**: mientras tanto no hay avisos reales y el campo sale `null`.
+
+`promocion.aviso_al_propietario` es el último: `enviado`, `canales[]`, `vencia`, `respondido`, `respuesta` (`igual`, `cambios`, `retirar`, `llamar`), `respondio` (`propietario` o `equipo`, si lo registró el consultor/a), `cierre` (`renovado`, `retirado`) y `cerrado`. Sin nombres, teléfonos ni lo que escribió.
+
+- Uno por propietario, inmueble y vencimiento; los de prueba no salen.
+- Responder no es renovar: `cierre = renovado` solo cuando el inmueble se actualizó en el panel.
+- Como el panel ya le escribe, la bandeja de Gestión Financiera debe revisar este campo antes de sugerir otro contacto.
+
+## `reportes/oferta/promocion`
+
+Renovaciones y retiros por mes de vencimiento y por consultor/a, para medir la retención. Desde 2024: antes no hay historial de actualizaciones.
+
+- Cada publicación o actualización empieza un plazo. Cuenta en el mes en que se cumple, una vez por inmueble y mes, y solo si ya se cumplió.
+- `a_tiempo`, `tarde`, `sin_renovar` (sigue público y vencido), `arrendado_o_vendido` y `retirado` (desistido, ocupado o vetado) suman `vencimientos`.
+- Se usan los plazos de hoy para todo el período y el consultor/a que tiene hoy el inmueble.
+- `avisos` va por fecha de envío.

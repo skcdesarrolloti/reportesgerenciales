@@ -1,8 +1,21 @@
 {
-    "version": "1.21.0",
-    "fecha": "2026-12-22",
-    "huella": "d1216ef4a837",
+    "version": "1.22.0",
+    "fecha": "2026-12-23",
+    "huella": "f63c11746d78",
     "historial": [
+        {
+            "version": "1.22.0",
+            "fecha": "2026-12-23",
+            "huella": "f63c11746d78",
+            "resumen": "Promoción de propietarios: ciclo de cada inmueble en la cobertura, aviso al propietario y ruta reportes/oferta/promocion (renovaciones y retiros)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/oferta/promocion"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.21.0",
             "fecha": "2026-12-22",
@@ -2012,6 +2025,17 @@
                 "rol",
                 "tipo_inmueble",
                 "tipo_negocio"
+            ]
+        },
+        "reportes/oferta/promocion": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "month_from",
+                "month_to",
+                "tipo_negocio",
+                "year"
             ]
         },
         "reportes/pendientes-actualizacion": {
