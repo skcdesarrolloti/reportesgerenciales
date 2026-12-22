@@ -5,6 +5,7 @@
 //   GET reportes/portales/anuncios       un registro por anuncio, con lo último que respondió el portal
 //   GET reportes/portales/lectura        inventario elegible frente a lo que el portal mostró en su última lectura diaria
 //   GET reportes/portales/cupos          cupos internos de destacados y los que informa cada proveedor
+//   GET reportes/portales/resultados     visitas, contactos, personas distintas y primer origen por portal
 //
 // La fuente es el panel de portales (proyecto portales-sucasa), que escribe en esta misma base: integrations, properties
 // (code = código SKC), property_sync_statuses (un registro por inmueble, portal y variante) y, desde su tarea diaria
@@ -217,6 +218,46 @@ class ReportePortales
     ]);
   }
 
+  /** GET reportes/portales/resultados */
+  public static function resultados()
+  {
+    self::acceso();
+    $db = db();
+    $mes = date('Y-m');
+    $desde = trim((string) param('desde', $mes)) ?: $mes;
+    $hasta = trim((string) param('hasta', $desde)) ?: $desde;
+    foreach ([$desde, $hasta] as $m) {
+      if (!preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $m)) json(['success' => false, 'error' => true, 'message' => 'desde y hasta van como AAAA-MM.'], 400);
+    }
+    if ($hasta < $desde) json(['success' => false, 'error' => true, 'message' => 'hasta no puede ser anterior a desde.'], 400);
+    $listo = self::existe($db, 'portal_leads') && self::existe($db, 'portal_metrics');
+    $cifras = $leads = [];
+    if ($listo) {
+      $ini = "{$desde}-01 00:00:00";
+      $fin = date('Y-m-d 00:00:00', strtotime("{$hasta}-01 +1 month"));
+      $cifras = self::q($db, "SELECT portal, SUM(impressions) AS impresiones, SUM(visits) AS visitas, SUM(contacts) AS contactos, SUM(cost) AS costo
+        FROM portal_metrics WHERE month BETWEEN '{$desde}' AND '{$hasta}' GROUP BY portal");
+      // primero: portal y fecha del primer contacto de esa persona en toda la historia cargada.
+      $leads = self::q($db, "SELECT l.portal, l.code, l.contact_hash AS persona,
+          (SELECT CONCAT(p.portal, '|', p.occurred_at >= '{$ini}') FROM portal_leads p WHERE p.contact_hash = l.contact_hash ORDER BY p.occurred_at, p.id LIMIT 1) AS primero
+        FROM portal_leads l WHERE l.occurred_at >= '{$ini}' AND l.occurred_at < '{$fin}'");
+    }
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['desde' => $desde, 'hasta' => $hasta],
+      'estado' => $listo ? 'disponible' : 'sin_tablas',
+    ] + self::resumenResultados($cifras, $leads) + [
+      'meta' => [
+        'fuente' => 'Cifras y archivos que cada portal permite descargar, cargados a mano en el panel de portales (Resultados). Ningún portal los entrega por API. Lo no cargado sale null, nunca cero.',
+        'personas' => 'Teléfono o, si falta, correo; se compara una huella cifrada, el dato no se guarda. Quien usa un teléfono en un portal y solo el correo en otro cuenta dos veces.',
+        'primer_origen' => 'Personas cuyo primer contacto cargado es de este periodo y de este portal. Depende de tener cargado el historial.',
+        'costo_por_contacto' => 'Costo del mes sobre los contactos que informa el portal.',
+      ],
+    ]);
+  }
+
   /** Destacados enviados por el panel, por producto y resultado; null si la tabla aún no existe. */
   private static function activacionAutomatica(mysqli $db): ?array
   {
@@ -235,6 +276,36 @@ class ReportePortales
   // ======================================================================
   //  Reglas (sin base de datos; tests/ReportePortalesTest.php)
   // ======================================================================
+
+  /** Resultados por portal. $leads: portal, code, persona (huella o null) y primero ('portal|1' si su primer contacto es del periodo). */
+  public static function resumenResultados(array $cifras, array $leads): array
+  {
+    $n = fn($v) => $v !== null ? (int) $v : null;
+    $cifras = array_column($cifras, null, 'portal');
+    $personas = [];
+    $filas = [];
+    foreach ($leads as $l) {
+      $s = $l['portal'];
+      $filas[$s]['cargados'] = ($filas[$s]['cargados'] ?? 0) + 1;
+      if ($l['code'] === null) $filas[$s]['sin_inmueble'] = ($filas[$s]['sin_inmueble'] ?? 0) + 1;
+      if ($l['persona'] !== null) $personas[$l['persona']][$s] = $l['primero'] === $s . '|1';
+    }
+    $out = [];
+    foreach (self::PORTALES as $slug => $p) {
+      $c = $cifras[$slug] ?? [];
+      $f = $filas[$slug] ?? null;
+      $mias = array_filter($personas, fn($x) => isset($x[$slug]));
+      $contactos = $n($c['contactos'] ?? null) ?? ($f['cargados'] ?? null);
+      $costo = $n($c['costo'] ?? null);
+      $out[] = ['portal' => $slug, 'nombre' => $p['nombre'], 'impresiones' => $n($c['impresiones'] ?? null), 'visitas' => $n($c['visitas'] ?? null),
+        'contactos' => $contactos, 'contactos_cargados' => $f['cargados'] ?? null, 'sin_inmueble' => $f ? $f['sin_inmueble'] ?? 0 : null,
+        'personas' => $f ? count($mias) : null, 'personas_en_otro_portal' => $f ? count(array_filter($mias, fn($x) => count($x) > 1)) : null,
+        'primer_origen' => $f ? count(array_filter($mias, fn($x) => $x[$slug])) : null,
+        'costo' => $costo, 'costo_por_contacto' => $costo !== null && $contactos ? (int) round($costo / $contactos) : null];
+    }
+    return ['portales' => $out, 'personas' => $leads ? count($personas) : null,
+      'personas_en_varios_portales' => $leads ? count(array_filter($personas, fn($x) => count($x) > 1)) : null];
+  }
 
   /** Saldo de destacados que informó Finca Raíz en su última lectura válida. No informa lo contratado: sigue null. */
   public static function conSaldo(array $productos, ?array $lectura): array

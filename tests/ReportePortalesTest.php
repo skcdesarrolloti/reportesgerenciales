@@ -82,6 +82,14 @@ $p = $RP::cupoProveedor('fincaraiz', $cupo, null)['paquetes'];
 ok(count($p) === 3 && $p[0]['uso_pct'] === 100.0 && $p[2]['unidad'] === 'ascenso_por_uso' && $p[2]['saldo'] === 54, 'cupo del proveedor: avisos y destacados por separado');
 ok(OfertaCobertura::ref('100') === OfertaCobertura::ref('100') && strpos(OfertaCobertura::ref('100'), 'i_') === 0, 'la referencia es la misma de la cobertura');
 
+// --- Resultados
+$l = fn($p, $h, $o, $c = '1') => ['portal' => $p, 'code' => $c, 'persona' => $h, 'primero' => $o];
+$r = $RP::resumenResultados([['portal' => 'fincaraiz', 'impresiones' => null, 'visitas' => '100', 'contactos' => '4', 'costo' => '1000']],
+  [$l('fincaraiz', 'a', 'fincaraiz|1'), $l('ciencuadras', 'a', 'fincaraiz|1'), $l('ciencuadras', 'b', 'ciencuadras|0', null), $l('ciencuadras', null, null)]);
+$p = array_column($r['portales'], null, 'portal');
+ok($r['personas'] === 2 && $r['personas_en_varios_portales'] === 1 && $p['fincaraiz']['primer_origen'] === 1 && $p['ciencuadras']['primer_origen'] === 0, 'resultados: personas distintas y primer origen');
+ok($p['fincaraiz']['costo_por_contacto'] === 250 && $p['fincaraiz']['impresiones'] === null && $p['ciencuadras']['contactos'] === 3 && $p['proppit']['contactos'] === null, 'resultados: lo no cargado es null');
+
 // --- Lectura diaria del portal
 $v = fn(array $x = []) => $x + ['referencia' => 'r1', 'codigo' => '100', 'operacion' => null, 'activo' => true, 'copias' => 1, 'precio_venta' => null, 'canon' => null,
   'administracion' => null, 'fotos' => null, 'destacado' => null, 'url' => null, 'primera_vista' => 1000, 'ultima_vista' => 2000, 'retirado' => null];
