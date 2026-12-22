@@ -1,8 +1,25 @@
 {
-    "version": "1.17.0",
+    "version": "1.18.0",
     "fecha": "2026-12-22",
-    "huella": "75fca06efa5f",
+    "huella": "a3038a2b2c6d",
     "historial": [
+        {
+            "version": "1.18.0",
+            "fecha": "2026-12-22",
+            "huella": "a3038a2b2c6d",
+            "resumen": "Cobertura de la oferta: código comercial (solo gerencia), fecha de validación, vencimiento oficial, si se puede cotizar y por qué, características de la ficha y cuadre con Actualizaciones del panel; un código con dos fichas sale una vez. Búsquedas: la urgencia por defecto del formulario deja de contar como inmediata, precio de compra en sus propios campos y envío real de cada cotización. Oportunidades: modalidad ofrecida por el propietario con su fuente. Los plazos de actualización salen de Configuración del panel.",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/oferta/cobertura": {
+                        "parametros_nuevos": [
+                            "rol"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.17.0",
             "fecha": "2026-12-22",
@@ -1877,6 +1894,7 @@
                 "desde",
                 "fecha_corte",
                 "incluir_inmuebles",
+                "rol",
                 "tipo_inmueble",
                 "tipo_negocio"
             ]

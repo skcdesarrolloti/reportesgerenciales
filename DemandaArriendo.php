@@ -57,6 +57,10 @@ class DemandaArriendo
   // VENTANA_SOLICITUD_DIAS antes. Una llamada más vieja es de una búsqueda anterior del cliente (o una fecha migrada).
   const VENTANA_SOLICITUD_DIAS = 30;
 
+  // Hasta esta fecha el llenado con IA de la llamada marcaba «cliente inmediato = Si» aunque el cliente no lo dijera (4.485 de
+  // 4.514 llamadas): un Si anterior no prueba urgencia. Desde entonces el panel guarda «Por confirmar» cuando no se sabe.
+  const URGENCIA_CONFIABLE_DESDE = '2027-01-01';
+
   // Valores de canon razonables (pesos) para tomar un presupuesto como tope del cliente.
   const CANON_MINIMO = 200000;
   const CANON_MAXIMO = 60000000;
@@ -638,10 +642,24 @@ class DemandaArriendo
       $url = isset($cc0['url_pdf']) || isset($cc0['url_cotizacion'])
         ? "CASE WHEN TRIM(COALESCE(" . (isset($cc0['url_pdf']) ? 'c.url_pdf' : "''") . ", '')) <> '' OR TRIM(COALESCE(" . (isset($cc0['url_cotizacion']) ? 'c.url_cotizacion' : "''") . ", '')) <> '' THEN 1 ELSE 0 END"
         : '0';
-      foreach (self::q($db, "SELECT c._ID, c.id_ticket, c.fecha, c.cct_created, c.inmuebles, c.id_empleado, c.tipo, {$url} AS con_documento
+      $co0 = function (string $c) use ($cc0) { return isset($cc0[$c]) ? "c.`{$c}`" : "NULL AS `{$c}`"; };
+      $deCotizacion = [];
+      foreach (self::q($db, "SELECT c._ID, c.id_ticket, c.fecha, c.cct_created, c.inmuebles, c.id_empleado, c.tipo, {$url} AS con_documento, {$co0('envio_correo')}, {$co0('envio_whatsapp')}
         FROM {$cot} c WHERE TRIM(c.id_ticket) IN ({$txt}) ORDER BY c._ID") as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
-        if (isset($por[$tid])) $por[$tid]['cotizaciones'][] = $r;
+        if (isset($por[$tid])) { $por[$tid]['cotizaciones'][] = $r; $deCotizacion[(int) $r['_ID']] = [$tid, count($por[$tid]['cotizaciones']) - 1]; }
+      }
+      // Lo que pasó con el aviso al cliente en la cola compartida (CommercialQuotesNotifier::quoteCreated del panel).
+      if ($deCotizacion && self::existe($db, 'skc_notification_queue')) {
+        foreach (array_chunk(array_keys($deCotizacion), 500) as $lote) {
+          $claves = [];
+          foreach ($lote as $cid) array_push($claves, "'cotizaciones:{$cid}:cliente'", "'cotizaciones:{$cid}:whatsapp'");
+          foreach (self::q($db, 'SELECT dedupe_key, status, sent_at FROM skc_notification_queue WHERE dedupe_key IN (' . implode(',', $claves) . ') ORDER BY id') as $r) {
+            if (!preg_match('/^cotizaciones:(\d+):(cliente|whatsapp)$/', (string) $r['dedupe_key'], $m) || !isset($deCotizacion[(int) $m[1]])) continue;
+            [$tid, $n] = $deCotizacion[(int) $m[1]];
+            $por[$tid]['cotizaciones'][$n]['_cola'][$m[2] === 'cliente' ? 'correo' : 'whatsapp'] = ['status' => (string) $r['status'], 'sent_at' => $r['sent_at']];
+          }
+        }
       }
     }
 
@@ -1073,7 +1091,7 @@ class DemandaArriendo
       [$tsC, $horaC] = self::cuando($c['fecha'] ?? null, $c['cct_created'] ?? null);
       $add(['id' => 'cot:' . $c['_ID'], 'tipo' => 'cotizacion_enviada', 'ts' => $tsC, 'tipo_hora' => $horaC,
         'actor' => $func($c['id_empleado'] ?? ''), 'canal' => 'cotizacion', 'fuente' => 'jet_cct_cotizacion_inmuebles',
-        'detalle' => ['inmuebles' => self::inmueblesCotizacion($c['inmuebles'] ?? ''), 'evidencia' => !empty($c['con_documento']) ? 'documento_de_cotizacion' : 'registro']]);
+        'detalle' => ['inmuebles' => self::inmueblesCotizacion($c['inmuebles'] ?? ''), 'evidencia' => !empty($c['con_documento']) ? 'documento_de_cotizacion' : 'registro'] + self::envioCotizacion($c)]);
     }
     foreach ($x['citas'] ?? [] as $c) foreach (self::eventosCita($c, $ahora) as $e) $add($e);
 
@@ -2154,6 +2172,10 @@ class DemandaArriendo
       }
     }
 
+    $minimo = self::numero($t['presupuesto_minimo'] ?? null) ?? self::numero($llamada['presupuesto_minimo'] ?? null);
+    if ($minimo !== null && ($minimo > $rango[1] || ($tope !== null && $minimo > $tope))) $minimo = null;
+    $urgencia = self::mudanzaInmediata($llamada['cliente_inmediato'] ?? null, $llamada ? self::cuando($llamada['fecha'] ?? null, $llamada['cct_created'] ?? null)[0] : null);
+
     return [
       'origen_busqueda' => $codigo !== null ? 'anuncio' : 'independiente',
       'tipo_inmueble' => $codigo === null ? $tipoTicket : null,
@@ -2175,8 +2197,11 @@ class DemandaArriendo
       'canon_tope_fuente' => $fuenteTope,
       'canon_tope_descartado' => $tope === null ? $descartado : null,
       'canon_incluye_administracion' => self::siNoTexto($t['incluye_administracion'] ?? null) ?? self::siNoTexto($llamada['incluye_administracion'] ?? null),
-      'canon_minimo' => ($min = self::numero($t['presupuesto_minimo'] ?? null) ?? self::numero($llamada['presupuesto_minimo'] ?? null)) !== null
-        && $min <= $rango[1] && ($tope === null || $min <= $tope) ? $min : null,
+      'canon_minimo' => $minimo,
+      // En Venta el presupuesto es el precio total de compra. canon_tope y canon_minimo se siguen devolviendo igual en Venta
+      // para quien ya los lee, pero ahí no son un canon.
+      'precio_compra_maximo' => $tema === 'Venta' ? $tope : null,
+      'precio_compra_minimo' => $tema === 'Venta' ? $minimo : null,
       'moneda' => 'COP',
       'estratos_aceptados' => null,
       // El principal es el barrio de la solicitud, si el cliente lo pidió (el de un anuncio no cuenta).
@@ -2188,7 +2213,8 @@ class DemandaArriendo
         'administracion_minima' => $admins ? min($admins) : null, 'administracion_maxima' => $admins ? max($admins) : null] : null,
       'requisitos' => ($q = trim(mb_substr(strip_tags((string) ($t['factores'] ?? '')), 0, 300))) !== '' ? $q : null,
       'fecha_mudanza' => $llamada && trim((string) ($llamada['mes_inmueble'] ?? '')) !== '' ? trim((string) $llamada['mes_inmueble']) : null,
-      'mudanza_inmediata' => $llamada && trim((string) ($llamada['cliente_inmediato'] ?? '')) !== '' ? self::clave((string) $llamada['cliente_inmediato']) === 'si' : null,
+      'mudanza_inmediata' => $urgencia[0],
+      'mudanza_inmediata_origen' => $urgencia[1],
       'inventario_compatible_al_buscar' => null,
       'precio_minimo_disponible' => null,
       'alternativas_presentadas' => array_map('strval', array_keys($cotizados)),
@@ -2357,6 +2383,42 @@ class DemandaArriendo
   }
 
   /** «Sí» o «No» de un campo del panel; null si está vacío o dice otra cosa. */
+  /**
+   * ¿La cotización le salió al cliente? Por canal: enviado (lo entregó la cola, con su hora), en_cola, fallido, no_enviado
+   * (sin correo o celular válido, o canal bloqueado) o null si no hay registro. envio_confirmado: true si salió por alguno,
+   * false si no salió por ninguno, null si no se puede saber. Enviado no prueba que el cliente la leyera.
+   */
+  public static function envioCotizacion(array $c): array
+  {
+    $envio = [];
+    foreach (['correo', 'whatsapp'] as $canal) {
+      $cola = $c['_cola'][$canal] ?? null;
+      $panel = self::siNoTexto($c['envio_' . $canal] ?? null);
+      $estado = null;
+      $fecha = null;
+      if ($cola !== null) {
+        $s = self::clave((string) $cola['status']);
+        $estado = $s === 'sent' ? 'enviado' : (in_array($s, ['failed', 'cancelled', 'canceled'], true) ? 'fallido' : 'en_cola');
+        if ($estado === 'enviado' && ($ts = self::ts($cola['sent_at'] ?? null)) !== null) $fecha = self::iso($ts);
+      } elseif ($panel !== null) {
+        $estado = $panel ? 'en_cola' : 'no_enviado';
+      }
+      $envio[$canal] = ['estado' => $estado, 'fecha' => $fecha];
+    }
+    $estados = array_column($envio, 'estado');
+    $confirmado = in_array('enviado', $estados, true) ? true : (!array_diff($estados, ['fallido', 'no_enviado']) ? false : null);
+    return ['envio' => $envio, 'envio_confirmado' => $confirmado];
+  }
+
+  /** ¿Lo necesita ya? «No» siempre lo dijo el cliente; un «Si» solo cuenta desde URGENCIA_CONFIABLE_DESDE. @return array{0:?bool,1:?string} [valor, origen] */
+  public static function mudanzaInmediata($valor, ?int $ts): array
+  {
+    $dicho = self::siNoTexto($valor);
+    if ($dicho === false) return [false, 'declarada'];
+    if ($dicho === null) return [null, self::clave((string) $valor) === 'por confirmar' ? 'por_confirmar' : null];
+    return $ts !== null && $ts >= SkcColombiaBusinessCalendar::timestamp(self::URGENCIA_CONFIABLE_DESDE . ' 00:00:00') ? [true, 'declarada'] : [null, 'valor_por_defecto_del_formulario'];
+  }
+
   private static function siNoTexto($v): ?bool
   {
     return ['si' => true, 'no' => false][self::clave((string) $v)] ?? null;
@@ -2542,7 +2604,7 @@ class DemandaArriendo
         'respuesta_efectiva' => 'El cliente respondió: mensaje suyo por el enlace de la tarea (historial con id_empleado = cliente) o llamada del registro con resultado contestada. Una visita NO es respuesta.',
         'contacto_efectivo' => 'Respuesta efectiva o visita realizada (hitos.primer_contacto_efectivo, ultimo_contacto_efectivo).',
         'intento_humano' => 'Primer mensaje de un funcionario al cliente (no plantilla ni sistema), llamada saliente, cotización enviada o cita agendada.',
-        'cotizacion_enviada' => 'Registro en cotizaciones de inmuebles ligado a la tarea, con su fecha. evidencia directa si tiene documento (PDF o enlace); indirecta si solo hay registro.',
+        'cotizacion_enviada' => 'Registro en cotizaciones de inmuebles ligado a la tarea, con su fecha. evidencia directa si tiene documento (PDF o enlace); indirecta si solo hay registro. detalle.envio dice si salió al cliente por correo o WhatsApp.',
         'visita_realizada' => 'Cita del calendario ligada a la tarea y marcada realizada. Hora = la programada (inferida). evidencia directa si la cita tiene observación; si no, solo_estado. Cancelada o incumplida no es visita.',
         'solicitud' => 'La llamada de origen: id_llamada de la tarea o la última llamada ligada hasta ' . self::VENTANA_SOLICITUD_DIAS . ' días antes de crearla. Una llamada más vieja es de una búsqueda anterior o una fecha migrada (relacion = anterior). Sin llamada de origen, la solicitud es la creación de la tarea (inferida) y el tramo de asignación no se mide.',
         'tipo_hora' => 'real = fecha propia del registro; inferida = fecha de respaldo (cct_created) o programada; desconocida = sin fecha.',
@@ -2555,6 +2617,9 @@ class DemandaArriendo
         . 'hitos.solicitud ya no toma llamadas de búsquedas anteriores; demanda.barrios ya no trae el barrio del inmueble consultado.',
       'privacidad' => 'Sin teléfonos, correos, documentos, nombres del cliente ni textos de respuestas o notas. contacto.ref es un seudónimo estable.',
       'acceso' => 'Token de servidor (rol gerencia, equipo o consultor) o sesión: una sesión que no es de administrador solo ve sus tareas.',
+      'cambios_1_18_0' => 'mudanza_inmediata deja de ser true cuando el Si venía puesto por el formulario (llamadas anteriores a ' . self::URGENCIA_CONFIABLE_DESDE . '): sale null con '
+        . 'mudanza_inmediata_origen = valor_por_defecto_del_formulario. En Venta, precio_compra_minimo y precio_compra_maximo (pesos totales) reemplazan a canon_minimo y canon_tope, que se conservan por compatibilidad. '
+        . 'cotizacion_enviada trae detalle.envio por canal y detalle.envio_confirmado: el evento es la cotización creada; que salió al cliente lo dice envio_confirmado (null si no hay registro).',
       'cambios_1_14_0' => 'barrios_pedidos, canon_minimo y canon_incluye_administracion salen de los campos nuevos del panel (barrios_pedidos, presupuesto_minimo, incluye_administracion); '
         . 'una tarea que nace de un anuncio también trae los otros barrios que acepta el cliente. Nuevos: barrio_principal, barrios_aceptados (con identificadores; una búsqueda con varios sigue siendo una), '
         . 'canon_minimo, moneda, estratos_aceptados y anuncios_relacionados.',

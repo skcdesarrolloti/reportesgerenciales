@@ -153,5 +153,45 @@ $conOf = DemandaArriendo::conOferta($indep, $ts('2026-11-15 10:00:00'), 'Arriend
 ok($conOf['inventario_compatible_al_buscar'] === 1 && $conOf['precio_minimo_disponible'] === 1800000, 'la demanda trae el inventario compatible y el precio mínimo');
 ok(DemandaArriendo::conOferta($indep, null, 'Arriendo', null)['oferta_compatible_al_solicitar'] === null, 'sin incluir_oferta: null');
 
+// --- Plazos de actualización (los de Configuración del panel comercial)
+$PA = 'PlazosActualizacion';
+$pl = $PA::desdeJson('');
+ok($pl === $PA::POR_DEFECTO && $PA::limites('Arriendo', $pl) === ['max' => 90, 'min' => 80] && $PA::limites('Venta', $pl)['max'] === 120 && $PA::limites('Arriendo/Venta', $pl)['max'] === 110, 'sin configuración: 90, 120 y 110 días');
+$pl2 = $PA::desdeJson('{"settings":{"commercial_property_update_limits":{"arriendo":{"alerta":50,"vencido":60}}}}');
+ok($PA::limites('Arriendo', $pl2) === ['max' => 60, 'min' => 50] && $PA::limites('Venta', $pl2)['max'] === 120, 'si cambian el plazo en Configuración, la API usa el nuevo');
+$ahora = $ts('2027-01-01 07:00:00');
+$e = fn($tipo, $f) => $PA::estado($tipo, $f, $pl, $ahora);
+$v1 = $e('Arriendo', ['fecha_actualizacion' => $ts('2026-10-03 07:00:00'), 'fecha_publicacion' => $ts('2026-01-01 09:00:00')]);
+ok($v1['estado'] === 'vencido' && $v1['dias'] === 90 && $v1['origen'] === 'actualizacion', 'arriendo: el día 90 ya está vencido');
+ok($e('Arriendo', ['fecha_actualizacion' => $ts('2026-10-03 07:00:01')])['estado'] === 'alerta', 'un segundo antes, en alerta');
+ok($e('Venta', ['fecha_actualizacion' => null, 'fecha_publicacion' => $ts('2026-12-01 09:00:00')])['origen'] === 'publicacion', 'sin actualización cuenta la publicación');
+$v2 = $e('Venta', ['modificado' => $ts('2026-12-01 09:00:00')]);
+ok($v2['validado'] === null && $v2['vence'] !== null, 'una edición de la ficha no es validación, aunque el panel cuente desde ahí');
+
+// --- Un código con dos fichas públicas sale una vez, con la editada de último
+$fx = ['codigo' => '700', 'estado' => 'Publico'];
+$fv = $OC::fichaVigente([['_ID' => 2, 'cct_modified' => '2026-12-01 09:00:00'] + $fx, ['_ID' => 1, 'cct_modified' => '2026-12-03 14:00:00'] + $fx, ['_ID' => 3, 'codigo' => '701', 'estado' => 'Arrendado'], ['_ID' => 4, 'codigo' => '701', 'estado' => 'Publico']]);
+ok(count($fv) === 2 && $fv[0]['_ID'] === 1 && $fv[0]['fichas'] === 2, 'dos fichas del mismo código: una fila, la más reciente');
+ok($fv[1]['_ID'] === 4 && $fv[1]['fichas'] === 1, 'entre una pública y otra que no lo es, vale la pública');
+
+// --- Lo que sale de cada inmueble: código solo con permiso, vencimiento y si se puede cotizar
+$inm = ['codigo' => '700', 'ref' => 'i_x', 'barrio' => 'Manga', 'clave_barrio' => 'manga', 'tipo' => 'Casa', 'modalidad' => 'arriendo', 'situacion' => 'disponible', 'estado_actual' => 'Publico', 'publico_hoy' => true,
+  'intervalos' => $i5, 'contrato' => null, 'canon' => 1, 'precio_venta' => null, 'administracion' => null, 'area' => null, 'habitaciones' => null, 'dias_publicado' => ['dias' => 1, 'incierto' => false],
+  'consultas' => ['unicas' => 0, 'tareas' => 0, 'por_canal' => []], 'validacion' => $v1, 'repetidas' => 2];
+$s1 = $OC::publico($inm, true);
+ok($s1['promocion'] === ['codigo' => '700', 'vence_revision' => '2027-01-01', 'estado' => 'vencido', 'dias_desde_validacion' => 90, 'cotizable' => false, 'motivo_bloqueo' => 'actualizacion_vencida'], 'vencido: publicado, con código y fecha, y sin poder cotizarse');
+ok(substr($s1['fecha_validacion'], 0, 10) === '2026-10-03' && $s1['origen_validacion'] === 'actualizacion', 'fecha de validación');
+ok(strpos(json_encode($OC::publico($inm)), '"700"') === false, 'sin permiso el código no sale en ninguna parte');
+$s2 = $OC::publico(['validacion' => null, 'publico_hoy' => false, 'estado_actual' => 'Arrendado'] + $inm, true);
+ok($s2['promocion']['cotizable'] === false && $s2['promocion']['motivo_bloqueo'] === 'no_publico' && $s2['promocion']['vence_revision'] === null, 'no público: sin vencimiento y no cotizable');
+$adm = ['permisos' => ['admin' => true]];
+ok($OC::codigoPermitido('token', '', null) && $OC::codigoPermitido('sesion', '', $adm), 'ven el código el token de servidor y el administrador');
+ok(!$OC::codigoPermitido('anonimo', '', null) && !$OC::codigoPermitido('sesion', '', ['permisos' => [], 'perfil' => ['id_empleado' => '5']]) && !$OC::codigoPermitido('token', 'equipo', null), 'no lo ven un anónimo, otro funcionario ni un equipo');
+$ra = $OC::resumenActualizacion([$inm, ['codigo' => '701', 'ref' => 'i_y', 'modalidad' => 'mixta', 'repetidas' => 1, 'validacion' => ['estado' => 'al_dia'] + $v1] + $inm, ['publico_hoy' => false] + $inm], $pl, $ahora, false);
+ok($ra['publicos'] === 2 && $ra['fichas_del_panel'] === 3 && $ra['vencido'] === 1 && $ra['al_dia'] === 1 && $ra['por_modalidad']['mixta']['al_dia'] === 1, 'cuadre con el panel: códigos distintos y fichas');
+ok($ra['codigos_con_varias_fichas'] === ['i_x'], 'dice qué código tiene varias fichas (seudónimo sin permiso)');
+ok($OC::siNo('a:1:{i:0;s:2:"Si";}') === 'Si' && $OC::siNo('No') === 'No' && $OC::siNo('') === null, 'casillas de la ficha');
+ok($OC::parqueaderos('a:1:{i:0;s:2:"No";}', '') === 0 && $OC::parqueaderos('Si', '2') === 2 && $OC::parqueaderos('Si', '') === null && $OC::parqueaderos('', '0') === null, 'parqueaderos: cero solo si la ficha dice que no tiene');
+
 echo $fallas ? "\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);

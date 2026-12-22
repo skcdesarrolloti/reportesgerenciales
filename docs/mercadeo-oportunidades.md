@@ -40,7 +40,7 @@ Control de sincronización: `control.total` y `control.huella` (igual = nada cam
 | --- | --- | --- | --- |
 | Identidad | id_oportunidad | `id_oportunidad` = `OP-T<tarea>`; si una tarea tiene varios inmuebles, una por inmueble (`OP-T<tarea>-<ref>`) | Disponible |
 | | id_propietario | `id_propietario` (seudónimo HMAC del propietario o de su contacto) | Disponible |
-| | línea, modalidad | `linea`, `modalidad` (`modalidad_fuente`: ficha del inmueble o tarea) | Disponible si hay ficha ligada o la tarea lo dice |
+| | línea, modalidad | `linea`, `modalidad` (`modalidad_fuente`: `ficha_del_inmueble`, `tarea`, `texto_de_la_tarea`, `texto_de_la_llamada` o `precaptacion`) | Desde la 1.18.0. El panel la guarda en su columna desde que se instale `modalidad_oferta`; de las anteriores casi ninguna la tiene (16 de 565 en 2026) y salen en `null` |
 | | id_inmueble_provisional | `id_inmueble_provisional` = null | **Falta registrarlo** en Comercial |
 | | ref | `ref` (la misma de eventos, cobertura y ejecución) | Disponible cuando hay ficha |
 | | id_precaptacion, id_ticket_captacion | `id_precaptacion`, `id_ticket_captacion` | Disponible |

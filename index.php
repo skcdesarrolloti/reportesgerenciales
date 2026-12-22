@@ -67,6 +67,7 @@ require_once __DIR__ . '/ReporteFondoClubPPH.php';
 require_once __DIR__ . '/ReporteServiciosPublicos.php';
 require_once __DIR__ . '/ReporteSemanal.php';
 require_once __DIR__ . '/Barrios.php';
+require_once __DIR__ . '/PlazosActualizacion.php';
 require_once __DIR__ . '/ReportePendientesActualizacion.php';
 require_once __DIR__ . '/HistorialAPI.php';
 require_once __DIR__ . '/CompensacionSKC.php';

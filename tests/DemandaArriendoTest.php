@@ -292,6 +292,25 @@ ok(($campos['canon_tope'] ?? null) === 2000000 && ($campos['canon_incluye_admini
 $ex = $dq['extraidos_de_texto'][0];
 ok($ex['fuente'] === 'tickets.descripcion' && $ex['evento'] === 'tk:950:creada' && $ex['requiere_revision'] === true && $ex['fecha'] !== null, 'cada extraído con fuente, fecha, evento y revisión humana');
 ok(strpos(json_encode($dq, JSON_UNESCAPED_UNICODE), '3001234567') === false && strpos(json_encode($dq, JSON_UNESCAPED_UNICODE), 'Cliente busca') === false, 'no se devuelve el texto ni el teléfono');
+// --- Urgencia: un Si por defecto del formulario no es urgencia
+$DA = 'DemandaArriendo';
+ok($DA::mudanzaInmediata('Si', $ts('2026-10-01 09:00:00')) === [null, 'valor_por_defecto_del_formulario'], 'Si antes de 2027: no prueba urgencia');
+ok($DA::mudanzaInmediata('Si', $ts('2027-01-02 09:00:00')) === [true, 'declarada'], 'Si desde 2027: urgencia declarada');
+ok($DA::mudanzaInmediata('No', $ts('2026-10-01 09:00:00')) === [false, 'declarada'], 'No siempre lo dijo el cliente');
+ok($DA::mudanzaInmediata('Por confirmar', $ts('2027-01-02 09:00:00')) === [null, 'por_confirmar'] && $DA::mudanzaInmediata('', null) === [null, null], 'por confirmar y sin dato: null');
+
+// --- Precio de compra aparte del canon
+$dv = $DA::demanda(['_ID' => 952, 'tema_ayuda' => 'Venta', 'presupuesto' => '350000000', 'presupuesto_minimo' => '250000000'], null, [], [], [], null, 'Venta');
+ok($dv['precio_compra_maximo'] === 350000000 && $dv['precio_compra_minimo'] === 250000000, 'venta: rango de compra en sus propios campos');
+ok($dq['precio_compra_maximo'] === null && $dq['precio_compra_minimo'] === null, 'arriendo: sin precio de compra');
+
+// --- Envío real de la cotización
+$en = fn(array $c) => $DA::envioCotizacion($c);
+$e1 = $en(['envio_correo' => 'Si', 'envio_whatsapp' => 'No', '_cola' => ['correo' => ['status' => 'sent', 'sent_at' => '2026-12-05 10:00:00']]]);
+ok($e1['envio']['correo']['estado'] === 'enviado' && substr($e1['envio']['correo']['fecha'], 0, 16) === '2026-12-05T10:00' && $e1['envio']['whatsapp']['estado'] === 'no_enviado' && $e1['envio_confirmado'] === true, 'salió por correo, no por WhatsApp');
+ok($en(['envio_correo' => 'No', '_cola' => ['whatsapp' => ['status' => 'failed', 'sent_at' => null]]])['envio_confirmado'] === false, 'falló en los dos canales: no enviada');
+ok($en(['_cola' => ['whatsapp' => ['status' => 'pending', 'sent_at' => null]]])['envio_confirmado'] === null, 'en cola: todavía no se sabe');
+ok($en([])['envio_confirmado'] === null && $en([])['envio']['correo']['estado'] === null, 'sin registro del envío: null, no enviada por suposición');
 $dd = DemandaArriendo::demanda(['_ID' => 951, 'presupuesto' => '45'], null, [], [], [], null);
 ok($dd['canon_tope'] === null && $dd['canon_tope_descartado']['valor'] === 45, 'un presupuesto fuera de rango se descarta y se informa');
 

@@ -82,6 +82,23 @@ class MercadeoOportunidades
     return ['estado' => $faltan ? 'incompleta' : 'calificada', 'faltan' => $faltan];
   }
 
+  /**
+   * Para qué ofrece el inmueble el propietario, cuando la tarea todavía no tiene ficha: la columna del panel (desde
+   * diciembre de 2026), la frase «Ofrece su inmueble para…» que el panel escribe en la descripción, o la categoría de la
+   * precaptación. Si nada lo dice, desconocida: no se supone. @return array{0:?string,1:?string} [modalidad, fuente]
+   */
+  public static function modalidadOfrecida(array $t): array
+  {
+    foreach (['modalidad_oferta', 'uso'] as $k) if (($m = OfertaCobertura::modalidad($t[$k] ?? '')) !== null) return [$m, 'tarea'];
+    foreach (['_texto_oferta' => 'texto_de_la_tarea', '_texto_oferta_llamada' => 'texto_de_la_llamada'] as $k => $fuente) {
+      if (preg_match('/Ofrece su inmueble para (arrendar o vender|arrendar|vender)\b/iu', (string) ($t[$k] ?? ''), $x)) {
+        return [['arrendar o vender' => 'mixta', 'arrendar' => 'arriendo', 'vender' => 'venta'][mb_strtolower($x[1], 'UTF-8')], $fuente];
+      }
+    }
+    foreach (['destinacion', '_categoria_precaptacion'] as $k) if (($m = OfertaCobertura::modalidad($t[$k] ?? '')) !== null) return [$m, 'precaptacion'];
+    return [null, null];
+  }
+
   /** Línea de negocio pedida: arriendo incluye la mixta, venta también; todas incluye las de modalidad desconocida. */
   public static function entraLinea(?string $modalidad, string $linea): bool
   {
@@ -155,7 +172,9 @@ class MercadeoOportunidades
     $colocada = isset($r['colocada']) && $r['colocada'] !== null && $r['colocada'] <= $corte ? $r['colocada'] : null;
     $estadoCom = trim((string) ($t['estado_comercial'] ?? ''));
     $estado = self::estado($estadoCom, $captada, $publicada, $corte);
-    $modalidad = $r['modalidad'] ?? OfertaCobertura::modalidad($t['uso'] ?? '');
+    [$modalidad, $fuenteModalidad] = isset($r['modalidad']) ? [$r['modalidad'], 'ficha_del_inmueble'] : self::modalidadOfrecida($t);
+    // Las tareas de precaptación guardaban la modalidad (Arriendo, Venta) en destinacion: eso no es una destinación.
+    $destinacion = OfertaCobertura::modalidad($t['destinacion'] ?? '') === null ? (trim((string) ($t['destinacion'] ?? '')) ?: null) : null;
     $barrio = trim(strip_tags((string) ($t['barrio'] ?? ''))) ?: ($r['actual']['barrio'] ?? null);
     $tipo = trim((string) ($t['tipo_inmueble'] ?? '')) ?: ($r['actual']['tipo'] ?? null);
     $precio = OfertaCobertura::numero($t['precio'] ?? null);
@@ -171,7 +190,7 @@ class MercadeoOportunidades
       'id_oportunidad' => null, 'version' => null,
       'id_propietario' => self::propietario($t, $secreto),
       'linea' => $modalidad === 'mixta' ? 'arriendo_y_venta' : $modalidad,
-      'modalidad' => $modalidad, 'modalidad_fuente' => isset($r['modalidad']) && $r['modalidad'] !== null ? 'ficha_del_inmueble' : ($modalidad !== null ? 'tarea' : null),
+      'modalidad' => $modalidad, 'modalidad_fuente' => $fuenteModalidad,
       'id_inmueble_provisional' => null, 'ref' => $r['ref'] ?? null,
       'id_precaptacion' => $prec ? (int) min($prec) : null, 'id_ticket_captacion' => (int) $t['_ID'], 'tema' => trim((string) $t['tema_ayuda']),
       'procedencia' => [
@@ -181,7 +200,7 @@ class MercadeoOportunidades
       ],
       'necesidad' => [
         'id_solicitud_mercadeo' => null, 'barrio' => $barrio, 'clave_barrio' => $barrio !== null ? OfertaCobertura::claveBarrio($barrio) : null, 'barrio_ids' => [],
-        'tipo' => $tipo, 'destinacion' => trim((string) ($t['destinacion'] ?? '')) ?: null, 'estrato' => $r['actual']['estrato'] ?? null,
+        'tipo' => $tipo, 'destinacion' => $destinacion, 'estrato' => $r['actual']['estrato'] ?? null,
         'canon' => $modalidad !== 'venta' ? $precio : null, 'precio_venta' => $modalidad === 'venta' ? $precio : null, 'moneda' => 'COP',
         'fuente' => 'tarea (valores de hoy de la tarea; estrato de la ficha del inmueble)',
       ],
@@ -505,6 +524,33 @@ class MercadeoOportunidades
   //  Carga
   // ======================================================================
 
+  /** Lo que la llamada y la precaptación dicen de la modalidad (modalidadOfrecida), solo donde la tarea no lo tiene. */
+  private static function completarModalidad(mysqli $db, array &$tareas, array $prec): void
+  {
+    $p = DB_PREFIX;
+    $llamadas = $precs = [];
+    foreach ($tareas as $k => $t) {
+      if (self::modalidadOfrecida($t)[0] !== null) continue;
+      if ((int) ($t['id_llamada'] ?? 0) > 0) $llamadas[(int) $t['id_llamada']][] = $k;
+      foreach (array_keys($prec[(int) $t['_ID']] ?? []) as $id) $precs[(int) $id][] = $k;
+    }
+    if ($llamadas && CalidadAtencion::existe($db, "{$p}jet_cct_cct_llamadas")) {
+      foreach (array_chunk(array_keys($llamadas), 1000) as $lote) {
+        foreach (CalidadAtencion::q($db, "SELECT _ID, SUBSTRING(descripcion, LOCATE('Ofrece su inmueble para', descripcion), 60) AS texto FROM {$p}jet_cct_cct_llamadas
+          WHERE _ID IN (" . implode(',', $lote) . ") AND descripcion LIKE '%Ofrece su inmueble para%'") as $r) {
+          foreach ($llamadas[(int) $r['_ID']] as $k) $tareas[$k]['_texto_oferta_llamada'] = $r['texto'];
+        }
+      }
+    }
+    if ($precs && CalidadAtencion::existe($db, "{$p}jet_cct_precaptaciones")) {
+      foreach (array_chunk(array_keys($precs), 1000) as $lote) {
+        foreach (CalidadAtencion::q($db, "SELECT _ID, categoria FROM {$p}jet_cct_precaptaciones WHERE _ID IN (" . implode(',', $lote) . ')') as $r) {
+          foreach ($precs[(int) $r['_ID']] as $k) $tareas[$k]['_categoria_precaptacion'] = $r['categoria'];
+        }
+      }
+    }
+  }
+
   private static function cargar(mysqli $db, int $corte): array
   {
     $p = DB_PREFIX;
@@ -516,7 +562,8 @@ class MercadeoOportunidades
     $tareas = array_filter(CalidadAtencion::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.cct_modified, t.fecha_actualizacion, t.tema_ayuda, t.medio, t.estado, t.estado_comercial,
         TRIM(CAST(t.id_empleado AS CHAR)) AS id_empleado, t.tipo_inmueble, t.destinacion, t.uso, t.precio, t.barrio, t.fecha_cita, t.fecha_recordatorio,
         t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante, {$opc('id_propietario')},
-        {$opc('motivo_cierre')}, {$opc('fecha_cierre')}, {$opc('fecha_retomar')}
+        {$opc('motivo_cierre')}, {$opc('fecha_cierre')}, {$opc('fecha_retomar')}, {$opc('modalidad_oferta')}, {$opc('id_llamada')},
+        CASE WHEN t.descripcion LIKE '%Ofrece su inmueble para%' THEN SUBSTRING(t.descripcion, LOCATE('Ofrece su inmueble para', t.descripcion), 60) END AS _texto_oferta
       FROM `{$tickets}` t WHERE t.tema_ayuda LIKE 'Capta%' OR t.tema_ayuda LIKE 'Recapta%'"), fn($t) => in_array(DemandaArriendo::clave((string) $t['tema_ayuda']), ['captacion', 'recaptacion'], true));
     // Inmuebles ligados a cada tarea (con su historia en eventos).
     $porTarea = [];
@@ -538,6 +585,7 @@ class MercadeoOportunidades
         foreach ([$r['a'], $r['b']] as $t) if (ctype_digit($t) && (int) $t > 0) $prec[(int) $t][(int) $r['_ID']] = true;
       }
     }
+    self::completarModalidad($db, $tareas, $prec);
     $secreto = DemandaArriendo::secretoSeudonimo();
     $elegidas = MotivosCatalogo::elegidasDeLaBase($db);
     $barrios = OfertaCobertura::idsCatalogo($db);

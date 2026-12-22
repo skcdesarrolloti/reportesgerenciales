@@ -16,19 +16,7 @@ class ReportePendientesActualizacion
    */
   private static function obtenerLimitesXTipo($tipo_negocio)
   {
-    $tipo = strtolower($tipo_negocio);
-    $max = 90;
-    $min = 80;
-
-    if (strpos($tipo, 'venta') !== false && strpos($tipo, 'arriendo') === false) {
-      $max = 120;
-      $min = 110;
-    } elseif (strpos($tipo, 'venta') !== false && strpos($tipo, 'arriendo') !== false) {
-      $max = 110;
-      $min = 100;
-    }
-
-    return ['max' => $max, 'min' => $min];
+    return PlazosActualizacion::limites($tipo_negocio, PlazosActualizacion::leer(db()));
   }
 
   /**

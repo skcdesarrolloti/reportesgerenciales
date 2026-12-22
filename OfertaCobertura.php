@@ -14,13 +14,18 @@
 // Lo que no se puede reconstruir sale como «incierto», nunca como cero; la respuesta dice desde cuándo hay historial.
 //
 // Identificadores de inmueble seudonimizados (HMAC con la clave del servidor). Sin direcciones, propietarios ni
-// arrendatarios.
+// arrendatarios. El código comercial (promocion.codigo) solo sale para gerencia: el token de servidor o la sesión de un
+// administrador.
+//
+// promocion y fecha_validacion son el plazo oficial de actualización del panel comercial (PlazosActualizacion): qué día
+// vence cada inmueble publicado y si hoy se puede cotizar.
 
 require_once __DIR__ . '/DemandaArriendo.php';
+require_once __DIR__ . '/PlazosActualizacion.php';
 
 class OfertaCobertura
 {
-  const VERSION = 1;
+  const VERSION = 2;
   const ZONA = 'America/Bogota';
   const PUBLICOS = ['publico', 'publicado'];
   // Nombres que se escriben distinto y son el mismo barrio (los mismos de cartera, DistrictCoverage::key).
@@ -62,6 +67,7 @@ class OfertaCobertura
     }));
     $ids = self::idsCatalogo($db);
     $agregado = self::agregar($filtrados, $ids, $corte);
+    $conCodigo = self::puedeVerCodigo();
     $resp = [
       'success' => true,
       'version' => self::VERSION,
@@ -72,8 +78,9 @@ class OfertaCobertura
       'cobertura_historica' => self::coberturaHistorica($datos['historial_desde'], $corte),
       'totales' => $agregado['totales'],
       'conciliacion_oferta' => $agregado['conciliacion_oferta'],
+      'actualizacion' => self::resumenActualizacion($filtrados, $datos['plazos'], $ahora, $conCodigo),
       'por_barrio' => $agregado['por_barrio'],
-      'inmuebles' => $conInmuebles ? array_map([self::class, 'publico'], $filtrados) : null,
+      'inmuebles' => $conInmuebles ? array_map(fn($i) => self::publico($i, $conCodigo), $filtrados) : null,
       'meta' => self::meta(),
     ];
     json($resp);
@@ -85,7 +92,8 @@ class OfertaCobertura
 
   /**
    * Inmuebles con sus intervalos, situación al corte, contrato vigente, días publicados y consultas en [desde, corte].
-   * @return array{inmuebles: array, historial_desde: array}
+   * Un código con dos fichas sale una sola vez (fichaVigente); repetidas dice cuántas fichas públicas tiene.
+   * @return array{inmuebles: array, historial_desde: array, plazos: array}
    */
   public static function cargar(mysqli $db, int $desde, int $corte, bool $conConsultas = true): array
   {
@@ -93,10 +101,14 @@ class OfertaCobertura
     $inm = "{$p}jet_cct_inmuebles";
     $cols = self::columnas($db, $inm);
     $o = fn(string $c) => isset($cols[$c]) ? "`{$c}`" : "NULL AS `{$c}`";
-    $filas = self::q($db, "SELECT TRIM(CAST(codigo AS CHAR)) AS codigo, estado, fecha_publicacion, tipo_inmueble, tipo_negocio, barrio,
+    $filas = self::q($db, "SELECT _ID, TRIM(CAST(codigo AS CHAR)) AS codigo, estado, fecha_publicacion, tipo_inmueble, tipo_negocio, barrio,
         precio_arriendo, precio_venta, precio_admin, {$o('area_construida')}, {$o('area_privada')}, {$o('habitaciones')}, {$o('estrato')}, {$o('ruta')},
-        {$o('fecha_actualizacion')}, {$o('cct_modified')}
+        {$o('fecha_actualizacion')}, {$o('cct_modified')}, {$o('cct_created')}, {$o('banos')}, {$o('parqueadero')}, {$o('parqueaderos')},
+        {$o('amoblado')}, {$o('destinacion')}
       FROM {$inm} WHERE TRIM(COALESCE(codigo, '')) <> '' AND TRIM(COALESCE(tipo_negocio, '')) <> ''");
+    $filas = self::fichaVigente($filas);
+    $plazos = PlazosActualizacion::leer($db);
+    $ahora = time();
 
     $eventos = [];
     $desdeHist = ['despublicaciones' => null, 'historial_del_inmueble' => null, 'contratos' => null];
@@ -144,6 +156,8 @@ class OfertaCobertura
       $situacion = self::alCorte($intervalos, $corte);
       $contrato = $modalidad !== 'venta' ? self::contratoAlCorte($contratos[$codigo] ?? [], $corte) : null;
       $dias = self::diasPublicado($intervalos, $desde, $corte);
+      $fechas = ['fecha_actualizacion' => DemandaArriendo::ts($r['fecha_actualizacion'] ?? null), 'fecha_publicacion' => DemandaArriendo::ts($r['fecha_publicacion']),
+        'modificado' => DemandaArriendo::ts($r['cct_modified'] ?? null), 'creado' => DemandaArriendo::ts($r['cct_created'] ?? null)];
       $out[] = [
         'codigo' => $codigo,
         'ref' => self::ref($codigo),
@@ -165,12 +179,18 @@ class OfertaCobertura
         'estrato' => trim((string) ($r['estrato'] ?? '')) ?: null,
         'ruta' => trim((string) ($r['ruta'] ?? '')) ?: null,
         'area_privada' => self::area($r['area_privada'] ?? null),
-        'ficha_actualizada' => max(DemandaArriendo::ts($r['fecha_actualizacion'] ?? null) ?? 0, DemandaArriendo::ts($r['cct_modified'] ?? null) ?? 0) ?: null,
+        'ficha_actualizada' => max($fechas['fecha_actualizacion'] ?? 0, $fechas['modificado'] ?? 0) ?: null,
+        'banos' => self::entero($r['banos'] ?? null),
+        'parqueaderos' => self::parqueaderos($r['parqueadero'] ?? null, $r['parqueaderos'] ?? null),
+        'amoblado' => self::siNo($r['amoblado'] ?? null),
+        'destinacion' => trim((string) ($r['destinacion'] ?? '')) ?: null,
+        'validacion' => self::esPublico((string) $r['estado']) ? PlazosActualizacion::estado($r['tipo_negocio'], $fechas, $plazos, $ahora) : null,
+        'repetidas' => (int) $r['fichas'],
         'dias_publicado' => $dias,
         'consultas' => $consultas[$codigo] ?? ['unicas' => 0, 'tareas' => 0, 'por_canal' => []],
       ];
     }
-    return ['inmuebles' => $out, 'historial_desde' => $desdeHist];
+    return ['inmuebles' => $out, 'historial_desde' => $desdeHist, 'plazos' => $plazos];
   }
 
   /** Consultas por anuncio (tareas de Arriendo o Venta con id_inmueble) creadas en [desde, hasta]: únicas por contacto. */
@@ -213,6 +233,46 @@ class OfertaCobertura
   // ======================================================================
   //  Reglas (sin base de datos; tests/OfertaCoberturaTest.php)
   // ======================================================================
+
+  /**
+   * Una fila por código. Si un código quedó con dos fichas (107370 tenía dos públicas en diciembre de 2026), vale la
+   * pública y, entre iguales, la editada más recientemente: la que usa el panel. fichas = cuántas
+   * fichas públicas tiene (mínimo 1).
+   */
+  public static function fichaVigente(array $filas): array
+  {
+    $por = [];
+    foreach ($filas as $f) $por[(string) $f['codigo']][] = $f;
+    $out = [];
+    foreach ($por as $grupo) {
+      $orden = fn($f) => [self::esPublico((string) $f['estado']) ? 1 : 0, max(DemandaArriendo::ts($f['cct_modified'] ?? null) ?? 0, DemandaArriendo::ts($f['fecha_actualizacion'] ?? null) ?? 0), (int) ($f['_ID'] ?? 0)];
+      usort($grupo, fn($a, $b) => $orden($b) <=> $orden($a));
+      $out[] = ['fichas' => max(1, count(array_filter($grupo, fn($f) => self::esPublico((string) $f['estado']))))] + $grupo[0];
+    }
+    return $out;
+  }
+
+  /**
+   * Públicos de hoy por estado de actualización y modalidad, para cuadrar con Inmuebles › Actualizaciones del panel (mismo
+   * momento de extracción, no el corte). El panel cuenta fichas; aquí se cuenta cada código una vez.
+   */
+  public static function resumenActualizacion(array $inmuebles, array $plazos, int $ahora, bool $conCodigo): array
+  {
+    $vacio = ['publicos' => 0, 'al_dia' => 0, 'alerta' => 0, 'vencido' => 0];
+    $tot = $vacio;
+    $por = ['arriendo' => $vacio, 'mixta' => $vacio, 'venta' => $vacio];
+    $sobran = 0;
+    $repetidos = [];
+    foreach ($inmuebles as $i) {
+      if (!$i['publico_hoy'] || empty($i['validacion'])) continue;
+      foreach (['publicos', $i['validacion']['estado']] as $k) { $tot[$k]++; $por[$i['modalidad']][$k]++; }
+      if (($i['repetidas'] ?? 1) > 1) { $sobran += $i['repetidas'] - 1; $repetidos[] = $conCodigo ? $i['codigo'] : $i['ref']; }
+    }
+    return ['al' => DemandaArriendo::iso($ahora)] + $tot + ['fichas_del_panel' => $tot['publicos'] + $sobran, 'codigos_con_varias_fichas' => $repetidos,
+      'por_modalidad' => $por, 'plazos_dias' => ['arriendo' => $plazos['arriendo'], 'venta' => $plazos['venta'], 'mixta' => $plazos['arriendo_venta']],
+      'nota' => 'Estado al momento de la extracción, no al corte. Los plazos son los de Configuración › Inmuebles › Actualizaciones del panel comercial. '
+        . 'fichas_del_panel suma las fichas repetidas de un mismo código, como las cuenta el panel.'];
+  }
 
   /** Clave de un barrio: minúsculas, sin tildes, espacios simples y equivalencias conocidas. */
   public static function claveBarrio(string $nombre): string
@@ -433,9 +493,11 @@ class OfertaCobertura
     ];
   }
 
-  /** Lo que sale de un inmueble (sin su código). */
-  public static function publico(array $i): array
+  /** Lo que sale de un inmueble; su código, solo si $conCodigo. */
+  public static function publico(array $i, bool $conCodigo = false): array
   {
+    $v = $i['validacion'] ?? null;
+    $dia = fn($ts) => $ts !== null ? substr(DemandaArriendo::iso((int) $ts), 0, 10) : null;
     $iso = fn($ts) => $ts !== null ? DemandaArriendo::iso((int) $ts) : null;
     return [
       'ref' => $i['ref'], 'barrio' => $i['barrio'], 'clave_barrio' => $i['clave_barrio'], 'tipo' => $i['tipo'], 'modalidad' => $i['modalidad'],
@@ -447,6 +509,13 @@ class OfertaCobertura
       'canon' => $i['canon'], 'precio_venta' => $i['precio_venta'], 'administracion' => $i['administracion'], 'area_m2' => $i['area'],
       'area_privada_m2' => $i['area_privada'] ?? null, 'estrato' => $i['estrato'] ?? null, 'ruta' => $i['ruta'] ?? null,
       'ficha_actualizada' => $iso($i['ficha_actualizada'] ?? null),
+      'fecha_validacion' => $iso($v['validado'] ?? null), 'origen_validacion' => $v['origen'] ?? null,
+      'banos' => $i['banos'] ?? null, 'parqueaderos' => $i['parqueaderos'] ?? null, 'amoblado' => $i['amoblado'] ?? null, 'destinacion' => $i['destinacion'] ?? null,
+      'promocion' => ($conCodigo ? ['codigo' => $i['codigo']] : []) + [
+        'vence_revision' => $dia($v['vence'] ?? null), 'estado' => $v['estado'] ?? 'no_publico', 'dias_desde_validacion' => $v['dias'] ?? null,
+        'cotizable' => $v !== null && $v['estado'] !== 'vencido',
+        'motivo_bloqueo' => $v === null ? 'no_publico' : ($v['estado'] === 'vencido' ? 'actualizacion_vencida' : null),
+      ],
       'habitaciones' => $i['habitaciones'], 'dias_publicado' => $i['dias_publicado'], 'consultas' => $i['consultas'],
     ];
   }
@@ -478,12 +547,17 @@ class OfertaCobertura
         . 'n = ⌈N·z²·0,25 / (e²·(N−1) + z²·0,25)⌉ (proporción desconocida p = 0,5; z = 1,6449 al 90 %; e = 20 %). Las viviendas son del Censo DANE 2018 '
         . 'en los polígonos MIDAS 2025 del panel: no están en esta respuesta ni se mezclan con la demanda.',
       'consultas' => 'Tareas de Arriendo o Venta con el inmueble (anuncio) creadas en la ventana; únicas = contactos distintos.',
+      'actualizacion' => 'fecha_validacion: última actualización que confirma los datos del inmueble o, sin ella, su publicación (origen_validacion). Es distinta de ficha_actualizada, '
+        . 'que cambia con cualquier edición. Es la fecha con la que el panel decide: hasta que active para todos su regla de las fotos (hoy en prueba), algunas pudieron renovarse solo con fotos. '
+        . 'promocion.vence_revision: día en que el panel lo da por vencido. estado: al_dia, alerta, vencido o no_publico. Un vencido sigue publicado, pero el panel no deja cotizarlo '
+        . '(cotizable = false, motivo_bloqueo = actualizacion_vencida). Todo al momento de la extracción, no al corte.',
+      'caracteristicas' => 'banos, parqueaderos, amoblado (Si o No) y destinacion salen de la ficha de hoy; null = sin dato. parqueaderos es 0 solo si la ficha dice que no tiene.',
       'pendiente' => [
         'impresiones y campaña por inmueble (los portales no las guardan en esta base)',
         'código del polígono del mapa y tipo de territorio (barrio oficial, sector, urbanización) en el catálogo de barrios',
         'viviendas del mapa por barrio (fuente DANE 2018, en el panel comercial)',
       ],
-      'privacidad' => 'ref es un seudónimo estable del inmueble. Sin direcciones, propietarios, arrendatarios ni valores del contrato.',
+      'privacidad' => 'ref es un seudónimo estable del inmueble. Sin direcciones, propietarios, arrendatarios ni valores del contrato. promocion.codigo (el código comercial) solo sale para gerencia: token de servidor o sesión de administrador.',
     ];
   }
 
@@ -522,6 +596,42 @@ class OfertaCobertura
     if (preg_match('/^\d+[.,]\d{1,2}$/', $s)) $s = preg_replace('/[.,]\d{1,2}$/', '', $s);
     $n = (int) preg_replace('/\D+/', '', $s);
     return $n > 0 ? $n : null;
+  }
+
+  /** ¿Quien consulta puede ver el código comercial? Token de servidor o administrador; los demás reciben lo mismo sin él. */
+  private static function puedeVerCodigo(): bool
+  {
+    $quien = class_exists('ApiClaves') ? ApiClaves::identificar($_SERVER) : ['tipo' => 'anonimo'];
+    $perfil = $quien['tipo'] === 'sesion' && class_exists('AccesoReportes') ? AccesoReportes::perfilDelPedido() : null;
+    return self::codigoPermitido($quien['tipo'], (string) param('rol', ''), $perfil);
+  }
+
+  public static function codigoPermitido(string $tipo, string $rol, ?array $perfil): bool
+  {
+    $a = DemandaArriendo::validarAlcance($tipo, $rol, [], $perfil);
+    return $a['ok'] && $a['rol'] === 'gerencia';
+  }
+
+  private static function entero($raw): ?int
+  {
+    $s = trim((string) $raw);
+    return ctype_digit($s) ? (int) $s : null;
+  }
+
+  /** «Si» o «No» de una casilla de la ficha, que puede venir como lista serializada; null si no dice. */
+  public static function siNo($raw): ?string
+  {
+    $s = trim((string) $raw);
+    if (preg_match('/^a:1:\{i:0;s:\d+:"([^"]*)";\}$/', $s, $m)) $s = $m[1];
+    return ['si' => 'Si', 'no' => 'No'][DemandaArriendo::clave($s)] ?? null;
+  }
+
+  /** Parqueaderos: la cantidad; 0 solo si la ficha dice que no tiene; null si dice que sí sin cuántos, o no dice. */
+  public static function parqueaderos($tiene, $cantidad): ?int
+  {
+    $n = self::entero($cantidad);
+    if ($n !== null && $n > 0) return $n;
+    return self::siNo($tiene) === 'No' ? 0 : null;
   }
 
   private static function area($raw): ?float
