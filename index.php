@@ -473,6 +473,10 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     OfertaCobertura::cobertura();
     break;
+  case 'reportes/demanda/caracterizacion':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DemandaArriendo::caracterizacion();
+    break;
   case 'reportes/mercadeo/oportunidades':
     if ($method !== 'GET') method_not_allowed('GET');
     MercadeoOportunidades::oportunidades();

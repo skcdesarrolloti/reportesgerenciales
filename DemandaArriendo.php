@@ -5,6 +5,7 @@
 //                                             demanda, hitos, conciliación y próxima acción
 //   GET reportes/tickets/conversion/eventos   cronología: eventos con ID único, fecha ISO 8601 con zona, actor y canal
 //                                             (y, si se pide, las llamadas de arriendo que no dieron tarea)
+//   GET reportes/demanda/caracterizacion      qué piden las búsquedas y cuánto se conoce de cada una, por mes (agregado, sin filas)
 //   GET reportes/tickets/conversion/tiempos   mediana y percentil 90 de cada tramo, con el equipo del mismo canal y el
 //                                             mismo período del año anterior; cobertura, sin dato y vencidos
 //
@@ -25,6 +26,7 @@ require_once __DIR__ . '/TicketsSla.php';
 require_once __DIR__ . '/MotivosEstudio.php';
 require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
+require_once __DIR__ . '/DemandaRequisitos.php';
 
 class DemandaArriendo
 {
@@ -106,11 +108,12 @@ class DemandaArriendo
     // incluir_oferta=1: oferta compatible al crear cada tarea (OfertaCobertura). Lee todo el inventario: pídalo solo si se usa.
     $indiceOferta = self::siNo(param('incluir_oferta', '0')) ? self::indiceOferta($db, $ahora) : null;
     $idsBarrios = OfertaCobertura::idsCatalogo($db);
+    $fichas = self::fichas($db, array_column($pagina['filas'], '_ID'), $universo['busquedas'], self::corteFicha());
     $filas = [];
     foreach ($pagina['filas'] as $t) {
       $id = (int) $t['_ID'];
       $eventos = self::cronologia($t, self::fuentesDe($fuentes, $id), $ahora);
-      $filas[] = self::fila($t, $eventos, self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora, $fuentes['inmuebles'] ?? [], $fuentes['barrios'] ?? [], $f['tema'], $indiceOferta);
+      $filas[] = self::fila($t, $eventos, ['ficha' => $fichas[$id] ?? []] + self::fuentesDe($fuentes, $id), $universo['busquedas'][$id] ?? null, $fuentes['funcionarios'], $ahora, $fuentes['inmuebles'] ?? [], $fuentes['barrios'] ?? [], $f['tema'], $indiceOferta);
       $filas[count($filas) - 1]['demanda']['barrios_aceptados'] = self::barriosAceptados($filas[count($filas) - 1]['demanda'], $idsBarrios);
     }
     $resumen = self::resumen($universo['filas'], $universo['busquedas']);
@@ -132,6 +135,115 @@ class DemandaArriendo
       'filas' => $filas,
       'meta' => self::meta(),
     ]);
+  }
+
+  /**
+   * GET reportes/demanda/caracterizacion: qué piden las búsquedas del período y cuánto se conoce de cada característica, por
+   * mes. Mismo universo que el detalle con compradores=1; cada búsqueda (con sus traslados) cuenta una vez, con su tarea más
+   * reciente del período. Solo agregados.
+   */
+  public static function caracterizacion()
+  {
+    $db = db();
+    $f = ['compradores' => true] + self::filtros($db, self::alcance());
+    $ahora = time();
+    $universo = self::universo($db, $f);
+    $fichas = self::fichas($db, array_column($universo['filas'], '_ID'), $universo['busquedas'], self::corteFicha());
+    $ultimas = [];
+    foreach ($universo['filas'] as $t) {
+      $t['_creada'] = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
+      if ($t['_creada'] === null) continue;
+      $k = $universo['busquedas'][(int) $t['_ID']]['origen'] ?? (int) $t['_ID'];
+      if (!isset($ultimas[$k]) || [$t['_creada'], (int) $t['_ID']] > [$ultimas[$k]['_creada'], (int) $ultimas[$k]['_ID']]) $ultimas[$k] = $t;
+    }
+    $solicitudes = self::solicitudes($db, array_map(fn($t) => (int) $t['_ID'], array_values($ultimas)));
+    $catalogo = self::catalogoBarrios($db);
+    $zona = new DateTimeZone(self::ZONA);
+    $busquedas = [];
+    $conFicha = 0;
+    $topes = [];
+    foreach ($ultimas as $t) {
+      $id = (int) $t['_ID'];
+      [$ticket, $llamada] = $solicitudes[$id] ?? [$t, null];
+      $ficha = $fichas[$id] ?? [];
+      $d = DemandaRequisitos::aplicar(self::demanda($ticket, $llamada, [], [], $catalogo, $t['_creada'], $f['tema']), $ficha, $t['_creada'], $f['tema']);
+      if ($ficha) $conFicha++;
+      if ($d['canon_tope'] !== null) $topes[] = $d['canon_tope'];
+      $busquedas[] = ['mes' => (new DateTimeImmutable('@' . $t['_creada']))->setTimezone($zona)->format('Y-m'), 'demanda' => $d, 'ficha' => $ficha];
+    }
+    json([
+      'success' => true,
+      'version' => self::VERSION,
+      'tema' => $f['tema'],
+      'generado' => self::iso($ahora),
+      'corte' => self::corte($f, $ahora),
+      'filters' => self::filtrosPublicos($f),
+      'tareas' => count($universo['filas']),
+      'busquedas' => count($busquedas),
+      'busquedas_con_ficha' => $conFicha,
+      'presupuesto' => ['con_dato' => count($topes), 'percentil_25' => self::percentil($topes, 0.25), 'mediana' => self::percentil($topes, 0.5), 'percentil_75' => self::percentil($topes, 0.75), 'moneda' => 'COP'],
+      'caracteristicas' => DemandaRequisitos::caracterizar($busquedas, $f['tema']),
+      'meta' => [
+        'universo' => 'Búsquedas de ' . ($f['tema'] === 'Venta' ? 'compradores' : 'arrendatarios') . ' por fecha de creación de la tarea, sin captaciones, recaptaciones ni duplicados. Una tarea trasladada y su reemplazo son una búsqueda.',
+        'fuentes' => 'declarado: lo dijo el cliente (ficha del cliente, tarea o llamada), también si dijo que le da igual. indicio: sale del texto de la solicitud y hay que confirmarlo. anuncio: es del inmueble por el que preguntó, no lo que pide. '
+          . 'sin_dato: no se sabe. Las cuatro suman las búsquedas.',
+        'valores' => 'Una búsqueda que acepta varios barrios, estratos o características suma en cada uno: los valores no se suman entre sí.',
+        'ficha' => 'La ficha del cliente existe en el panel comercial desde el 22 de diciembre de 2026 (en prueba). Lo anterior no se completa: habitaciones, baños, parqueaderos, área, estrato, amoblado y características solo salen de ella.',
+      ],
+    ]);
+  }
+
+  /** Ficha acumulada de cada tarea, con lo heredado de los traslados: [_ID => DemandaRequisitos::acumulada]. */
+  private static function fichas(mysqli $db, array $ids, array $busquedas, ?int $corte): array
+  {
+    $tabla = DB_PREFIX . DemandaRequisitos::TABLA;
+    if (!$ids || !self::existe($db, $tabla)) return [];
+    $cadenas = $todas = [];
+    foreach ($ids as $id) foreach ($cadenas[(int) $id] = DemandaRequisitos::cadena((int) $id, $busquedas) as $x) $todas[$x] = true;
+    $filas = [];
+    foreach (array_chunk(array_keys($todas), 1000) as $lote) {
+      foreach (self::q($db, "SELECT id_ticket, campo, estado, valor, fecha FROM {$tabla} WHERE id_ticket IN (" . implode(',', $lote) . ') ORDER BY id') as $r) $filas[] = $r;
+    }
+    if (!$filas) return [];
+    $vigentes = DemandaRequisitos::vigentes($filas, $corte);
+    return array_filter(array_map(fn($c) => DemandaRequisitos::acumulada($c, $vigentes), $cadenas));
+  }
+
+  /** ficha_al=AAAA-MM-DD: la ficha como estaba al final de ese día. Sin él, la de hoy. */
+  private static function corteFicha(): ?int
+  {
+    $f = self::fechaParam(param('ficha_al', ''));
+    return $f !== null ? (new DateTimeImmutable($f . ' 23:59:59', new DateTimeZone(self::ZONA)))->getTimestamp() : null;
+  }
+
+  /** Solo lo que dice la solicitud (tarea y su llamada de origen), sin historial: [_ID => [tarea, llamada|null]]. */
+  private static function solicitudes(mysqli $db, array $ids): array
+  {
+    $p = DB_PREFIX;
+    $tc = self::columnas($db, "{$p}jet_cct_tickets");
+    $to = fn(string $c) => isset($tc[$c]) ? "t.`{$c}`" : "NULL AS `{$c}`";
+    $out = $de = [];
+    foreach (array_chunk($ids, 1000) as $lote) {
+      foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.id_inmueble, t.id_llamada,
+          {$to('barrios_pedidos')}, {$to('presupuesto_minimo')}, {$to('incluye_administracion')},
+          LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto
+        FROM {$p}jet_cct_tickets t WHERE t._ID IN (" . implode(',', $lote) . ')') as $r) {
+        $out[(int) $r['_ID']] = [$r, null];
+        $l = trim((string) $r['id_llamada']);
+        if (ctype_digit($l) && (int) $l > 0) $de[(int) $l] = (int) $r['_ID'];
+      }
+    }
+    $ll = "{$p}jet_cct_cct_llamadas";
+    if (!$de || !self::existe($db, $ll)) return $out;
+    $lc = self::columnas($db, $ll);
+    $lo = fn(string $c) => isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`";
+    foreach (array_chunk(array_keys($de), 1000) as $lote) {
+      foreach (self::q($db, "SELECT l._ID, l.fecha, l.cct_created, {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
+          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')},
+          LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
+        FROM {$ll} l WHERE l._ID IN (" . implode(',', $lote) . ')') as $r) $out[$de[(int) $r['_ID']]][1] = $r;
+    }
+    return $out;
   }
 
   /** GET reportes/tickets/conversion/eventos */
@@ -1628,7 +1740,7 @@ class DemandaArriendo
         'reactivaciones' => $reactivaciones,
         'ultima_reactivacion' => $hitos['ultima_reactivacion'] !== null ? self::iso($hitos['ultima_reactivacion']) : null,
       ],
-      'demanda' => self::conOferta(self::demanda($t, $llamada, $eventos, $inmuebles, $catalogoBarrios, $hitosDet['tarea_creada']['ts'], $tema), $hitosDet['tarea_creada']['ts'], $tema, $indiceOferta),
+      'demanda' => self::conOferta(DemandaRequisitos::aplicar(self::demanda($t, $llamada, $eventos, $inmuebles, $catalogoBarrios, $hitosDet['tarea_creada']['ts'], $tema), $x['ficha'] ?? [], $hitosDet['tarea_creada']['ts'], $tema), $hitosDet['tarea_creada']['ts'], $tema, $indiceOferta),
       'ultimo_contacto_efectivo' => $ultimoEfectivo,
       'proxima_accion' => $proxima,
       'hitos' => array_map(fn($v) => $v !== null ? self::iso($v) : null, $hitos),
@@ -2592,8 +2704,7 @@ class DemandaArriendo
       'unicos' => 'No sume búsquedas o tickets únicos de varios meses: pida el rango completo.',
       'desistimientos' => 'Los tipos de inmueble de los desistimientos son otro universo que la falta de oferta (causa de cierre).',
       'no_registrado' => [
-        'demanda.estratos_aceptados', 'demanda.habitaciones', 'demanda.area_m2',
-        'demanda.confirmacion (fecha y fuente con que el cliente confirmó sus requisitos)', 'tipo de inmueble pedido cuando la tarea nace de un anuncio',
+        'demanda.estratos_aceptados, habitaciones, banos, parqueaderos, area_m2_*, amoblado, caracteristicas_especiales, plazo_compra, forma_pago, confirmacion y el tipo pedido cuando la tarea nace de un anuncio: solo si alguien llenó la ficha del cliente (desde el 22 de diciembre de 2026, en prueba)',
         'demanda.inventario_compatible_al_buscar y precio_minimo_disponible sin incluir_oferta=1 (con él se calculan con la cobertura histórica)',
         'fecha de cancelación y de reprogramación de una cita', 'evidencia de la visita (solo se sabe si la cita tiene observación)',
         'ticket de destino de un traslado (se deduce: siguiente tarea del mismo contacto)',
