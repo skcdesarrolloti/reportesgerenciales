@@ -74,6 +74,12 @@ ok($RP::causa('... sellAndRentNotSupported ...') === 'venta_y_arriendo_no_admiti
 ok($RP::causa('') === 'sin_detalle' && $RP::causa('algo raro') === 'otra', 'causa desconocida');
 $c = $RP::productos(['finca_raiz_silver' => 50], ['finca_raiz_silver' => 45], [], null);
 ok($c[0]['sin_asignar'] === 5 && $c[0]['contratados'] === null && $c[0]['uso_pct'] === null && $c[1]['limite_interno'] === null, 'cupos: sin contrato queda pendiente');
+$cupo = ['contracted' => 700, 'used' => 700, 'remaining' => 0, 'products' => [['type' => 'FEATURED', 'identifier' => '_DESTACADO_GOLD_', 'name' => 'Destacado Gold', 'remaining' => 0],
+  ['type' => 'TURBO', 'identifier' => 'TURBO_X1', 'name' => 'Asciende tu anuncio', 'remaining' => 54]]];
+$c = array_column($RP::conSaldo($c, ['cupo' => $cupo]), null, 'clave');
+ok($c['finca_raiz_gold']['saldo'] === 0 && $c['finca_raiz_gold']['contratados'] === null && $c['finca_raiz_silver']['saldo'] === null && $c['proppit_promocionados']['saldo'] === null, 'saldo del proveedor: solo el que informa, y cero no es null');
+$p = $RP::cupoProveedor('fincaraiz', $cupo, null)['paquetes'];
+ok(count($p) === 3 && $p[0]['uso_pct'] === 100.0 && $p[2]['unidad'] === 'ascenso_por_uso' && $p[2]['saldo'] === 54, 'cupo del proveedor: avisos y destacados por separado');
 ok(OfertaCobertura::ref('100') === OfertaCobertura::ref('100') && strpos(OfertaCobertura::ref('100'), 'i_') === 0, 'la referencia es la misma de la cobertura');
 
 // --- Lectura diaria del portal

@@ -197,26 +197,56 @@ class ReportePortales
         if (isset($pendientes[$r['portal']])) $pendientes[$r['portal']] = (int) $r['n'];
       }
     }
+    $lecturas = self::lecturas($db, 'production');
     json([
       'success' => true,
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso(time()),
-      'productos' => self::productos($limites, $asignados, $fichas, $pendientes),
-      'proveedores' => self::cuposProveedores(self::lecturas($db, 'production')),
+      'productos' => self::conSaldo(self::productos($limites, $asignados, $fichas, $pendientes), $lecturas['fincaraiz']['valida'] ?? null),
+      'proveedores' => self::cuposProveedores($lecturas),
+      'activacion_automatica' => self::activacionAutomatica($db),
       'meta' => [
         'limite_interno' => 'Límite general configurado en el panel de portales. No es el contrato: no sirve para calcular el uso de lo pagado.',
         'asignados' => 'Suma de los cupos repartidos a los funcionarios activos con cargo habilitado.',
         'marcados' => 'Inmuebles con el destacado marcado en su ficha. no_publicos: marcados que ya no están públicos (cupo por revisar). La ficha no prueba que el portal lo muestre destacado.',
-        'pendiente' => 'contratados, consumidos, saldo, uso_pct, vigencia y comprobante salen null hasta registrar el contrato y la lectura del proveedor.',
+        'pendiente' => 'contratados, consumidos, uso_pct, vigencia y comprobante salen null hasta registrar el contrato. saldo solo lo informa Finca Raíz, en su lectura diaria; en los demás sale null.',
+        'activacion_automatica' => 'Destacados que el panel de portales activó en Finca Raíz (portals:highlights). Uno está confirmado cuando el anuncio lo muestra; en revision no se sabe si el portal lo aplicó. null: el panel aún no guarda estos envíos.',
         'proveedores' => 'Cupo de avisos que informa la API del portal (Finca Raíz y Mercado Libre). Es otro producto: no se suma con los destacados.',
         'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso son unidades diferentes.',
       ],
     ]);
   }
 
+  /** Destacados enviados por el panel, por producto y resultado; null si la tabla aún no existe. */
+  private static function activacionAutomatica(mysqli $db): ?array
+  {
+    if (!self::existe($db, 'portal_highlight_orders')) return null;
+    $estados = ['sending' => 'enviados', 'sent' => 'enviados', 'confirmed' => 'confirmados', 'failed' => 'rechazados', 'review' => 'en_revision'];
+    $out = [];
+    foreach (self::q($db, 'SELECT market, status, COUNT(*) AS n, MAX(updated_at) AS ultima FROM portal_highlight_orders GROUP BY market, status') as $r) {
+      $k = $r['market'];
+      $out[$k] = $out[$k] ?? ['clave' => $k, 'enviados' => 0, 'confirmados' => 0, 'rechazados' => 0, 'en_revision' => 0, 'ultima' => null];
+      if (isset($estados[$r['status']])) $out[$k][$estados[$r['status']]] += (int) $r['n'];
+      $out[$k]['ultima'] = max($out[$k]['ultima'] ?? 0, self::utc($r['ultima']) ?? 0) ?: null;
+    }
+    return array_values(array_map(fn($x) => ['ultima' => $x['ultima'] !== null ? DemandaArriendo::iso($x['ultima']) : null] + $x, $out));
+  }
+
   // ======================================================================
   //  Reglas (sin base de datos; tests/ReportePortalesTest.php)
   // ======================================================================
+
+  /** Saldo de destacados que informó Finca Raíz en su última lectura válida. No informa lo contratado: sigue null. */
+  public static function conSaldo(array $productos, ?array $lectura): array
+  {
+    $ids = ['finca_raiz_silver' => '_DESTACADO_SILVER_', 'finca_raiz_gold' => '_DESTACADO_GOLD_', 'finca_raiz_black' => '_DESTACADO_BLACK_'];
+    $saldos = array_column($lectura['cupo']['products'] ?? [], 'remaining', 'identifier');
+    foreach ($productos as &$p) {
+      $s = $saldos[$ids[$p['clave']] ?? ''] ?? null;
+      if ($s !== null) $p = ['saldo' => (int) $s, 'estado' => 'saldo_del_proveedor'] + $p;
+    }
+    return $productos;
+  }
 
   /** Productos con lo que se sabe hoy; lo del contrato queda null. */
   public static function productos(array $limites, array $asignados, array $fichas, ?array $pendientes): array
@@ -521,9 +551,14 @@ class ReportePortales
       return ['fecha' => $fecha, 'fuente' => 'api_del_proveedor', 'paquetes' => $paq];
     }
     $pct = $uso($c['contracted'] ?? null, $c['used'] ?? null);
+    $paq = [];
+    foreach ($c['products'] ?? [] as $p) {
+      $paq[] = ['paquete' => $p['name'], 'producto' => $p['identifier'], 'unidad' => $p['type'] === 'TURBO' ? 'ascenso_por_uso' : 'cupo_simultaneo', 'inicio' => null, 'fin' => null,
+        'contratados' => null, 'consumidos' => null, 'saldo' => $p['remaining'], 'uso_pct' => null, 'revisar_exceso' => false];
+    }
     return ['fecha' => $fecha, 'fuente' => 'api_del_proveedor', 'paquetes' => [['paquete' => 'Avisos ' . self::PORTALES[$slug]['nombre'], 'producto' => null, 'unidad' => 'cupo_simultaneo',
       'inicio' => null, 'fin' => null, 'contratados' => $c['contracted'] ?? null, 'consumidos' => $c['used'] ?? null, 'saldo' => $c['remaining'] ?? null,
-      'uso_pct' => $pct, 'revisar_exceso' => $pct !== null && $pct > 100]]];
+      'uso_pct' => $pct, 'revisar_exceso' => $pct !== null && $pct > 100], ...$paq]];
   }
 
   /** Cupo informado por cada proveedor en su última lectura válida; null si no lo informa. */
@@ -577,7 +612,8 @@ class ReportePortales
       'fotos_portal' => $o['fotos'], 'destacado_portal' => $o['destacado'],
       'visible_en_lectura' => $v !== null ? $v['activo'] : null, 'primera_vista' => $iso($v['primera_vista'] ?? null), 'ultima_vista' => $iso($v['ultima_vista'] ?? null),
       'fecha_retiro' => $iso($v['retirado'] ?? null), 'copias' => $v['copias'] ?? null];
-    if ($conCodigo) $salida += ['codigo' => $r['codigo'], 'id_externo' => $r['external_id'], 'url' => $r['url']];
+    if ($conCodigo) $salida += ['codigo' => $r['codigo'], 'id_externo' => $r['external_id'], 'url' => $r['url'],
+      'error' => $r['estado'] === 'error' && (string) $r['error'] !== '' ? mb_substr((string) $r['error'], 0, 500) : null];
     return $salida;
   }
 
