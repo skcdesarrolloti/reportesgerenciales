@@ -193,7 +193,10 @@ class PromocionInmueble
   private static function avisos(mysqli $db): array
   {
     $t = DB_PREFIX . self::AVISOS;
-    return self::existe($db, $t) ? self::q($db, "SELECT grupo, codigo, vence, id_empleado, enviado, correo, whatsapp, respuesta, respondido, respondio_por, cierre, cerrado FROM {$t} WHERE prueba = 0 ORDER BY enviado, id") : [];
+    if (!self::existe($db, $t)) return [];
+    // La calificación existe desde el informe de promoción (fase 9 del panel).
+    $nota = in_array('nota', array_column(self::q($db, "SHOW COLUMNS FROM {$t}"), 'Field'), true) ? 'nota' : '0 AS nota';
+    return self::q($db, "SELECT grupo, codigo, vence, id_empleado, enviado, correo, whatsapp, respuesta, respondido, respondio_por, cierre, cerrado, {$nota} FROM {$t} WHERE prueba = 0 ORDER BY enviado, id");
   }
 
   // ======================================================================
@@ -265,12 +268,14 @@ class PromocionInmueble
     ksort($meses);
     arsort($motivos);
     usort($consultores, fn($a, $b) => [-$a['vencimientos'], $a['nombre']] <=> [-$b['vencimientos'], $b['nombre']]);
-    $a = ['mensajes' => [], 'inmuebles' => 0, 'respondieron' => 0, 'desde_el_enlace' => 0, 'renovados' => 0, 'retirados' => 0, 'abiertos' => 0, 'respuestas' => []];
+    $a = ['mensajes' => [], 'inmuebles' => 0, 'respondieron' => 0, 'desde_el_enlace' => 0, 'renovados' => 0, 'retirados' => 0, 'abiertos' => 0, 'respuestas' => [], 'calificaciones' => []];
     foreach ($avisos as $x) {
       $mes = date('Y-m', (int) $x['enviado']);
       if ($mes < $desde || $mes > $hasta) continue;
       $a['mensajes'][$x['grupo']] = true;
       $a['inmuebles']++;
+      // Una nota por mensaje, aunque lleve varios inmuebles.
+      if ((int) ($x['nota'] ?? 0) > 0) $a['calificaciones'][(int) $x['nota']] = ($a['calificaciones'][(int) $x['nota']] ?? 0) + 1;
       if ((int) $x['respondido'] > 0) {
         $a['respondieron']++;
         if ($x['respondio_por'] === '') $a['desde_el_enlace']++;
@@ -280,6 +285,7 @@ class PromocionInmueble
     }
     $a['mensajes'] = count($a['mensajes']);
     $a['respuestas'] = $a['respuestas'] ?: new stdClass();
+    $a['calificaciones'] = $a['calificaciones'] ?: new stdClass();
     return ['total' => $total, 'por_mes' => array_values($meses), 'por_consultor' => $consultores,
       'motivos_retiro' => array_map(fn($m, $n) => ['motivo' => (string) $m, 'inmuebles' => $n], array_keys($motivos), $motivos), 'avisos' => $a];
   }
@@ -328,9 +334,12 @@ class PromocionInmueble
       if ($v) $lista[] = ['codigo' => $i['codigo'], 'id_empleado' => $emp, 'nombre' => $nombres[$emp] ?? ($emp === 'sin_asignar' ? 'Sin asignar' : null), 'vencimientos' => $v];
     }
     $avisos = array_filter(self::avisos($db), fn($a) => !$alcance['ids'] || in_array((string) $a['id_empleado'], array_map('strval', $alcance['ids']), true));
+    $resumen = self::resumen($lista, $avisos, $desde, $hasta);
+    // Quien atiende los inmuebles no ve cómo lo calificaron, igual que en las encuestas de atención.
+    if (($alcance['rol'] ?? '') !== 'gerencia') $resumen['avisos']['calificaciones'] = null;
     json(['success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso($ahora), 'filters' => ['year' => $anio, 'month_from' => $m1, 'month_to' => $m2, 'tipo_negocio' => $modo],
       'plazos_dias' => ['arriendo' => $datos['plazos']['arriendo'], 'venta' => $datos['plazos']['venta'], 'mixta' => $datos['plazos']['arriendo_venta']]]
-      + self::resumen($lista, $avisos, $desde, $hasta) + [
+      + $resumen + [
       'meta' => [
         'vencimiento' => 'Cada vez que un inmueble se publica o se actualiza empieza un plazo. Cuenta en el mes en que se cumple, una vez por inmueble y mes, y solo si ya se cumplió.',
         'resultado' => 'a_tiempo: se actualizó antes de vencer. tarde: después. sin_renovar: sigue público y vencido. arrendado_o_vendido: salió porque se hizo el negocio. retirado: salió por otra razón (desistido, ocupado, vetado).',

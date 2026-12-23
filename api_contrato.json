@@ -1,8 +1,19 @@
 {
-    "version": "1.25.0",
+    "version": "1.26.0",
     "fecha": "2026-12-23",
     "huella": "2b3f1692ed7b",
     "historial": [
+        {
+            "version": "1.26.0",
+            "fecha": "2026-12-23",
+            "huella": "2b3f1692ed7b",
+            "resumen": "reportes/oferta/promocion y cobertura: respuestas nuevas del propietario (precio, arrendado, suspender) y calificaciones de la gestión, solo para gerencia",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.25.0",
             "fecha": "2026-12-23",

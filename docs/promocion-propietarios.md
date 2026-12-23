@@ -52,7 +52,7 @@ Con `estudios_fechas` y `ofertas_fechas` se puede aplicar cualquier umbral de d�
 
 El panel comercial le escribe al propietario por correo y WhatsApp antes de que venza la actualización (`docs/avisos-a-propietarios.md` del panel). **En prueba desde el 22-dic-2026**: mientras tanto no hay avisos reales y el campo sale `null`.
 
-`promocion.aviso_al_propietario` es el último: `enviado`, `canales[]`, `vencia`, `respondido`, `respuesta` (`igual`, `cambios`, `retirar`, `llamar`), `respondio` (`propietario` o `equipo`, si lo registró el consultor/a), `cierre` (`renovado`, `retirado`) y `cerrado`. Sin nombres, teléfonos ni lo que escribió.
+`promocion.aviso_al_propietario` es el último: `enviado`, `canales[]`, `vencia`, `respondido`, `respuesta` (`igual`, `cambios`, `precio`, `arrendado`, `suspender`, `retirar`, `llamar`), `respondio` (`propietario` o `equipo`, si lo registró el consultor/a), `cierre` (`renovado`, `retirado`) y `cerrado`. Sin nombres, teléfonos ni lo que escribió.
 
 - Uno por propietario, inmueble y vencimiento; los de prueba no salen.
 - Responder no es renovar: `cierre = renovado` solo cuando el inmueble se actualizó en el panel.
@@ -65,4 +65,4 @@ Renovaciones y retiros por mes de vencimiento y por consultor/a, para medir la r
 - Cada publicación o actualización empieza un plazo. Cuenta en el mes en que se cumple, una vez por inmueble y mes, y solo si ya se cumplió.
 - `a_tiempo`, `tarde`, `sin_renovar` (sigue público y vencido), `arrendado_o_vendido` y `retirado` (desistido, ocupado o vetado) suman `vencimientos`.
 - Se usan los plazos de hoy para todo el período y el consultor/a que tiene hoy el inmueble.
-- `avisos` va por fecha de envío.
+- `avisos` va por fecha de envío. `avisos.calificaciones` cuenta las notas de 1 a 5 que dieron los propietarios a la gestión, una por mensaje.

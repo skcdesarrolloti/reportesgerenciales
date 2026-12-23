@@ -65,6 +65,8 @@ $s = $P::resumen([
 ok($s['total'] === ['vencimientos' => 4, 'a_tiempo' => 1, 'tarde' => 0, 'sin_renovar' => 1, 'arrendado_o_vendido' => 1, 'retirado' => 1], 'el total suma y separa el negocio hecho del retiro');
 ok(array_column($s['por_mes'], 'vencimientos', 'mes') === ['2026-04' => 3, '2026-07' => 1] && $s['por_consultor'][0]['nombre'] === 'Ana' && $s['por_consultor'][0]['vencimientos'] === 3, 'por mes y por consultor/a');
 ok($s['avisos']['mensajes'] === 2 && $s['avisos']['inmuebles'] === 3 && $s['avisos']['respondieron'] === 2 && $s['avisos']['desde_el_enlace'] === 1 && $s['avisos']['renovados'] === 1 && $s['avisos']['abiertos'] === 2, 'avisos: responder no es renovar');
+$notas = $P::resumen([], [['nota' => 5] + $aviso('2026-04', 'renovado', 'igual'), ['nota' => 0] + $aviso('2026-04', 'renovado', 'igual'), ['nota' => 2] + $aviso('2026-05', '')], '2026-01', '2026-12')['avisos']['calificaciones'];
+ok($notas === [5 => 1, 2 => 1], 'las notas de los propietarios, sin las que no calificaron');
 
 // --- Lo que sale de un aviso, sin datos privados
 $pub = $P::avisoPublico(['grupo' => 1, 'codigo' => '84016', 'vence' => $ts('2027-01-15'), 'id_empleado' => '5', 'enviado' => $ts('2027-01-05 09:00'), 'correo' => 1, 'whatsapp' => 0, 'respuesta' => 'cambios', 'respondido' => $ts('2027-01-06 09:00'), 'respondio_por' => '', 'cierre' => '', 'cerrado' => 0]);
