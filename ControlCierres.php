@@ -174,16 +174,14 @@ class ControlCierres
     if ($motivo === '' || $codigo === MotivosCatalogo::DESCONOCIDO) return [false, 'sin_motivo', null];
     if ($codigo === MotivosCatalogo::OTRO || in_array(MotivosCatalogo::clave($motivo), array_map(['MotivosCatalogo', 'clave'], self::GENERICOS), true)) return [false, 'motivo_generico', null];
     if ((string) $fila['revision'] === 'pendiente') return [false, 'por_confirmar', null];
-    $confirmo = false;
     if ($encuesta !== null && CalidadAtencion::estado($encuesta, $ahora) === 'respondida') {
       $prueba = ['tipo' => 'encuesta', 'id' => 'encuesta:' . (int) $encuesta['id']];
-      $conclusion = trim((string) ($encuesta['conclusion'] ?? ''));
-      if ($conclusion === 'corroborada') return [true, null, $prueba];
-      if ($conclusion === 'descartada' || $conclusion === 'inconclusa') return [false, 'revision_' . $conclusion, $prueba];
+      // La conclusión de quien revisa dice si hubo una falla nuestra, no cuál fue la causa: solo quita lo pendiente.
+      $revisada = trim((string) ($encuesta['conclusion'] ?? '')) !== '';
       $c = CalidadAtencion::contraste(CalidadAtencion::respuestas(CalidadAtencion::decodificar($encuesta['respuesta'] ?? '')), CalidadAtencion::interno($encuesta, $fila), 'cierre');
-      if ((int) ($encuesta['revisar'] ?? 0) === 1 || in_array('difiere', [$c['resultado'], $c['motivo']], true)) return [false, 'contradiccion_pendiente', $prueba];
-      $confirmo = $c['motivo'] === 'coincide';
-      if ($confirmo) return [true, null, $prueba];
+      if (!$revisada && in_array('difiere', [$c['resultado'], $c['motivo']], true)) return [false, 'contradiccion_pendiente', $prueba];
+      if ($c['motivo'] === 'difiere') return [false, 'el_cliente_dijo_otra_causa', $prueba];
+      if ($c['motivo'] === 'coincide') return [true, null, $prueba];
     }
     $fuente = (string) $fila['motivo_fuente'];
     if (in_array($fuente, ['cliente', 'aseguradora'], true)) {

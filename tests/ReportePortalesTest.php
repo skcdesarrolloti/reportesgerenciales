@@ -114,6 +114,34 @@ $p = array_column($r['portales'], null, 'portal');
 ok($r['personas'] === 2 && $r['personas_en_varios_portales'] === 1 && $p['fincaraiz']['primer_origen'] === 1 && $p['ciencuadras']['primer_origen'] === 0, 'resultados: personas distintas y primer origen');
 ok($p['fincaraiz']['costo_por_contacto'] === 250 && $p['fincaraiz']['impresiones'] === null && $p['ciencuadras']['contactos'] === 3 && $p['proppit']['contactos'] === null, 'resultados: lo no cargado es null');
 
+// --- 7A.1: tres contactos de arriendo, dos de venta y uno mixto
+$inv7 = ['1' => ['modalidad' => 'arriendo'], '2' => ['modalidad' => 'venta'], '3' => ['modalidad' => 'mixta']];
+$seis = [];
+foreach (['1' => ['a', 'b', 'c'], '2' => ['a', 'd'], '3' => ['e']] as $codigo => $gente) foreach ($gente as $g) $seis[] = $l('proppit', $g, 'proppit|1', (string) $codigo) + ['operacion' => $RP::operacionContacto((string) $codigo, $inv7)];
+$cif = [['portal' => 'proppit', 'impresiones' => '900', 'visitas' => '80', 'contactos' => '6', 'costo' => '600']];
+$de = fn($op) => array_column($RP::resumenResultados($cif, $seis, $op)['portales'], null, 'portal')['proppit'];
+ok($de(null)['contactos'] === 6 && $de('arriendo')['contactos'] === 3 && $de('venta')['contactos'] === 2 && $de(null)['por_operacion'] === ['arriendo' => 3, 'venta' => 2, 'sin_identificar' => 1], '7A.1: empresa 6, líneas 3 y 2, y 1 sin identificar');
+ok($de(null)['personas'] === 5 && $de('arriendo')['personas'] === 3 && $de('venta')['personas'] === 2, '7A.1: las personas se cuentan de nuevo en cada vista');
+ok($de('arriendo')['visitas'] === null && $de('arriendo')['costo'] === null && $de('arriendo')['empresa'] === ['impresiones' => 900, 'visitas' => 80, 'contactos' => 6, 'costo' => 600] && $de('arriendo')['costo_distribuido'] === false, '7A.1: visitas y costo quedan en la empresa, no se reparten');
+$solo = array_column($RP::resumenResultados([], [$seis[0]], 'venta')['portales'], null, 'portal');
+ok($solo['proppit']['contactos'] === 0 && $solo['fincaraiz']['contactos'] === null, '7A.1: cero medido y sin archivo no son lo mismo');
+ok($RP::operacionContacto(null, $inv7) === 'sin_identificar' && $RP::operacionContacto('99', $inv7) === 'sin_identificar', '7A.1: sin inmueble conocido queda sin identificar');
+
+// --- 7A.2: enero a marzo con febrero ausente
+$carga = fn($m, $q = 'cifras', $p = 'proppit') => ['portal' => $p, 'mes' => $m, 'que' => $q, 'cuando' => 1800000000];
+$x = array_column($RP::conCarga($RP::resumenResultados([], []), [$carga('2026-01'), $carga('2026-03', 'contactos')], '2026-01', '2026-03', '2026-12')['portales'], 'carga', 'portal');
+ok($x['proppit']['estado'] === 'parcial' && $x['proppit']['pendientes'] === ['2026-02'] && $x['proppit']['recibidos'] === ['2026-01', '2026-03'] && $x['fincaraiz']['estado'] === 'sin_carga', '7A.2: dice que falta febrero');
+$x = array_column($RP::conCarga($RP::resumenResultados([], []), [$carga('2026-11')], '2026-11', '2027-02', '2026-12')['portales'], 'carga', 'portal')['proppit'];
+ok($x['solicitados'] === ['2026-11', '2026-12'] && $x['mes_en_curso'] === '2026-12', '7A.2: no pide meses que aún no empiezan');
+$cero = array_column($RP::resumenResultados([['portal' => 'proppit', 'impresiones' => null, 'visitas' => null, 'contactos' => '0', 'costo' => '500']], [])['portales'], null, 'portal')['proppit'];
+ok($cero['contactos'] === 0 && $cero['costo_por_contacto'] === null, '7A.2: cero contactos se conserva y no calcula costo por contacto');
+
+// --- 7A.3: un anuncio con dos operaciones
+$an = fn($id, array $ops) => ['ref' => $id, 'operaciones' => array_map(fn($o) => ['operacion' => $o], $ops)];
+$todos = [$an('a', ['arriendo']), $an('b', ['arriendo', 'venta']), $an('c', ['venta']), $an('d', []), $an('e', ['arriendo'])];
+ok($RP::totalesPorOperacion($todos) === ['empresa' => 5, 'arriendo' => 3, 'venta' => 2, 'sin_identificar' => 1], '7A.3: uno con dos operaciones sale en cada vista y una vez en la empresa');
+ok(array_column($RP::porOperacion($todos, 'arriendo'), 'ref') === ['a', 'b', 'e'] && count($RP::porOperacion($todos, null)) === 5, '7A.3: filtra antes de paginar');
+
 // --- Lectura diaria del portal
 $v = fn(array $x = []) => $x + ['referencia' => 'r1', 'codigo' => '100', 'operacion' => null, 'activo' => true, 'copias' => 1, 'precio_venta' => null, 'canon' => null,
   'administracion' => null, 'fotos' => null, 'destacado' => null, 'url' => null, 'primera_vista' => 1000, 'ultima_vista' => 2000, 'retirado' => null];

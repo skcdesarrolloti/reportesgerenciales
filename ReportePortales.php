@@ -101,6 +101,7 @@ class ReportePortales
     $db = db();
     $f = self::filtros();
     $estado = trim((string) param('estado', ''));
+    $operacion = self::operacion((string) param('operacion', ''), true);
     $base = self::base($db, $f);
     $inmuebles = self::inmuebles($db)['inmuebles'];
     $filas = [];
@@ -112,13 +113,16 @@ class ReportePortales
         $filas[] = self::anuncio($slug, $r, $inmuebles[$r['codigo']] ?? null, $conCodigo, $vistos[$slug . '|' . mb_strtolower((string) $r['external_id'])] ?? null);
       }
     }
-    $pag = self::pagina($filas, $f);
+    // Se filtra antes de paginar: el total y el cursor son los de la operación pedida.
+    $totales = self::totalesPorOperacion($filas);
+    $pag = self::pagina(self::porOperacion($filas, $operacion), $f);
     json([
       'success' => true,
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso(time()),
-      'filters' => ['portal' => $f['portal'], 'ambiente' => $f['ambiente'], 'estado' => $estado ?: null],
+      'filters' => ['portal' => $f['portal'], 'ambiente' => $f['ambiente'], 'estado' => $estado ?: null, 'operacion' => $operacion],
       'paginacion' => $pag['paginacion'],
+      'totales' => $totales,
       'anuncios' => $pag['filas'],
       'meta' => self::meta(),
     ]);
@@ -254,8 +258,9 @@ class ReportePortales
       if (!preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $m)) json(['success' => false, 'error' => true, 'message' => 'desde y hasta van como AAAA-MM.'], 400);
     }
     if ($hasta < $desde) json(['success' => false, 'error' => true, 'message' => 'hasta no puede ser anterior a desde.'], 400);
+    $operacion = self::operacion((string) param('tema', ''));
     $listo = self::existe($db, 'portal_leads') && self::existe($db, 'portal_metrics');
-    $cifras = $leads = [];
+    $cifras = $leads = $cargas = [];
     if ($listo) {
       $ini = "{$desde}-01 00:00:00";
       $fin = date('Y-m-d 00:00:00', strtotime("{$hasta}-01 +1 month"));
@@ -265,19 +270,29 @@ class ReportePortales
       $leads = self::q($db, "SELECT l.portal, l.code, l.contact_hash AS persona,
           (SELECT CONCAT(p.portal, '|', p.occurred_at >= '{$ini}') FROM portal_leads p WHERE p.contact_hash = l.contact_hash ORDER BY p.occurred_at, p.id LIMIT 1) AS primero
         FROM portal_leads l WHERE l.occurred_at >= '{$ini}' AND l.occurred_at < '{$fin}'");
+      $inmuebles = $leads ? self::inmuebles($db)['inmuebles'] : [];
+      foreach ($leads as &$l) $l['operacion'] = self::operacionContacto($l['code'], $inmuebles);
+      unset($l);
+      foreach (self::q($db, "SELECT portal, month AS mes, 'cifras' AS que, MAX(updated_at) AS cuando, MAX(impressions IS NOT NULL OR visits IS NOT NULL OR contacts IS NOT NULL OR cost IS NOT NULL) AS hay FROM portal_metrics GROUP BY portal, month
+        UNION ALL SELECT portal, DATE_FORMAT(occurred_at, '%Y-%m'), 'contactos', MAX(created_at), 1 FROM portal_leads GROUP BY portal, DATE_FORMAT(occurred_at, '%Y-%m')") as $r) {
+        if ((int) $r['hay'] === 1) $cargas[] = ['portal' => $r['portal'], 'mes' => (string) $r['mes'], 'que' => $r['que'], 'cuando' => self::utc($r['cuando'])];
+      }
     }
     json([
       'success' => true,
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso(time()),
-      'filters' => ['desde' => $desde, 'hasta' => $hasta],
+      'filters' => ['desde' => $desde, 'hasta' => $hasta, 'tema' => $operacion !== null ? ucfirst($operacion) : null],
       'estado' => $listo ? 'disponible' : 'sin_tablas',
-    ] + self::resumenResultados($cifras, $leads) + [
+    ] + self::conCarga(self::resumenResultados($cifras, $leads, $operacion), $cargas, $desde, $hasta, $mes) + [
       'meta' => [
         'fuente' => 'Cifras y archivos que cada portal permite descargar, cargados a mano en el panel de portales (Resultados). Ningún portal los entrega por API. Lo no cargado sale null, nunca cero.',
         'personas' => 'Teléfono o, si falta, correo; se compara una huella cifrada, el dato no se guarda. Quien usa un teléfono en un portal y solo el correo en otro cuenta dos veces.',
         'primer_origen' => 'Personas cuyo primer contacto cargado es de este periodo y de este portal. Depende de tener cargado el historial.',
-        'costo_por_contacto' => 'Costo del mes sobre los contactos que informa el portal.',
+        'costo_por_contacto' => 'Costo del mes sobre los contactos que informa el portal. El costo es de toda la empresa: no está repartido entre arriendo y venta (costo_distribuido = false), y no se debe sumar una vez por línea.',
+        'por_operacion' => 'Cada contacto cargado va a la operación de su inmueble. Uno de un inmueble en arriendo y venta, sin inmueble o que no está en el inventario queda en sin_identificar. Las tres suman los contactos cargados.',
+        'tema' => 'Con tema, contactos y personas son solo los identificables de esa operación, y las personas se cuentan de nuevo. Impresiones, visitas y costo salen null por operación y quedan en empresa; alcance dice de qué es cada cifra.',
+        'carga' => 'Un mes está recibido si se cargaron sus cifras o su archivo de contactos; un cero cargado cuenta como recibido. Los meses que aún no empiezan no se piden. Con estado parcial los totales están incompletos. El mes en curso puede cambiar.',
       ],
     ]);
   }
@@ -344,10 +359,14 @@ class ReportePortales
   // ======================================================================
 
   /** Resultados por portal. $leads: portal, code, persona (huella o null) y primero ('portal|1' si su primer contacto es del periodo). */
-  public static function resumenResultados(array $cifras, array $leads): array
+  public static function resumenResultados(array $cifras, array $leads, ?string $operacion = null): array
   {
     $n = fn($v) => $v !== null ? (int) $v : null;
     $cifras = array_column($cifras, null, 'portal');
+    $todos = $leads;
+    $separados = self::contactosPorOperacion($todos);
+    if ($operacion !== null) $leads = array_values(array_filter($leads, fn($l) => ($l['operacion'] ?? null) === $operacion));
+    $conArchivo = array_fill_keys(array_column($todos, 'portal'), true);
     $personas = [];
     $filas = [];
     foreach ($leads as $l) {
@@ -359,18 +378,99 @@ class ReportePortales
     $out = [];
     foreach (self::PORTALES as $slug => $p) {
       $c = $cifras[$slug] ?? [];
-      $f = $filas[$slug] ?? null;
+      // Con archivo cargado y ningún contacto de esa operación es un cero medido; sin archivo, null.
+      $f = $filas[$slug] ?? ($operacion !== null && isset($conArchivo[$slug]) ? ['cargados' => 0] : null);
       $mias = array_filter($personas, fn($x) => isset($x[$slug]));
       $contactos = $n($c['contactos'] ?? null) ?? ($f['cargados'] ?? null);
       $costo = $n($c['costo'] ?? null);
+      $empresa = ['impresiones' => $n($c['impresiones'] ?? null), 'visitas' => $n($c['visitas'] ?? null), 'contactos' => $contactos, 'costo' => $costo];
+      if ($operacion !== null) {
+        $empresa['contactos'] = $n($c['contactos'] ?? null) ?? (isset($conArchivo[$slug]) ? array_sum($separados[$slug]) : null);
+        $c = [];
+        $contactos = $f['cargados'] ?? null;
+        $costo = null;
+      }
+      $alcance = $operacion === null ? 'empresa' : 'operacion';
       $out[] = ['portal' => $slug, 'nombre' => $p['nombre'], 'impresiones' => $n($c['impresiones'] ?? null), 'visitas' => $n($c['visitas'] ?? null),
         'contactos' => $contactos, 'contactos_cargados' => $f['cargados'] ?? null, 'sin_inmueble' => $f ? $f['sin_inmueble'] ?? 0 : null,
         'personas' => $f ? count($mias) : null, 'personas_en_otro_portal' => $f ? count(array_filter($mias, fn($x) => count($x) > 1)) : null,
         'primer_origen' => $f ? count(array_filter($mias, fn($x) => $x[$slug])) : null,
-        'costo' => $costo, 'costo_por_contacto' => $costo !== null && $contactos ? (int) round($costo / $contactos) : null];
+        'costo' => $costo, 'costo_por_contacto' => $costo !== null && $contactos ? (int) round($costo / $contactos) : null, 'costo_distribuido' => false,
+        'por_operacion' => $separados[$slug] ?? null, 'empresa' => $empresa, 'alcance' => ['impresiones' => 'empresa', 'visitas' => 'empresa', 'contactos' => $alcance, 'personas' => $alcance, 'costo' => 'empresa']];
     }
-    return ['portales' => $out, 'personas' => $leads ? count($personas) : null,
+    $total = null;
+    foreach ($separados as $s) foreach ($s as $k => $v) $total[$k] = ($total[$k] ?? 0) + $v;
+    return ['portales' => $out, 'por_operacion' => $total, 'personas' => $leads ? count($personas) : null,
       'personas_en_varios_portales' => $leads ? count(array_filter($personas, fn($x) => count($x) > 1)) : null];
+  }
+
+  /** arriendo, venta o null (sin filtro). $sinIdentificar: también se puede pedir lo que no tiene operación. */
+  private static function operacion(string $v, bool $sinIdentificar = false): ?string
+  {
+    $k = str_replace(' ', '_', DemandaArriendo::clave($v));
+    if ($k === '') return null;
+    $valen = $sinIdentificar ? ['arriendo', 'venta', 'sin_identificar'] : ['arriendo', 'venta'];
+    if (!in_array($k, $valen, true)) json(['success' => false, 'error' => true, 'message' => 'La operación debe ser ' . implode(', ', $valen) . '.'], 400);
+    return $k;
+  }
+
+  /** Anuncios de una operación. Uno con las dos sale en cada una; sin_identificar = los que no tienen ninguna. */
+  public static function porOperacion(array $anuncios, ?string $operacion): array
+  {
+    if ($operacion === null) return $anuncios;
+    return array_values(array_filter($anuncios, fn($a) => $operacion === 'sin_identificar' ? !$a['operaciones'] : in_array($operacion, array_column($a['operaciones'], 'operacion'), true)));
+  }
+
+  /** Cuántos anuncios hay en cada vista. arriendo + venta puede pasar de empresa: uno con las dos operaciones está en ambas. */
+  public static function totalesPorOperacion(array $anuncios): array
+  {
+    $out = ['empresa' => count($anuncios)];
+    foreach (['arriendo', 'venta', 'sin_identificar'] as $o) $out[$o] = count(self::porOperacion($anuncios, $o));
+    return $out;
+  }
+
+  /** De qué operación es un contacto, según su inmueble: arriendo, venta o sin_identificar (mixto, sin código o desconocido). */
+  public static function operacionContacto(?string $codigo, array $inmuebles): string
+  {
+    $m = $codigo !== null ? $inmuebles[$codigo]['modalidad'] ?? null : null;
+    return in_array($m, ['arriendo', 'venta'], true) ? $m : 'sin_identificar';
+  }
+
+  /** portal => contactos cargados de cada operación. */
+  public static function contactosPorOperacion(array $leads): array
+  {
+    $out = [];
+    foreach ($leads as $l) {
+      $out[$l['portal']] = $out[$l['portal']] ?? ['arriendo' => 0, 'venta' => 0, 'sin_identificar' => 0];
+      $out[$l['portal']][$l['operacion'] ?? 'sin_identificar']++;
+    }
+    return $out;
+  }
+
+  /**
+   * Qué meses se cargaron de cada portal.
+   * @param array $cargas [['portal', 'mes' AAAA-MM, 'que' cifras|contactos, 'cuando' unix|null]]
+   */
+  public static function conCarga(array $resultado, array $cargas, string $desde, string $hasta, string $mesActual): array
+  {
+    $meses = [];
+    for ($m = $desde; $m <= $hasta && $m <= $mesActual; $m = date('Y-m', strtotime($m . '-01 +1 month'))) $meses[] = $m;
+    foreach ($resultado['portales'] as &$p) {
+      $que = ['cifras' => [], 'contactos' => []];
+      $ultima = null;
+      foreach ($cargas as $c) {
+        if ($c['portal'] !== $p['portal']) continue;
+        if ($c['cuando'] !== null) $ultima = max($ultima ?? 0, $c['cuando']);
+        if (in_array($c['mes'], $meses, true)) $que[$c['que']][] = $c['mes'];
+      }
+      $hay = array_values(array_intersect($meses, array_merge($que['cifras'], $que['contactos'])));
+      $falta = array_values(array_diff($meses, $hay));
+      $p['carga'] = ['estado' => !$hay ? 'sin_carga' : ($falta ? 'parcial' : 'completo'), 'solicitados' => $meses, 'recibidos' => $hay, 'pendientes' => $falta,
+        'con_cifras' => array_values(array_intersect($meses, $que['cifras'])), 'con_contactos' => array_values(array_intersect($meses, $que['contactos'])),
+        'mes_en_curso' => in_array($mesActual, $meses, true) ? $mesActual : null, 'ultima_carga' => $ultima !== null ? DemandaArriendo::iso($ultima) : null];
+    }
+    unset($p);
+    return $resultado;
   }
 
   /** Saldo de destacados que informó Finca Raíz en su última lectura válida. No informa lo contratado: sigue null. */

@@ -33,7 +33,7 @@ desenlace y con el estado de hoy. Máximo 5 %.
 - **Sustentada:** el motivo es concreto y lo dijo el cliente o la aseguradora, o el cliente lo confirmó en la encuesta. `evidencia`
   dice cuál.
 - **Sin sustentar** (`razon`): sin motivo, motivo genérico, por confirmar, es lo que cree el equipo o el cliente dijo otra cosa y
-  nadie lo ha revisado.
+  no se ha revisado, o se revisó y la causa es otra.
 - **Por comprobar:** se cerró sin preguntar quién dijo el motivo. Deja la medida en `pendiente`. El total va desde
   `fiable_desde.fuente_del_motivo`.
 - `exitos`, `silencios` y `por_aclarar` no entran en el denominador. `hoy` trae las búsquedas abiertas, postergadas y reabiertas.

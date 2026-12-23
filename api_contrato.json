@@ -1,8 +1,30 @@
 {
-    "version": "1.28.0",
+    "version": "1.29.0",
     "fecha": "2026-12-23",
-    "huella": "258360d0f052",
+    "huella": "5a00ee8ce435",
     "historial": [
+        {
+            "version": "1.29.0",
+            "fecha": "2026-12-23",
+            "huella": "5a00ee8ce435",
+            "resumen": "2.3 y 7A: resultado y código de causa en reportes/tickets/conversion/detalle; tema y estado de carga en reportes/portales/resultados; operacion en reportes/portales/anuncios",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/portales/anuncios": {
+                        "parametros_nuevos": [
+                            "operacion"
+                        ]
+                    },
+                    "reportes/portales/resultados": {
+                        "parametros_nuevos": [
+                            "tema"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.28.0",
             "fecha": "2026-12-23",
@@ -2194,6 +2216,7 @@
                 "estado",
                 "incluir_codigo",
                 "limit",
+                "operacion",
                 "portal"
             ]
         },
@@ -2255,7 +2278,8 @@
             "parametros": [
                 "desde",
                 "hasta",
-                "incluir_codigo"
+                "incluir_codigo",
+                "tema"
             ]
         },
         "reportes/precaptaciones": {

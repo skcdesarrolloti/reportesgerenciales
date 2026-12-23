@@ -81,7 +81,8 @@ ok($causa(['motivo' => 'El cliente desistió', 'motivo_codigo' => 'M19'])[1] ===
 ok($causa(['revision' => 'pendiente'])[1] === 'por_confirmar' && $causa(['motivo_fuente' => ''])[0] === null, 'una por confirmar tampoco; sin preguntar quién lo dijo, no se puede comprobar');
 $enc = fn($motivo, $x = []) => $x + ['id' => 9, 'estado' => 'respondida', 'nota' => 3, 'revisar' => 0, 'conclusion' => '', 'interno' => '', 'respuesta' => json_encode(['resultado' => 'desiste', 'motivo' => $motivo])];
 ok($causa(['motivo_fuente' => 'consultor'], $enc('servicio'))[0] === true, 'el cliente la confirmó en la encuesta');
-ok($causa([], $enc('precio'))[1] === 'contradiccion_pendiente' && $causa([], $enc('precio', ['conclusion' => 'corroborada']))[0] === true, 'si la contradice queda pendiente hasta revisarla');
+ok($causa([], $enc('precio'))[1] === 'contradiccion_pendiente' && $causa([], $enc('precio', ['conclusion' => 'corroborada']))[1] === 'el_cliente_dijo_otra_causa', 'si la contradice queda pendiente hasta revisarla; revisarla no la vuelve cierta');
+ok($causa([], $enc('desconocido', ['revisar' => 1]))[0] === true, 'una nota baja por revisar no quita una causa que dijo el cliente');
 
 // --- Una pérdida sin soporte entre 20 da 5 %, por búsqueda
 $filas = $tareas = [];

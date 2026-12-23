@@ -28,6 +28,7 @@ require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/DemandaRequisitos.php';
 require_once __DIR__ . '/MediosOrigen.php';
+require_once __DIR__ . '/ResultadoBusqueda.php';
 require_once __DIR__ . '/OfertaCompatible.php';
 
 class DemandaArriendo
@@ -127,6 +128,7 @@ class DemandaArriendo
         self::cuando($tarea['fecha'] ?? null, $tarea['cct_created'] ?? null)[0], $f['tema'], $inventario);
       $filas[count($filas) - 1]['demanda']['barrios_aceptados'] = self::barriosAceptados($filas[count($filas) - 1]['demanda'], $idsBarrios);
     }
+    $filas = ResultadoBusqueda::aplicar($db, $filas, $universo['busquedas'], $f['tema'], $ahora);
     $resumen = self::resumen($universo['filas'], $universo['busquedas']);
     $resumen['por_asesor'] = self::conciliarPorAsesor($universo['filas'], $universo['busquedas'], self::nombres($db, array_column($universo['filas'], 'id_empleado')));
     $resumen['universos'] = self::universos($universo['filas']);
@@ -144,6 +146,7 @@ class DemandaArriendo
       'calidad_demanda' => self::siNo(param('incluir_calidad', '0')) ? self::calidadDemanda($db, $f) : null,
       'diccionario' => self::diccionario($universo['filas']),
       'filas' => $filas,
+      'fiable_desde' => ResultadoBusqueda::fiabilidad($db, $f['tema']),
       'meta' => self::meta(),
     ]);
   }
