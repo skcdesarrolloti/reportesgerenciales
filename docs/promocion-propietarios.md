@@ -56,6 +56,8 @@ El panel comercial le escribe al propietario por correo y WhatsApp antes de que 
 
 - Uno por propietario, inmueble y vencimiento; los de prueba no salen.
 - Responder no es renovar: `cierre = renovado` solo cuando el inmueble se actualizó en el panel.
+- Desde la 1.30.0, `promocion.informe_aprobacion` dice si Mercadeo aprobó el último informe (`estado`: `pendiente`, `aprobado`, `devuelto`, `enviado`, `anulado`; `version`, `preparado`, `decidido`, `enviado`, `vencia`) y `promocion.informe_revision`, cuándo hay que volver a mirar el inmueble (`estado`: `pendiente`, `hecha`, `cancelada`, `sustituida`; `informe_enviado`, `vence`, `resultado`: `bien`, `anuncio`, `visibilidad`, `precio`, `otro`; `motivo`, `cerrada`). `null` = todavía no hay.
+- La revisión cuenta desde que el mensaje salió de verdad: preparar, aprobar o descargar el PDF no la crean.
 - Como el panel ya le escribe, la bandeja de Gestión Financiera debe revisar este campo antes de sugerir otro contacto.
 
 ## `reportes/oferta/promocion`
@@ -66,3 +68,4 @@ Renovaciones y retiros por mes de vencimiento y por consultor/a, para medir la r
 - `a_tiempo`, `tarde`, `sin_renovar` (sigue público y vencido), `arrendado_o_vendido` y `retirado` (desistido, ocupado o vetado) suman `vencimientos`.
 - Se usan los plazos de hoy para todo el período y el consultor/a que tiene hoy el inmueble.
 - `avisos` va por fecha de envío. `avisos.calificaciones` cuenta las notas de 1 a 5 que dieron los propietarios a la gestión, una por mensaje.
+- `aprobaciones` va por el mes en que se preparó el informe y `revisiones`, por el mes en que toca. `atrasadas` son las pendientes cuyo día ya pasó.

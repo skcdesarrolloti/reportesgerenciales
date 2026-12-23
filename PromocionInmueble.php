@@ -5,7 +5,8 @@
 //
 // También completa `promocion` de cada inmueble en reportes/oferta/cobertura (metricas): qué pasó con él en su ciclo, para el
 // informe al propietario de Gestión Financiera. Lo que no se puede comprobar sale null, nunca cero.
-// Los avisos los guarda el panel comercial en wp_scm_owner_notices (src/Commercial/OwnerNotices/OwnerNotices.php).
+// Los avisos los guarda el panel comercial en wp_scm_owner_notices (src/Commercial/OwnerNotices/OwnerNotices.php); la aprobación de
+// Mercadeo, en wp_scm_owner_approvals, y la revisión de días después, en wp_scm_owner_reviews (fase 14).
 // docs/promocion-propietarios.md
 
 require_once __DIR__ . '/OfertaCobertura.php';
@@ -15,6 +16,8 @@ class PromocionInmueble
 {
   const VERSION = 1;
   const AVISOS = 'scm_owner_notices';
+  const APROBACIONES = 'scm_owner_approvals';
+  const REVISIONES = 'scm_owner_reviews';
   // Retiros porque el inmueble se arrendó o se vendió; los demás son inmuebles que se perdieron.
   const NEGOCIO = ['arrendado', 'vendido'];
   // Un ciclo que empieza a menos de esto del anterior es la misma renovación registrada dos veces.
@@ -168,6 +171,9 @@ class PromocionInmueble
     $consultores = CifrasPropietario::consultores($db);
     $avisos = [];
     foreach (self::avisos($db) as $a) $avisos[$a['codigo']] = $a;
+    $aprobaciones = $revisiones = [];
+    foreach (self::aprobaciones($db) as $a) $aprobaciones[$a['codigo']] = $a;
+    foreach (self::revisiones($db) as $a) $revisiones[$a['codigo']] = $a;
     foreach ($inmuebles as &$i) {
       $i['ciclo_id'] = $ciclos[$i['codigo']] ?? null;
       // Quien lo tiene hoy, no quien hizo cada gestión. null = la ficha no tiene consultor/a.
@@ -175,6 +181,8 @@ class PromocionInmueble
       $i['consultor'] = in_array($emp, ['', '0'], true) ? null : ($consultores[$emp] ?? ['id' => $emp, 'nombre' => null, 'vigente' => false]);
       $i['ciclo'] = self::resumenCiclo($i, $eventos[$i['codigo']] ?? [], $desde, $corte, $cifras['fiable']);
       $i['aviso'] = isset($avisos[$i['codigo']]) ? self::avisoPublico($avisos[$i['codigo']]) : null;
+      $i['aprobacion'] = isset($aprobaciones[$i['codigo']]) ? self::aprobacionPublica($aprobaciones[$i['codigo']]) : null;
+      $i['revision'] = isset($revisiones[$i['codigo']]) ? self::revisionPublica($revisiones[$i['codigo']]) : null;
     }
     unset($i);
     return $inmuebles;
@@ -187,6 +195,58 @@ class PromocionInmueble
     return ['enviado' => $iso($a['enviado']), 'canales' => array_values(array_filter([(int) $a['correo'] === 1 ? 'correo' : null, (int) $a['whatsapp'] === 1 ? 'whatsapp' : null])),
       'vencia' => date('Y-m-d', (int) $a['vence']), 'respondido' => $iso($a['respondido']), 'respuesta' => $a['respuesta'] ?: null,
       'respondio' => (int) $a['respondido'] > 0 ? ($a['respondio_por'] === '' ? 'propietario' : 'equipo') : null, 'cierre' => $a['cierre'] ?: null, 'cerrado' => $iso($a['cerrado'])];
+  }
+
+  /** La aprobación del último informe, sin quién la pidió ni quién la decidió. */
+  public static function aprobacionPublica(array $a): array
+  {
+    $iso = fn($ts) => (int) $ts > 0 ? DemandaArriendo::iso((int) $ts) : null;
+    return ['estado' => $a['estado'], 'version' => (int) $a['version'], 'preparado' => $iso($a['pedido']), 'decidido' => $iso($a['decidido']), 'enviado' => $iso($a['enviado']), 'vencia' => date('Y-m-d', (int) $a['vence'])];
+  }
+
+  /** La revisión de días después del último informe que salió. */
+  public static function revisionPublica(array $r): array
+  {
+    $iso = fn($ts) => (int) $ts > 0 ? DemandaArriendo::iso((int) $ts) : null;
+    return ['estado' => $r['estado'], 'informe_enviado' => $iso($r['enviado']), 'vence' => date('Y-m-d', (int) $r['vence']), 'resultado' => $r['resultado'] ?: null, 'motivo' => $r['motivo'] ?: null, 'cerrada' => $iso($r['cerrada'])];
+  }
+
+  private static function aprobaciones(mysqli $db): array
+  {
+    $t = DB_PREFIX . self::APROBACIONES;
+    return self::existe($db, $t) ? self::q($db, "SELECT codigo, vence, id_empleado, version, estado, pedido, decidido, enviado FROM {$t} WHERE prueba = 0 ORDER BY base, id") : [];
+  }
+
+  private static function revisiones(mysqli $db): array
+  {
+    $t = DB_PREFIX . self::REVISIONES;
+    return self::existe($db, $t) ? self::q($db, "SELECT codigo, id_empleado, enviado, vence, estado, resultado, motivo, cerrada FROM {$t} WHERE prueba = 0 ORDER BY enviado, id") : [];
+  }
+
+  /**
+   * Aprobaciones por mes en que se preparó el informe y revisiones por mes en que tocaban. Una anulada no es una devuelta: ya
+   * no hacía falta escribirle al propietario.
+   */
+  public static function control(array $aprobaciones, array $revisiones, string $desde, string $hasta, int $ahora): array
+  {
+    $en = fn(int $ts) => date('Y-m', $ts) >= $desde && date('Y-m', $ts) <= $hasta;
+    $a = ['preparados' => 0, 'por_aprobar' => 0, 'aprobados' => 0, 'devueltos' => 0, 'anulados' => 0];
+    foreach ($aprobaciones as $x) {
+      if (!$en((int) $x['pedido'])) continue;
+      $a['preparados']++;
+      $a[['pendiente' => 'por_aprobar', 'aprobado' => 'aprobados', 'enviado' => 'aprobados', 'devuelto' => 'devueltos'][$x['estado']] ?? 'anulados']++;
+    }
+    $r = ['programadas' => 0, 'pendientes' => 0, 'atrasadas' => 0, 'hechas' => 0, 'canceladas' => 0, 'sustituidas' => 0, 'resultados' => []];
+    foreach ($revisiones as $x) {
+      if (!$en((int) $x['vence'])) continue;
+      $r['programadas']++;
+      $r[['pendiente' => 'pendientes', 'hecha' => 'hechas', 'sustituida' => 'sustituidas'][$x['estado']] ?? 'canceladas']++;
+      // Atrasadas: las pendientes cuyo día ya pasó.
+      if ($x['estado'] === 'pendiente' && date('Y-m-d', (int) $x['vence']) < date('Y-m-d', $ahora)) $r['atrasadas']++;
+      if ($x['resultado'] !== '') $r['resultados'][$x['resultado']] = ($r['resultados'][$x['resultado']] ?? 0) + 1;
+    }
+    $r['resultados'] = $r['resultados'] ?: new stdClass();
+    return ['aprobaciones' => $a, 'revisiones' => $r];
   }
 
   /** Avisos reales (sin los de prueba), del más antiguo al más reciente. */
@@ -333,8 +393,8 @@ class PromocionInmueble
       if (!$i['publico_hoy']) $v = array_filter($v, fn($x) => $x['resultado'] !== 'sin_renovar');
       if ($v) $lista[] = ['codigo' => $i['codigo'], 'id_empleado' => $emp, 'nombre' => $nombres[$emp] ?? ($emp === 'sin_asignar' ? 'Sin asignar' : null), 'vencimientos' => $v];
     }
-    $avisos = array_filter(self::avisos($db), fn($a) => !$alcance['ids'] || in_array((string) $a['id_empleado'], array_map('strval', $alcance['ids']), true));
-    $resumen = self::resumen($lista, $avisos, $desde, $hasta);
+    $suyos = fn(array $filas) => array_filter($filas, fn($a) => !$alcance['ids'] || in_array((string) $a['id_empleado'], array_map('strval', $alcance['ids']), true));
+    $resumen = self::resumen($lista, $suyos(self::avisos($db)), $desde, $hasta) + self::control($suyos(self::aprobaciones($db)), $suyos(self::revisiones($db)), $desde, sprintf('%04d-%02d', $anio, $m2), $ahora);
     // Quien atiende los inmuebles no ve cómo lo calificaron, igual que en las encuestas de atención.
     if (($alcance['rol'] ?? '') !== 'gerencia') $resumen['avisos']['calificaciones'] = null;
     json(['success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso($ahora), 'filters' => ['year' => $anio, 'month_from' => $m1, 'month_to' => $m2, 'tipo_negocio' => $modo],
@@ -346,6 +406,8 @@ class PromocionInmueble
         'plazos' => 'Se usan los plazos de hoy de la Configuración del panel para todo el período.',
         'consultor' => 'El consultor/a que tiene hoy el inmueble.',
         'avisos' => 'Por fecha de envío, sin los de prueba. Un aviso sin respuesta no es una renovación: renovados cuenta los que se actualizaron en el panel.',
+        'aprobaciones' => 'Mercadeo aprueba cada informe antes de que le llegue al propietario. Por el mes en que se preparó. anulados: ya no hacía falta enviarlo.',
+        'revisiones' => 'Días después de que el informe salió, el equipo mira cómo va el inmueble. Por el mes en que toca. Preparar o aprobar un informe no crea la revisión; solo su envío.',
       ]]);
   }
 

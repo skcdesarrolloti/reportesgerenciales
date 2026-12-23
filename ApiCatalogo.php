@@ -55,6 +55,9 @@ class ApiCatalogo
       'reportes/mercadeo/oportunidades', 'reportes/captaciones/eventos', 'reportes/portales/conciliacion', 'reportes/portales/anuncios',
       'reportes/portales/lectura', 'reportes/portales/resultados', 'reportes/portales/origen', 'reportes/portales/cupos',
       'funcionarios/globales', 'historial',
+      // API 1.29.0: cierres, mapa oficial, valor contratado, renovaciones, demanda, orígenes y metas aprobadas.
+      'reportes/tickets/control-cierres', 'barrios/poligonos', 'reportes/negocios/cerrados', 'reportes/oferta/promocion',
+      'reportes/demanda/caracterizacion', 'reportes/demanda/oferta', 'reportes/mercadeo/origenes', 'presupuestos/metas-aprobadas',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [

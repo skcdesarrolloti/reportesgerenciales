@@ -72,6 +72,15 @@ ok($notas === [5 => 1, 2 => 1], 'las notas de los propietarios, sin las que no c
 $pub = $P::avisoPublico(['grupo' => 1, 'codigo' => '84016', 'vence' => $ts('2027-01-15'), 'id_empleado' => '5', 'enviado' => $ts('2027-01-05 09:00'), 'correo' => 1, 'whatsapp' => 0, 'respuesta' => 'cambios', 'respondido' => $ts('2027-01-06 09:00'), 'respondio_por' => '', 'cierre' => '', 'cerrado' => 0]);
 ok($pub['canales'] === ['correo'] && $pub['vencia'] === '2027-01-15' && $pub['respondio'] === 'propietario' && $pub['cierre'] === null && $pub['cerrado'] === null && !isset($pub['id_empleado'], $pub['codigo']), 'aviso sin código, consultor/a ni texto');
 
+// --- Aprobación de Mercadeo y revisión de días después
+$ap = fn($mes, $estado) => ['codigo' => '1', 'vence' => $ts('2027-01-15'), 'id_empleado' => '5', 'version' => '2', 'estado' => $estado, 'pedido' => $ts("$mes-05"), 'decidido' => 0, 'enviado' => 0];
+$re = fn($dia, $estado, $resultado = '') => ['codigo' => '1', 'id_empleado' => '5', 'enviado' => $ts('2026-12-10'), 'vence' => $ts($dia), 'estado' => $estado, 'resultado' => $resultado, 'motivo' => '', 'cerrada' => 0];
+$k = $P::control([$ap('2026-12', 'pendiente'), $ap('2026-12', 'enviado'), $ap('2026-12', 'aprobado'), $ap('2026-12', 'devuelto'), $ap('2026-12', 'anulado'), $ap('2025-12', 'enviado')],
+  [$re('2026-12-20', 'pendiente'), $re('2026-12-28', 'pendiente'), $re('2026-12-25', 'hecha', 'anuncio'), $re('2026-12-25', 'cancelada'), $re('2026-12-25', 'sustituida'), $re('2027-01-05', 'pendiente')], '2026-01', '2026-12', $ts('2026-12-23 10:00'));
+ok($k['aprobaciones'] === ['preparados' => 5, 'por_aprobar' => 1, 'aprobados' => 2, 'devueltos' => 1, 'anulados' => 1], 'aprobaciones: lo aprobado suma con lo enviado y lo anulado va aparte');
+ok($k['revisiones'] === ['programadas' => 5, 'pendientes' => 2, 'atrasadas' => 1, 'hechas' => 1, 'canceladas' => 1, 'sustituidas' => 1, 'resultados' => ['anuncio' => 1]], 'revisiones: por el mes en que tocan');
+ok(!array_intersect(['id_empleado', 'codigo', 'pedido_por', 'decidido_por'], array_keys($P::aprobacionPublica($ap('2026-12', 'enviado')) + $P::revisionPublica($re('2026-12-20', 'pendiente')))), 'sin personas ni código');
+
 // --- Portales en que se vio, con su alta y su baja
 $po = fn($p, $d, $h = null, $primera = false) => ['portal' => $p, 'desde' => $ts($d), 'hasta' => $h ? $ts($h) : null, 'primera' => $primera];
 $vistos = [$po('Finca Raíz', '2026-12-21', null, true), $po('Proppit', '2026-12-24', '2027-01-02'), $po('Proppit', '2027-01-05'), $po('Ciencuadras', '2026-12-22', '2026-12-23')];

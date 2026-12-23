@@ -525,7 +525,7 @@ class OfertaCobertura
         'vence_revision' => $dia($v['vence'] ?? null), 'estado' => $v['estado'] ?? 'no_publico', 'dias_desde_validacion' => $v['dias'] ?? null,
         'cotizable' => $v !== null && $v['estado'] !== 'vencido',
         'motivo_bloqueo' => $v === null ? 'no_publico' : ($v['estado'] === 'vencido' ? 'actualizacion_vencida' : null),
-      ] + ($i['ciclo'] ?? []) + (array_key_exists('aviso', $i) ? ['aviso_al_propietario' => $i['aviso']] : []),
+      ] + ($i['ciclo'] ?? []) + (array_key_exists('aviso', $i) ? ['aviso_al_propietario' => $i['aviso'], 'informe_aprobacion' => $i['aprobacion'] ?? null, 'informe_revision' => $i['revision'] ?? null] : []),
       'habitaciones' => $i['habitaciones'], 'dias_publicado' => $i['dias_publicado'], 'consultas' => $i['consultas'],
     ];
   }
@@ -564,7 +564,7 @@ class OfertaCobertura
       'promocion_ciclo' => 'promocion.desde y hasta: el ciclo de publicación dentro de la ventana pedida. leads: personas distintas que preguntaron por el inmueble (tareas y registros de llamada). '
         . 'toques: conversaciones en que el interesado respondió (tarea, canal y día). cotizaciones: propuestas que le salieron al cliente, una por tarea. visitas: hechas. '
         . 'llamadas: registros, no personas. Un número es completo; si algo quedó en duda es null y calidad dice por qué y cuánto se vio. Ver docs/informe-propietario.md. estudios y ofertas: los de ese inmueble, con sus fechas. retoques: del aviso en fachada. null: no se puede comprobar (no es cero). '
-        . 'aviso_al_propietario: último aviso para confirmar los datos; sin nombres, teléfonos ni lo que escribió.',
+        . 'aviso_al_propietario: último aviso para confirmar los datos; sin nombres, teléfonos ni lo que escribió. informe_aprobacion: si Mercadeo ya aprobó el último informe. informe_revision: cuándo hay que volver a mirar el inmueble y qué se decidió.',
       'caracteristicas' => 'banos, parqueaderos, amoblado (Si o No) y destinacion salen de la ficha de hoy; null = sin dato. parqueaderos es 0 solo si la ficha dice que no tiene.',
       'pendiente' => [
         'impresiones y campaña por inmueble (los portales no las guardan en esta base)',

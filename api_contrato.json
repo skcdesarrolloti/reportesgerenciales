@@ -1,8 +1,19 @@
 {
-    "version": "1.29.0",
+    "version": "1.30.0",
     "fecha": "2026-12-23",
     "huella": "5a00ee8ce435",
     "historial": [
+        {
+            "version": "1.30.0",
+            "fecha": "2026-12-23",
+            "huella": "5a00ee8ce435",
+            "resumen": "Aprobación de Mercadeo y revisión de los informes a propietarios: informe_aprobacion e informe_revision en cobertura, y sus totales en promocion (fase 14)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.29.0",
             "fecha": "2026-12-23",
