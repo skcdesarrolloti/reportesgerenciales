@@ -1,8 +1,19 @@
 {
-    "version": "1.32.0",
-    "fecha": "2026-12-23",
+    "version": "1.33.0",
+    "fecha": "2026-12-24",
     "huella": "a52a8d4d5e30",
     "historial": [
+        {
+            "version": "1.33.0",
+            "fecha": "2026-12-24",
+            "huella": "a52a8d4d5e30",
+            "resumen": "En qué tarea quedó cada llamada y cuántos contactos abrieron dos búsquedas con la misma (fase 16)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.32.0",
             "fecha": "2026-12-23",

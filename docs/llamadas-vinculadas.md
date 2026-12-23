@@ -1,6 +1,6 @@
 # Llamadas de cada tarea y comisionistas
 
-Respuesta a «SKC · 2.2 Vínculo histórico entre Llamadas y tareas». API 1.32.0, 23-dic-2026. No hay ruta nueva: son dos parámetros de
+Respuesta a «SKC · 2.2 Vínculo histórico entre Llamadas y tareas». API 1.32.0 y 1.33.0, 23-dic-2026. No hay ruta nueva: son dos parámetros de
 `reportes/tickets/conversion/detalle`. Sin ellos la respuesta es la de antes, más `resumen.recurrentes`.
 
 - `incluir_llamadas=1`: agrega lo de abajo a cada fila. Solo `rol=gerencia`; consultor o equipo reciben **403**.
@@ -23,9 +23,21 @@ Reglas:
 - El contacto se reconoce por los últimos 10 números del celular; si no hay, por el cliente o el correo (`por_base`). Un teléfono compartido junta a varias personas.
 - El **No** de antes del 23-dic-2026 lo ponía solo el formulario: sale `null` con `valor_registrado = "No"`.
 - `ficha.comprobada = false`: el inmueble no tenía historial en esa fecha y se muestra la ficha de hoy.
-- Una llamada nunca cambia de tarea. Los cambios de responsable van en `asignaciones` y los traslados en `ticket_anterior` y `ticket_destino`.
+- Antes de noviembre de 2026 se podía abrir otra tarea con la misma llamada, y esta quedaba apuntando solo a la última (`id_tarea_en_llamada`). Aquí la llamada sale en las dos tareas: en la primera, con `vinculo = solo_tarea`. Desde entonces una llamada abre una sola tarea.
+- Los cambios de responsable van en `asignaciones` y los traslados en `ticket_anterior` y `ticket_destino`.
 - Una tarea finalizada sin resultado conocido: `resultado_busqueda.estado = por_aclarar`.
 - Sin nombres, teléfonos, correos, direcciones ni observaciones.
+
+## Revisión con datos reales (23-dic-2026)
+
+Corte de enero a noviembre de 2026, arriendo: **18 contactos, 36 búsquedas y 36 tareas**, las mismas del documento de gerencia. 5 contactos con 6 contratos distintos.
+
+- **Comisionistas:** ninguno confirmado. 29 llamadas dicen el No que ponía el formulario, 6 no tienen respuesta y la tarea 11434 no tiene llamada.
+- **Misma llamada:** en 12 de los 18, la segunda tarea se abrió con la llamada de la primera. No quedó registrada otra.
+- **9842:** su llamada no tiene fecha. La del registro es de junio de 2022 y es la misma de la 8313.
+- **10354 y 10631:** la tarea y la llamada dicen Apartamento; la ficha dice Local y Apartaestudio.
+- **10630 y 10631:** son dos contratos distintos, pero cruzados: la 10630 preguntó por el 82718 y su contrato es del 82542, y la 10631 al revés.
+- **11461:** finalizada sin resultado conocido (`por_aclarar`).
 
 Ejemplo (datos ficticios):
 

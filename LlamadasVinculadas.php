@@ -116,8 +116,27 @@ class LlamadasVinculadas
     return array_filter($por, fn($b) => count($b) > 1);
   }
 
+  /**
+   * Contactos con dos búsquedas distintas abiertas con la misma llamada: no quedó registrada otra.
+   * @param array $llamadas [id_tarea => [id_llamada…]]
+   */
+  public static function conMismaLlamada(array $repetidos, array $llamadas): int
+  {
+    $n = 0;
+    foreach ($repetidos as $b) {
+      $veces = [];
+      foreach ($b as $ids) {
+        $suyas = [];
+        foreach ($ids as $id) foreach ($llamadas[$id] ?? [] as $l) $suyas[$l] = true;
+        foreach (array_keys($suyas) as $l) $veces[$l] = ($veces[$l] ?? 0) + 1;
+      }
+      if ($veces && max($veces) > 1) $n++;
+    }
+    return $n;
+  }
+
   /** Solo cantidades. $marcas y $contratos salen con incluir_llamadas: [clave => intermediacion] y [id_tarea => [id_contrato…]]. */
-  public static function resumen(array $repetidos, ?array $marcas = null, ?array $contratos = null): array
+  public static function resumen(array $repetidos, ?array $marcas = null, ?array $contratos = null, ?array $llamadas = null): array
   {
     $tareas = $busquedas = 0;
     $base = [];
@@ -147,6 +166,7 @@ class LlamadasVinculadas
       $out['contactos_con_entrega'] = $con;
       $out['contratos_entregados'] = count($unicos);
     }
+    if ($llamadas !== null) $out['contactos_con_la_misma_llamada'] = self::conMismaLlamada($repetidos, $llamadas);
     return $out;
   }
 
@@ -203,7 +223,7 @@ class LlamadasVinculadas
         $sinDato = fn($v) => trim((string) $v) !== '' ? trim((string) $v) : null;
         $i = $l['codigo'] !== '' ? $inmueble($l['codigo'], $ts) : ['ref' => null, 'codigo_inmueble' => null, 'ficha' => null];
         return ['id' => 'll:' . $l['_ID'], 'fecha' => $ts !== null ? DemandaArriendo::iso($ts) : null, 'estado_fecha' => $estado, 'motivo' => $sinDato($l['tema_ayuda']), 'medio' => $sinDato($l['medio']),
-          'relacion' => self::relacion($relacion[(int) $l['_ID']] ?? 'sin_fecha', $estado, $l['vinculo']), 'vinculo' => $l['vinculo']] + self::marca((string) $l['comisionista'], $l['marca'])
+          'relacion' => self::relacion($relacion[(int) $l['_ID']] ?? 'sin_fecha', $estado, $l['vinculo']), 'vinculo' => $l['vinculo'], 'id_tarea_en_llamada' => (int) trim((string) $l['id_ticket']) ?: null] + self::marca((string) $l['comisionista'], $l['marca'])
           + ['inmueble' => ['ref' => $i['ref'], 'codigo_inmueble' => $i['codigo_inmueble'], 'tipo' => $sinDato($l['tipo_inmueble']), 'barrio' => $sinDato($l['barrio']), 'ficha' => $i['ficha']]];
       }, $suyas);
       $f['intermediacion'] = self::intermediacion($f['llamadas_vinculadas']);
@@ -227,7 +247,7 @@ class LlamadasVinculadas
   {
     $ids = [];
     foreach ($repetidos as $b) foreach ($b as $x) $ids = array_merge($ids, $x);
-    if (!$ids) return [[], []];
+    if (!$ids) return [[], [], []];
     $llamadas = self::deTareas($db, $ids);
     $marcas = [];
     foreach ($repetidos as $clave => $b) {
@@ -236,7 +256,7 @@ class LlamadasVinculadas
       ksort($suyas);
       $marcas[$clave] = self::intermediacion($suyas);
     }
-    return [$marcas, array_map(fn($e) => array_map(fn($x) => self::idContrato($x['id']), $e), self::entregas($db, $ids))];
+    return [$marcas, array_map(fn($e) => array_map(fn($x) => self::idContrato($x['id']), $e), self::entregas($db, $ids)), array_map(fn($x) => array_map(fn($l) => (int) $l['_ID'], $x), $llamadas)];
   }
 
   /**
@@ -327,8 +347,8 @@ class LlamadasVinculadas
   public static function meta(): array
   {
     return [
-      'llamadas_vinculadas' => 'Todas las llamadas ligadas a la tarea, también posteriores o sin fecha (estado_fecha: real, inferida del registro o desconocida). relacion: origen, previa, anterior, posterior o sin_fecha. vinculo: coincide (la llamada y la tarea se nombran), solo_llamada (el cliente volvió con el mismo interés) o solo_tarea (la llamada dice otra tarea o ninguna).',
-      'reasignaciones' => 'La llamada no cambia de tarea: el cambio de responsable va en asignaciones y el traslado a otra tarea en ticket_anterior y ticket_destino, con el mismo id_busqueda.',
+      'llamadas_vinculadas' => 'Todas las llamadas ligadas a la tarea, también posteriores o sin fecha (estado_fecha: real, inferida del registro o desconocida). relacion: origen, previa, anterior, posterior o sin_fecha. vinculo: coincide (la llamada y la tarea se nombran), solo_llamada (el cliente volvió con el mismo interés) o solo_tarea (la llamada dice otra tarea o ninguna: id_tarea_en_llamada). Antes de noviembre de 2026 se podía abrir otra tarea con la misma llamada y esta quedaba apuntando solo a la última; aquí sale en las dos.',
+      'reasignaciones' => 'Desde noviembre de 2026 una llamada abre una sola tarea. El cambio de responsable va en asignaciones y el traslado a otra tarea en ticket_anterior y ticket_destino, con el mismo id_busqueda.',
       'es_comisionista' => 'true o false solo si lo dijo el cliente (declaracion) o alguien lo comprobó (verificacion). null = sin confirmar: no se preguntó, no se sabe, lo leyó la IA o es el No que ponía el formulario (automatico). Nunca se deduce por cuántas veces llama, y vale solo para esa llamada.',
       'inmuebles_busqueda' => 'consultado, cotizados y entregados van aparte. tipo y barrio son los que quedaron en la tarea o la llamada; ficha es la del inmueble en esa fecha, y comprobada = false si aún no había historial (es la de hoy). entregados[].id_contrato es opaco y se repite si es el mismo contrato.',
       'sin_resultado' => 'Una tarea finalizada sin resultado conocido sale con resultado_busqueda.estado = por_aclarar.',

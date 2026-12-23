@@ -45,6 +45,8 @@ ok($s['contactos'] === 1 && $s['busquedas'] === 2 && $s['tareas'] === 2 && $s['p
 $s = $L::resumen($rep, ['tel:3000000001' => ['es_comisionista' => null, 'origen_marca' => null]], [8786 => ['k_a'], 8984 => ['k_a']]);
 ok($s['intermediacion']['por_confirmar'] === 1 && $s['contactos_con_entrega'] === 1 && $s['contratos_entregados'] === 1, 'un mismo contrato en dos tareas es una entrega y repetirse no confirma nada');
 ok($L::resumen($rep, [], [8786 => ['k_a'], 8984 => ['k_b']])['contratos_entregados'] === 2, 'dos contratos distintos son dos entregas');
+ok($L::conMismaLlamada($rep, [8786 => [5], 8984 => [5]]) === 1 && $L::conMismaLlamada($rep, [8786 => [5], 8984 => [6]]) === 0 && $L::conMismaLlamada($rep, []) === 0, 'dos búsquedas abiertas con la misma llamada');
+ok($L::resumen($rep, [], [], [8786 => [5], 8984 => [5, 6]])['contactos_con_la_misma_llamada'] === 1, 'y sale en el resumen');
 ok(json_encode($L::resumen([])['por_base']) === '{}', 'sin repetidos, el mismo formato');
 
 ok($L::relacion('posterior', 'inferida', 'coincide') === 'sin_fecha' && $L::relacion('posterior', 'inferida', 'solo_llamada') === 'posterior' && $L::relacion('posterior', 'real', 'coincide') === 'posterior' && $L::relacion('origen', 'inferida', 'coincide') === 'origen', 'la llamada que creó la tarea, sin su fecha, no sale como posterior');
