@@ -25,6 +25,14 @@ class MotivosCatalogo
     'A01' => ['Está repetida en otra tarea', 'Duplicado'],
     'A02' => ['Sigue en otra tarea', 'Trasladado'],
   ];
+  /** En venta, los mismos códigos con su texto. R01 es la venta registrada con «Marcar inmueble vendido». */
+  const RESULTADOS_VENTA = [
+    'R01' => 'Compró con nosotros',
+    'R02' => 'Compró directo con el propietario',
+    'R03' => 'Compró con otra inmobiliaria',
+    'R04' => 'Compró, pero no dijo con quién',
+    'R05' => 'Ya no va a comprar',
+  ];
   /** El cliente arrendó por fuera (pide canal y soporte). */
   const POR_FUERA = ['R02', 'R03', 'R04'];
   /** Siguen en otra tarea: no son pérdidas ni se encuestan. */
@@ -61,6 +69,8 @@ class MotivosCatalogo
     'M21' => ['contacto', 'Sin respuesta del cliente', ['Falta de respuesta del cliente']],
     'M22' => ['contacto', 'Datos de contacto errados', []],
     'M23' => ['contacto', 'Fuera de la zona o del servicio', []],
+    'M25' => ['requisitos', 'No le aprobaron el crédito', []],
+    'M26' => ['personal', 'Decidió arrendar en vez de comprar', []],
   ];
   const OTRO = 'M24';
   const DESCONOCIDO = 'M00';
@@ -82,12 +92,14 @@ class MotivosCatalogo
     'P12' => ['El cliente está de viaje o sin tiempo'],
     'P13' => ['Lo está decidiendo con su familia o empresa'],
     'P14' => ['Sin respuesta del cliente por ahora'],
+    'P16' => ['Esperando respuesta del banco'],
+    'P17' => ['Tiene que vender primero su inmueble'],
   ];
   const OTRA_PAUSA = 'P15';
   /** Las postergaciones van en las mismas ocho categorías. */
   const PAUSA_CATEGORIA = [
     'P01' => 'personal', 'P02' => 'personal', 'P03' => 'personal', 'P04' => 'inventario', 'P05' => 'inventario', 'P06' => 'requisitos', 'P07' => 'requisitos', 'P08' => 'requisitos',
-    'P09' => 'inmueble', 'P10' => 'precio', 'P11' => 'inmueble', 'P12' => 'personal', 'P13' => 'personal', 'P14' => 'contacto',
+    'P09' => 'inmueble', 'P10' => 'precio', 'P11' => 'inmueble', 'P12' => 'personal', 'P13' => 'personal', 'P14' => 'contacto', 'P16' => 'requisitos', 'P17' => 'personal',
   ];
   /** Comparte código con otro pero depende de nosotros. */
   const PAUSA_POR_TEXTO = ['Esperando aprobación interna' => 'atencion'];
@@ -115,6 +127,11 @@ class MotivosCatalogo
   {
     $t = strtr(mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $texto)), 'UTF-8'), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
     return (string) preg_replace('/[^a-z0-9]/', '', $t);
+  }
+
+  public static function resultado(string $codigo, string $tema): ?string
+  {
+    return (self::negocio($tema) === 'venta' ? self::RESULTADOS_VENTA[$codigo] ?? null : null) ?? self::RESULTADOS[$codigo][0] ?? null;
   }
 
   public static function esOtro(string $motivo): bool

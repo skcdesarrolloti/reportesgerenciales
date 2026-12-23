@@ -175,7 +175,7 @@ class CalidadAtencion
       'interno' => $interno,
       'registro' => [
         'resultado_codigo' => (string) ($c['resultado'] ?? '') ?: null,
-        'resultado' => MotivosCatalogo::RESULTADOS[(string) ($c['resultado'] ?? '')][0] ?? null,
+        'resultado' => MotivosCatalogo::resultado((string) ($c['resultado'] ?? ''), (string) ($c['tema'] ?? '')),
         'motivo' => trim((string) ($c['motivo'] ?? '')) ?: null,
         'motivo_codigo' => (string) ($c['motivo_codigo'] ?? '') ?: null,
         'categoria' => MotivosCatalogo::categoria($c['accion'] === 'postergacion' ? 'postergacion' : 'desistimiento', (string) ($c['motivo'] ?? '')),
@@ -306,12 +306,13 @@ class CalidadAtencion
     if (!self::existe($db, $tc)) {
       json($base + ['completo' => false, 'aviso' => 'El panel comercial aún no ha guardado cierres con motivo (tabla scm_task_closures).', 'total' => 0, 'filas' => [], 'meses_con_datos' => []]);
     }
+    // Las ventas sin el formulario nuevo también dejan fila, pero sin qué pasó: solo las usa ControlCierres.
     $primero = self::q($db, "SELECT MIN(fecha) AS f FROM `{$tc}`")[0]['f'] ?? null;
     $primero = $primero !== null ? (int) $primero : null;
     $zona = new DateTimeZone(self::ZONA);
     $ini = (new DateTimeImmutable(sprintf('%04d-%02d-01 00:00:00', $year, $desde), $zona))->getTimestamp();
     $fin = (new DateTimeImmutable(sprintf('%04d-%02d-01 00:00:00', $year, $hasta), $zona))->modify('+1 month')->getTimestamp() - 1;
-    $donde = "c.fecha BETWEEN {$ini} AND {$fin} AND c.accion IN ('cierre', 'postergacion') AND c.resultado NOT IN ('A01', 'A02')";
+    $donde = "c.fecha BETWEEN {$ini} AND {$fin} AND c.accion IN ('cierre', 'postergacion') AND c.resultado NOT IN ('A01', 'A02') AND (c.resultado <> '' OR c.pausa_acordada <> '')";
     if ($ids) $donde .= " AND TRIM(c.id_empleado) IN ('" . implode("','", array_map([$db, 'real_escape_string'], $ids)) . "')";
     $cierres = [];
     foreach (self::q($db, "SELECT c.* FROM `{$tc}` c WHERE {$donde} ORDER BY c.fecha, c.id") as $c) {

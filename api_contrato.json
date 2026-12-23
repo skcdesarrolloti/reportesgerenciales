@@ -1,8 +1,21 @@
 {
-    "version": "1.26.0",
+    "version": "1.27.0",
     "fecha": "2026-12-23",
-    "huella": "2b3f1692ed7b",
+    "huella": "bb104258d504",
     "historial": [
+        {
+            "version": "1.27.0",
+            "fecha": "2026-12-23",
+            "huella": "bb104258d504",
+            "resumen": "reportes/tickets/control-cierres: control mensual de cierres con motivo, postergaciones con fecha válida y pérdidas sin causa sustentada, por línea; resultados y motivos de venta",
+            "detalle": {
+                "agregadas": [
+                    "reportes/tickets/control-cierres"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.26.0",
             "fecha": "2026-12-23",
@@ -2360,6 +2373,19 @@
                 "id",
                 "id_ticket",
                 "ticket_id"
+            ]
+        },
+        "reportes/tickets/control-cierres": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "ejemplos",
+                "incluir_eventos",
+                "linea",
+                "month_from",
+                "month_to",
+                "year"
             ]
         },
         "reportes/tickets/conversion": {

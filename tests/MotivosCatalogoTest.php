@@ -69,7 +69,10 @@ if (is_file($panel . 'ClosureCatalog.php')) {
   $panelP = [];
   foreach ($m as $x) { preg_match_all("/'([^']+)'/u", $x[2], $t); $panelP[$x[1]] = $t[1]; }
   check('pausas iguales al panel', $panelP, MotivosCatalogo::PAUSAS);
-  preg_match_all("/'([RA]\d\d)' => \['([^']+)', '([^']+)'/u", $cc, $m, PREG_SET_ORDER);
+  $venta = strpos($cc, 'const SALE_RESULTS');
+  preg_match_all("/'(R\d\d)' => \['(Comp[^']+|[^']+comprar)'/u", substr($cc, (int) $venta), $m, PREG_SET_ORDER);
+  check('resultados de venta iguales al panel', array_diff_key(MotivosCatalogo::RESULTADOS_VENTA, ['R01' => 1]), array_column($m, 2, 1));
+  preg_match_all("/'([RA]\d\d)' => \['([^']+)', '([^']+)'/u", substr($cc, 0, (int) $venta), $m, PREG_SET_ORDER);
   $panelR = [];
   foreach ($m as $x) $panelR[$x[1]] = [$x[2], $x[3]];
   check('resultados iguales al panel', $panelR, MotivosCatalogo::RESULTADOS);

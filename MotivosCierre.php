@@ -161,6 +161,8 @@ class MotivosCierre
       $eventos = [];
       $conForm = [];
       foreach ($filas as $c) {
+        // Solo arriendo: las ventas (en prueba o sin el formulario) salen en reportes/tickets/control-cierres.
+        if (!in_array(MotivosCatalogo::negocio((string) $c['tema']), ['arriendo', 'arriendo_venta'], true)) continue;
         if ($c['accion'] === 'cierre') $conForm[(int) $c['id_tarea']] = true;
         $eventos[] = self::evento($c, $par[(int) $c['id']] ?? null, $mesDe((int) $c['fecha']), $elegidas, $ahora);
         if ((string) $c['revision'] === 'pendiente') {
