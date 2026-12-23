@@ -133,5 +133,31 @@ ok($r['cupo']['paquetes'][0]['uso_pct'] === 102.0 && $r['cupo']['paquetes'][0]['
 $r = $RP::resumenLectura('proppit', null, [], null, 0);
 ok($r['estado'] === 'sin_lecturas' && $r['clases'] === null && $r['cupo'] === null, 'sin lecturas: pendiente, no cero');
 
+// --- Alertas de cupos y contratos
+$prod = fn(array $x) => $x + ['producto' => 'Gold', 'ciclo' => 'mes', 'contratados' => 28, 'usados' => 10, 'libres' => 18, 'exceso' => 0, 'renueva' => null, 'sin_usar_proyectado' => null];
+$con = fn(array $x) => $x + ['portal' => 'fincaraiz', 'estado' => 'vigente', 'fin' => '2027-09-29', 'dias_restantes' => 280, 'costo' => 1000, 'productos' => []];
+$lect = fn(string $f) => ['valida' => ['fecha' => strtotime($f), 'anuncios' => 5]];
+$ah = strtotime('2026-12-24 08:00');
+$al = $RP::alertas([$con(['productos' => [$prod(['sin_usar_proyectado' => 9, 'renueva' => '2026-12-29'])]]),
+  $con(['portal' => 'proppit', 'estado' => 'por_vencer', 'dias_restantes' => 1, 'fin' => '2026-12-25', 'productos' => [$prod(['producto' => 'Super', 'ciclo' => 'a_la_vez', 'contratados' => 200, 'usados' => 202, 'libres' => 0, 'exceso' => 2]), $prod(['producto' => 'Dest', 'ciclo' => 'a_la_vez', 'contratados' => 800, 'usados' => 790, 'libres' => 10])]]),
+  $con(['portal' => 'ciencuadras', 'costo' => null, 'fin' => '2027-02-04', 'productos' => [$prod(['ciclo' => 'contrato', 'sin_usar_proyectado' => 32])]]), $con(['portal' => 'ciencuadras', 'estado' => 'vencido', 'fin' => '2026-11-04'])],
+  ['fincaraiz' => $lect('2026-12-24 02:30'), 'ciencuadras' => $lect('2026-12-22 02:30'), 'mercadolibre' => $lect('2026-12-24 02:30')], '2026-12-24', $ah);
+ok(array_map(fn($a) => $a['portal'] . ':' . $a['tipo'], $al) === ['fincaraiz:por_perder', 'proppit:exceso', 'ciencuadras:lectura_atrasada', 'proppit:por_vencer', 'ciencuadras:por_perder', 'mercadolibre:sin_contrato', 'proppit:libres', 'ciencuadras:sin_valor'], 'alertas de lo más urgente a lo menos, sin repetir el contrato viejo');
+ok(strpos($al[0]['texto'], 'perderían 9 en 5 días') !== false && $al[3]['texto'] === 'El contrato vence en 1 día.', 'textos con su plazo');
+ok(array_column($RP::alertas([$con(['estado' => 'vencido'])], [], '2026-12-24', $ah), 'tipo') === ['vencido'] && $RP::alertas(null, [], '2026-12-24', $ah) === [], 'vencido sin reemplazo avisa; sin la tabla no se inventa nada');
+
+// --- Historial diario y ocupación
+$fila = fn($d, $k, $ciclo, $con, $uso, $c = 1) => ['day' => $d, 'contract_id' => $c, 'portal' => 'proppit', 'product' => $k, 'label' => $k, 'cycle' => $ciclo, 'quantity' => $con, 'used' => $uso, 'rejected' => null, 'pending' => 3, 'source' => 'registered', 'as_of' => "$d 04:00:00"];
+$h = $RP::historialCupos([$fila('2026-12-23', 'S', 'simultaneous', 100, 50), $fila('2026-12-24', 'S', 'simultaneous', 100, 120), $fila('2026-12-25', 'S', 'simultaneous', 100, null),
+  $fila('2026-12-23', 'M', 'month', 28, 20), $fila('2026-12-24', 'M', 'month', 28, 25), $fila('2026-12-25', 'M', 'month', 28, 4)], '2026-12-23', '2026-12-01', '2026-12-26');
+$oc = array_column($h['ocupacion'], null, 'clave');
+ok($oc['S']['ocupacion_pct'] === 75.0 && $oc['S']['cupos_dia_contratados'] === 200 && $oc['S']['cupos_dia_usados'] === 150 && $oc['S']['dias_con_exceso'] === 1, 'ocupación por cupos-día: el exceso de un día no compensa otro');
+ok($oc['S']['dias_con_dato'] === 2 && $oc['S']['dias_sin_dato'] === 2, 'un día sin dato no cuenta como cero');
+ok($oc['M']['gastados'] === 9 && $oc['M']['ocupacion_pct'] === null, 'los que se gastan: suma lo activado y vuelve a empezar al renovarse');
+ok($h['registra_desde'] === '2026-12-23' && count($h['dias']) === 6 && $h['dias'][2]['libres'] === null && $h['dias'][0]['fecha'] === '2026-12-22T23:00:00-05:00', 'día por día, con lo desconocido en null');
+$dosC = $RP::historialCupos([$fila('2026-12-23', 'S', 'simultaneous', 100, 50, 1), $fila('2026-12-23', 'S', 'simultaneous', 50, 50, 2)], '2026-12-23', '2026-12-23', '2026-12-23');
+ok($dosC['ocupacion'][0]['cupos_dia_contratados'] === 150 && $dosC['ocupacion'][0]['ocupacion_pct'] === 66.7 && $dosC['ocupacion'][0]['dias_con_dato'] === 1, 'dos contratos el mismo día se suman');
+ok($RP::historialCupos(null, null, '2026-12-01', '2026-12-02') === null, 'sin la tabla: null');
+
 echo $fallas ?"\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);

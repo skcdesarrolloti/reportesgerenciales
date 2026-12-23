@@ -70,5 +70,13 @@ ok($s['avisos']['mensajes'] === 2 && $s['avisos']['inmuebles'] === 3 && $s['avis
 $pub = $P::avisoPublico(['grupo' => 1, 'codigo' => '84016', 'vence' => $ts('2027-01-15'), 'id_empleado' => '5', 'enviado' => $ts('2027-01-05 09:00'), 'correo' => 1, 'whatsapp' => 0, 'respuesta' => 'cambios', 'respondido' => $ts('2027-01-06 09:00'), 'respondio_por' => '', 'cierre' => '', 'cerrado' => 0]);
 ok($pub['canales'] === ['correo'] && $pub['vencia'] === '2027-01-15' && $pub['respondio'] === 'propietario' && $pub['cierre'] === null && $pub['cerrado'] === null && !isset($pub['id_empleado'], $pub['codigo']), 'aviso sin código, consultor/a ni texto');
 
+// --- Portales en que se vio, con su alta y su baja
+$po = fn($p, $d, $h = null, $primera = false) => ['portal' => $p, 'desde' => $ts($d), 'hasta' => $h ? $ts($h) : null, 'primera' => $primera];
+$vistos = [$po('Finca Raíz', '2026-12-21', null, true), $po('Proppit', '2026-12-24', '2027-01-02'), $po('Proppit', '2027-01-05'), $po('Ciencuadras', '2026-12-22', '2026-12-23')];
+$pc = $P::portalesDelCiclo($vistos, $ts('2026-12-25'), $ts('2027-01-10'));
+ok(array_column($pc, 'portal') === ['Finca Raíz', 'Proppit'], 'solo los visibles en el ciclo, una vez por portal');
+ok($pc[0]['alta'] === null && $pc[0]['visto_desde'] === '2026-12-21' && $pc[1]['alta'] === '2026-12-24' && $pc[1]['baja'] === null, 'si ya estaba en la primera lectura no se sabe el alta');
+ok($P::portalesDelCiclo($vistos, $ts('2026-11-01'), $ts('2026-12-01')) === [], 'antes de la primera lectura no hay evidencia');
+
 echo $fallas ? "\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);

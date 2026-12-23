@@ -47,7 +47,8 @@ class PromocionInmueble
   /**
    * Lo que pasó con el inmueble en su ventana. $e: sus eventos, cada uno con ts:
    *   consultas [{ts, contacto, tarea}], cotizaciones [{ts}], visitas [{ts, tarea}], estudios [{ts, id}],
-   *   estudios_sin_inmueble [{ts}] (de tareas que lo consultaron o cotizaron), ofertas [{ts, id}], retoques [{ts}], ventas [{ts}].
+   *   estudios_sin_inmueble [{ts}] (de tareas que lo consultaron o cotizaron), ofertas [{ts, id}], retoques [{ts}], ventas [{ts}],
+   *   portales [{portal, desde, hasta, primera}] (no llevan ts: son intervalos).
    */
   public static function resumenCiclo(array $i, array $e, int $desde, int $corte): array
   {
@@ -65,9 +66,12 @@ class PromocionInmueble
       return $ts !== null && $ts >= $a && $ts <= $b;
     });
     $ventas = count($en('ventas'));
+    $portales = self::portalesDelCiclo($e['portales'] ?? [], $a, $b);
     return [
       'desde' => date('Y-m-d', $a), 'hasta' => date('Y-m-d', $b),
-      'portales' => null,
+      // Los vistos en la lectura diaria. null = ninguno comprobado: Finca Raíz no siempre entrega todo su listado.
+      'portales' => $portales ? array_values(array_unique(array_column($portales, 'portal'))) : null,
+      'portales_detalle' => $portales,
       'leads' => $osea($distintos($en('consultas'), fn($x) => $x['contacto'] ?? 'tarea:' . $x['tarea'])),
       'toques' => null,
       'cotizaciones' => count($en('cotizaciones')),
@@ -80,6 +84,23 @@ class PromocionInmueble
       'cierres_arriendo' => count($contratos),
       'cierres_venta' => $ventas > 0 || $i['publico_hoy'] ? $ventas : null,
     ];
+  }
+
+  /**
+   * En qué portales se vio el inmueble entre dos fechas, una vez por portal aunque tenga varios anuncios, con su alta y su baja.
+   * alta null = ya estaba en la primera lectura del portal: se publicó antes y no se sabe cuándo. baja null = sigue visible.
+   */
+  public static function portalesDelCiclo(array $vistos, int $a, int $b): array
+  {
+    $por = [];
+    foreach ($vistos as $v) {
+      if ($v['desde'] === null || $v['desde'] > $b || ($v['hasta'] !== null && $v['hasta'] < $a)) continue;
+      $x = $por[$v['portal']] ?? null;
+      $por[$v['portal']] = $x === null ? $v : ['portal' => $v['portal'], 'desde' => min($x['desde'], $v['desde']), 'primera' => $x['primera'] || $v['primera'],
+        'hasta' => $x['hasta'] === null || $v['hasta'] === null ? null : max($x['hasta'], $v['hasta'])];
+    }
+    ksort($por);
+    return array_values(array_map(fn($x) => ['portal' => $x['portal'], 'alta' => $x['primera'] ? null : date('Y-m-d', $x['desde']), 'visto_desde' => date('Y-m-d', $x['desde']), 'baja' => $x['hasta'] !== null ? date('Y-m-d', $x['hasta']) : null], $por));
   }
 
   /** Eventos de cada inmueble en [desde, hasta]: codigo => los de resumenCiclo. */
@@ -123,6 +144,18 @@ class PromocionInmueble
     }
     if (self::existe($db, "{$p}jet_cct_retoques")) {
       foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, cct_created FROM {$p}jet_cct_retoques WHERE tipo_aviso = 'Retoque' AND " . $rango()) as $r) $out[$r['codigo']]['retoques'][] = ['ts' => $ts($r)];
+    }
+    // Anuncios que mostró cada portal en su lectura diaria (panel de portales, desde el 21-dic-2026). Sus horas están en UTC.
+    if (self::existe($db, 'portal_catalog_listings') && self::existe($db, 'portal_catalog_readings')) {
+      require_once __DIR__ . '/ReportePortales.php';
+      $utc = fn($v) => $v !== null && $v !== '' ? (strtotime($v . ' UTC') ?: null) : null;
+      $primera = [];
+      foreach (self::q($db, "SELECT portal, MIN(finished_at) AS f FROM portal_catalog_readings WHERE environment = 'production' AND status IN ('ok', 'partial') GROUP BY portal") as $r) $primera[$r['portal']] = $utc($r['f']);
+      foreach (self::q($db, "SELECT portal, TRIM(code) AS codigo, first_seen_at, removed_at FROM portal_catalog_listings WHERE environment = 'production' AND TRIM(COALESCE(code, '')) <> ''") as $r) {
+        $visto = $utc($r['first_seen_at']);
+        $out[$r['codigo']]['portales'][] = ['portal' => ReportePortales::PORTALES[$r['portal']]['nombre'] ?? $r['portal'], 'desde' => $visto, 'hasta' => $utc($r['removed_at']),
+          'primera' => $visto !== null && isset($primera[$r['portal']]) && $visto <= $primera[$r['portal']] + 3600];
+      }
     }
     if (self::existe($db, "{$p}jet_cct_inmuebles_vendidos")) {
       foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, cct_created FROM {$p}jet_cct_inmuebles_vendidos WHERE " . $rango()) as $r) $out[$r['codigo']]['ventas'][] = ['ts' => $ts($r)];

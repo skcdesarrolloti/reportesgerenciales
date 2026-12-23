@@ -78,6 +78,7 @@ require_once __DIR__ . '/MacroContexto.php';
 require_once __DIR__ . '/ReporteFinanciero.php';
 require_once __DIR__ . '/RespuestaCache.php';
 require_once __DIR__ . '/CarteraApi.php';
+require_once __DIR__ . '/MetasAprobadas.php';
 require_once __DIR__ . '/ApiCatalogo.php';
 require_once __DIR__ . '/ApiClaves.php';
 
@@ -260,6 +261,16 @@ switch ($route) {
   case 'presupuestos/delete':
     if ($method !== 'POST') method_not_allowed('POST');
     Presupuestos::eliminar();
+    break;
+
+  // Metas aprobadas por gerencia, con versiones (MetasAprobadas.php).
+  case 'presupuestos/metas-aprobadas':
+    if ($method !== 'GET') method_not_allowed('GET');
+    MetasAprobadas::listar();
+    break;
+  case 'presupuestos/metas-aprobadas/aprobar':
+    if ($method !== 'POST') method_not_allowed('POST');
+    MetasAprobadas::aprobar();
     break;
 
   // =======================

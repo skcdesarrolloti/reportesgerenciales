@@ -4,7 +4,7 @@
 //   GET reportes/portales/conciliacion   inventario elegible frente a lo registrado en cada portal, por operación
 //   GET reportes/portales/anuncios       un registro por anuncio, con lo último que respondió el portal
 //   GET reportes/portales/lectura        inventario elegible frente a lo que el portal mostró en su última lectura diaria
-//   GET reportes/portales/cupos          cupos internos de destacados y los que informa cada proveedor
+//   GET reportes/portales/cupos          cupos internos y contratados, alertas y, con desde y hasta, lo usado día por día
 //   GET reportes/portales/resultados     visitas, contactos, personas distintas y primer origen por portal
 //   GET reportes/portales/origen         búsquedas, estudios y entregas por el canal que llegó primero, y su costo
 //
@@ -199,13 +199,29 @@ class ReportePortales
         if (isset($pendientes[$r['portal']])) $pendientes[$r['portal']] = (int) $r['n'];
       }
     }
+    $hoy = date('Y-m-d');
+    $desde = trim((string) param('desde', ''));
+    $hasta = trim((string) param('hasta', '')) ?: $hoy;
+    if ($desde !== '') {
+      foreach ([$desde, $hasta] as $f) {
+        $x = DateTime::createFromFormat('!Y-m-d', $f);
+        if (!$x || $x->format('Y-m-d') !== $f) json(['success' => false, 'error' => true, 'message' => 'desde y hasta van como AAAA-MM-DD.'], 400);
+      }
+      if ($hasta < $desde) json(['success' => false, 'error' => true, 'message' => 'hasta no puede ser anterior a desde.'], 400);
+      if (strtotime($hasta) - strtotime($desde) > 366 * 86400) json(['success' => false, 'error' => true, 'message' => 'Pida como máximo un año.'], 400);
+    }
     $lecturas = self::lecturas($db, 'production');
     $contratos = self::contratos(self::existe($db, 'portal_contracts')
-      ? self::q($db, 'SELECT * FROM portal_contracts WHERE archived_at IS NULL ORDER BY portal, starts_on DESC, id DESC') : null, date('Y-m-d'));
+      ? self::q($db, 'SELECT * FROM portal_contracts WHERE archived_at IS NULL ORDER BY portal, starts_on DESC, id DESC') : null, $hoy);
+    $dias = self::existe($db, 'portal_quota_days');
     json([
       'success' => true,
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['desde' => $desde ?: null, 'hasta' => $desde !== '' ? $hasta : null],
+      'alertas' => self::alertas($contratos, $lecturas, $hoy, time()),
+      'historial' => $desde === '' ? null : self::historialCupos($dias ? self::q($db, "SELECT * FROM portal_quota_days WHERE day BETWEEN '{$desde}' AND '{$hasta}' ORDER BY day, portal, product, contract_id") : null,
+        $dias ? (self::q($db, 'SELECT MIN(day) AS d FROM portal_quota_days')[0]['d'] ?? null) : null, $desde, min($hasta, $hoy)),
       'productos' => self::conContrato(self::conSaldo(self::productos($limites, $asignados, $fichas, $pendientes), $lecturas['fincaraiz']['valida'] ?? null), $contratos),
       'contratos' => $contratos,
       'proveedores' => self::cuposProveedores($lecturas),
@@ -216,6 +232,8 @@ class ReportePortales
         'marcados' => 'Inmuebles con el destacado marcado en su ficha. no_publicos: marcados que ya no están públicos (cupo por revisar). La ficha no prueba que el portal lo muestre destacado.',
         'pendiente' => 'contratados, consumidos y uso_pct salen null hasta registrar el contrato en el panel de portales (Contratos). saldo es el que informa Finca Raíz en su lectura diaria o, si no lo informa, contratados menos consumidos.',
         'contratos' => 'Lo pagado a cada portal, su vigencia y lo usado de cada producto. usado lo calcula cada hora el panel de portales: fuente portal (lo informa su lectura), visto (lo que alguien vio en su web más lo registrado después) o registrado (solo lo registrado aquí). null si no se sabe. sin_usar_proyectado: lo que quedaría sin usar al ritmo del periodo. contratos null: el panel aún no tiene esa tabla.',
+        'alertas' => 'Lo que pide una decisión: exceso (se usa más de lo contratado), libres (cupos a la vez sin usar), por_perder (al ritmo del periodo no se alcanzarían a usar), por_vencer, vencido, sin_contrato, sin_valor y lectura_atrasada. No se deben llenar cupos con inmuebles que no están disponibles.',
+        'historial' => 'Con desde y hasta (AAAA-MM-DD): la foto de cada día. ocupacion: en los cupos a la vez, cupos-día usados ÷ cupos-día contratados (la meta es 100 %); lo que pasa de lo contratado no compensa otro día. En los que se gastan, gastados suma lo activado entre un día y el siguiente. registra_desde: antes de esa fecha no hay datos y no se pueden reconstruir. dias_sin_dato no cuentan como cero.',
         'activacion_automatica' => 'Destacados que el panel de portales activó en Finca Raíz (portals:highlights). Uno está confirmado cuando el anuncio lo muestra; en revision no se sabe si el portal lo aplicó. null: el panel aún no guarda estos envíos.',
         'proveedores' => 'Cupo de avisos que informa la API del portal (Finca Raíz y Mercado Libre). Es otro producto: no se suma con los destacados.',
         'unidad' => 'No sumar productos distintos: cupo_simultaneo y ascenso_por_uso (dura 24 horas) son unidades diferentes. Finca Raíz Silver es «Asciende tu anuncio».',
@@ -484,6 +502,102 @@ class ReportePortales
         'costo' => $costo, 'cobro' => $f['billing'] === 'month' ? 'mensual' : 'total', 'costo_mensual' => $mensual, 'comprobante' => $f['evidence'] ?: null, 'productos' => $productos];
     }
     return $out;
+  }
+
+  /**
+   * Lo que pide una decisión sobre los portales, de lo más urgente a lo menos. $lecturas: self::lecturas().
+   * @return list<array{nivel:string,tipo:string,portal:string,nombre:string,producto:?string,cantidad:?int,fecha:?string,texto:string}>
+   */
+  public static function alertas(?array $contratos, array $lecturas, string $hoy, int $ahora): array
+  {
+    $out = [];
+    $n = fn(int $v) => number_format($v, 0, ',', '.');
+    $faltan = fn(?string $f) => $f ? (int) round((strtotime($f) - strtotime($hoy)) / 86400) : null;
+    $add = function (string $nivel, string $tipo, string $portal, string $texto, ?string $producto = null, ?int $cantidad = null, ?string $fecha = null) use (&$out) {
+      $out[] = ['nivel' => $nivel, 'tipo' => $tipo, 'portal' => $portal, 'nombre' => self::PORTALES[$portal]['nombre'] ?? $portal, 'producto' => $producto, 'cantidad' => $cantidad, 'fecha' => $fecha, 'texto' => $texto];
+    };
+    $vigentes = [];
+    foreach ($contratos ?? [] as $c) if (!in_array($c['estado'], ['vencido', 'por_empezar'], true)) $vigentes[$c['portal']] = true;
+    $avisado = [];
+    foreach ($contratos ?? [] as $c) {
+      if ($c['estado'] === 'vencido') {
+        // Uno viejo no avisa si ya hay otro que lo reemplaza; de varios vencidos, solo el último.
+        if (!isset($vigentes[$c['portal']]) && !isset($avisado[$c['portal']])) $add('rojo', 'vencido', $c['portal'], 'El contrato ya venció y no hay otro registrado.', null, null, $c['fin']);
+        $avisado[$c['portal']] = true;
+        continue;
+      }
+      if ($c['estado'] === 'por_empezar') continue;
+      if ($c['estado'] === 'por_vencer') $add('ambar', 'por_vencer', $c['portal'], "El contrato vence en {$c['dias_restantes']} " . ($c['dias_restantes'] === 1 ? 'día.' : 'días.'), null, null, $c['fin']);
+      if ($c['costo'] === null) $add('gris', 'sin_valor', $c['portal'], 'Falta el valor del contrato: sin él no hay costo por entrega.');
+      foreach ($c['productos'] as $p) {
+        if (($p['exceso'] ?? 0) > 0) $add('rojo', 'exceso', $c['portal'], "Se usan {$n($p['exceso'])} más de los {$n($p['contratados'])} contratados.", $p['producto'], $p['exceso']);
+        elseif ($p['ciclo'] === 'a_la_vez' && ($p['libres'] ?? 0) > 0) $add('ambar', 'libres', $c['portal'], "Hay {$n($p['libres'])} de {$n($p['contratados'])} sin usar.", $p['producto'], $p['libres']);
+        elseif ($p['ciclo'] !== 'a_la_vez' && ($p['sin_usar_proyectado'] ?? 0) > 0) {
+          $fin = $p['renueva'] ?? $c['fin'];
+          $d = $faltan($fin);
+          $add($d !== null && $d <= 7 ? 'rojo' : 'ambar', 'por_perder', $c['portal'], "A este ritmo se perderían {$n($p['sin_usar_proyectado'])}" . ($d === null ? '.' : ($d <= 0 ? ' hoy.' : " en {$d} " . ($d === 1 ? 'día.' : 'días.'))), $p['producto'], $p['sin_usar_proyectado'], $fin);
+        }
+      }
+    }
+    foreach ($lecturas as $slug => $l) {
+      $v = $l['valida'] ?? null;
+      if ($v === null) continue;
+      if ($v['fecha'] !== null && $ahora - $v['fecha'] > self::HORAS_VIGENCIA * 3600) $add('ambar', 'lectura_atrasada', $slug, 'La última lectura válida del portal es de hace más de ' . self::HORAS_VIGENCIA . ' horas.', null, null, date('Y-m-d', $v['fecha']));
+      if ($contratos !== null && ($v['anuncios'] ?? 0) > 0 && !isset($vigentes[$slug]) && !isset($avisado[$slug])) $add('ambar', 'sin_contrato', $slug, 'Tiene anuncios y no hay un contrato registrado.');
+    }
+    $orden = ['rojo' => 0, 'ambar' => 1, 'gris' => 2];
+    usort($out, fn($a, $b) => [$orden[$a['nivel']], $a['fecha'] ?? '9999', $a['nombre'], $a['producto'] ?? ''] <=> [$orden[$b['nivel']], $b['fecha'] ?? '9999', $b['nombre'], $b['producto'] ?? '']);
+    return $out;
+  }
+
+  /**
+   * Lo usado día por día y la ocupación del periodo. $filas: portal_quota_days ordenadas por día; null si aún no existe la tabla.
+   * Los productos con el mismo nombre en dos contratos seguidos son una sola serie.
+   */
+  public static function historialCupos(?array $filas, ?string $registraDesde, string $desde, string $hasta): ?array
+  {
+    if ($filas === null) return null;
+    $fuentes = ['reading' => 'portal', 'seen' => 'visto', 'registered' => 'registrado'];
+    $ciclos = ['month' => 'mes', 'contract' => 'contrato', 'simultaneous' => 'a_la_vez'];
+    $i = fn($v) => $v !== null ? (int) $v : null;
+    $dias = $series = [];
+    foreach ($filas as $f) {
+      $dia = substr((string) $f['day'], 0, 10);
+      $con = (int) $f['quantity'];
+      $uso = $i($f['used']);
+      $dias[] = ['dia' => $dia, 'portal' => $f['portal'], 'id_contrato' => (int) $f['contract_id'], 'clave' => $f['product'], 'producto' => $f['label'], 'ciclo' => $ciclos[$f['cycle']] ?? $f['cycle'],
+        'contratados' => $con, 'usados' => $uso, 'libres' => $uso === null ? null : max(0, $con - $uso), 'uso_pct' => $uso === null || $con === 0 ? null : round($uso * 100 / $con, 1),
+        'rechazados' => $i($f['rejected']), 'pendientes' => $i($f['pending']), 'fuente' => $fuentes[$f['source'] ?? ''] ?? null, 'fecha' => ($t = self::utc($f['as_of'])) !== null ? DemandaArriendo::iso($t) : null];
+      $k = $f['portal'] . '|' . $f['product'];
+      $series[$k] = $series[$k] ?? ['portal' => $f['portal'], 'nombre' => self::PORTALES[$f['portal']]['nombre'] ?? $f['portal'], 'clave' => $f['product'], 'producto' => $f['label'], 'ciclo' => $ciclos[$f['cycle']] ?? $f['cycle'], '_d' => []];
+      // Dos contratos el mismo día: sus cupos se suman.
+      $d = $series[$k]['_d'][$dia] ?? ['con' => 0, 'uso' => null];
+      $series[$k]['_d'][$dia] = ['con' => $d['con'] + $con, 'uso' => $uso === null ? $d['uso'] : ($d['uso'] ?? 0) + $uso];
+    }
+    $ini = $registraDesde !== null ? max($desde, substr($registraDesde, 0, 10)) : null;
+    $posibles = $ini !== null && $ini <= $hasta ? (int) round((strtotime($hasta) - strtotime($ini)) / 86400) + 1 : 0;
+    $ocupacion = [];
+    foreach ($series as $s) {
+      ksort($s['_d']);
+      $con = $uso = $gastados = $exceso = $conDato = 0;
+      $previo = null;
+      foreach ($s['_d'] as $x) {
+        if ($x['uso'] === null) continue;
+        $conDato++;
+        $con += $x['con'];
+        $uso += min($x['uso'], $x['con']);
+        if ($x['uso'] > $x['con']) $exceso++;
+        // Al renovarse el cupo la cuenta vuelve a empezar: lo de ese día ya es del periodo nuevo.
+        if ($previo !== null) $gastados += $x['uso'] >= $previo ? $x['uso'] - $previo : $x['uso'];
+        $previo = $x['uso'];
+      }
+      $vez = $s['ciclo'] === 'a_la_vez';
+      unset($s['_d']);
+      $ocupacion[] = $s + ['dias_con_dato' => $conDato, 'dias_sin_dato' => max(0, $posibles - $conDato), 'dias_con_exceso' => $exceso,
+        'cupos_dia_contratados' => $vez && $conDato ? $con : null, 'cupos_dia_usados' => $vez && $conDato ? $uso : null, 'ocupacion_pct' => $vez && $con > 0 ? round($uso * 100 / $con, 1) : null,
+        'gastados' => !$vez && $conDato > 1 ? $gastados : null];
+    }
+    return ['desde' => $desde, 'hasta' => $hasta, 'registra_desde' => $registraDesde !== null ? substr($registraDesde, 0, 10) : null, 'ocupacion' => $ocupacion, 'dias' => $dias];
   }
 
   /** Lo contratado y lo usado de cada destacado, si hay un contrato vigente que lo traiga. */

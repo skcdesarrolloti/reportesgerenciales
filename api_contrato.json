@@ -1,8 +1,29 @@
 {
-    "version": "1.23.0",
+    "version": "1.24.0",
     "fecha": "2026-12-23",
-    "huella": "e5f9f39cc6a8",
+    "huella": "2b3f1692ed7b",
     "historial": [
+        {
+            "version": "1.24.0",
+            "fecha": "2026-12-23",
+            "huella": "2b3f1692ed7b",
+            "resumen": "Portales y metas: alertas de cupos y contratos, historial diario y ocupación en reportes/portales/cupos, portales de cada inmueble en la cobertura y metas aprobadas con versiones",
+            "detalle": {
+                "agregadas": [
+                    "presupuestos/metas-aprobadas",
+                    "presupuestos/metas-aprobadas/aprobar"
+                ],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/portales/cupos": {
+                        "parametros_nuevos": [
+                            "desde",
+                            "hasta"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.23.0",
             "fecha": "2026-12-23",
@@ -1246,6 +1267,20 @@
                 "year"
             ]
         },
+        "presupuestos/metas-aprobadas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "year"
+            ]
+        },
+        "presupuestos/metas-aprobadas/aprobar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": []
+        },
         "presupuestos/resumen": {
             "metodos": [
                 "GET"
@@ -2109,6 +2144,8 @@
                 "GET"
             ],
             "parametros": [
+                "desde",
+                "hasta",
                 "incluir_codigo"
             ]
         },

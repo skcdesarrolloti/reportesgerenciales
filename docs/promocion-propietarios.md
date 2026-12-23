@@ -48,7 +48,9 @@ También en `inmuebles[].promocion`. `null` es «no se puede comprobar»; nunca 
 
 Con `estudios_fechas` y `ofertas_fechas` se puede aplicar cualquier umbral de días.
 
-Siguen en `null`: `toques` (las gestiones son de la tarea, no del inmueble) y `portales` (falta la evidencia de alta y baja en cada portal; fase de portales).
+Sigue en `null`: `toques` (las gestiones son de la tarea, no del inmueble).
+
+`portales` (1.24.0): nombres de los portales donde la lectura diaria del panel de portales vio el inmueble durante el ciclo, una vez cada uno. `null` = en ninguno se pudo comprobar, porque Finca Raíz no siempre entrega todo su listado. `portales_detalle` trae `alta`, `visto_desde` y `baja`; `alta` en `null` = ya estaba en la primera lectura (21-dic-2026) y no se sabe cuándo se publicó. Antes de esa fecha no hay evidencia.
 
 ## Contacto con el propietario
 
