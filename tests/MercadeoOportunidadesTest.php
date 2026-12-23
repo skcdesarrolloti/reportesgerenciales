@@ -134,9 +134,10 @@ $iA['hechos'][0]['ts'] = $ts('2025-10-01 10:00');
 $oA = MercadeoOportunidades::deTarea($t2, [[$iA, CaptacionesEventos::deInmueble($iA)]], [], $corte, $sec, [])[0];
 check('captada mucho antes: queda por conciliar', ['fecha_de_captacion_no_coincide'], $oA['conciliacion']['motivos']);
 // Conciliación
-$con = fn(array $x, $r, $e, $c) => MercadeoOportunidades::conciliacion($x, $r, $e, $c)['motivos'];
+$con = fn(array $x, $r, $e, $c, $p = null) => MercadeoOportunidades::conciliacion($x, $r, $e, $c, $p)['motivos'];
 check('el inmueble se captó antes de la tarea', ['fecha_de_captacion_no_coincide'], $con(['estado_comercial' => 'Captado', 'estado' => 'Cerrado'], ['ref' => 'x'], 'captada', null));
-check('publicada y la tarea dice otra cosa', ['publicada_y_la_tarea_dice_otra_cosa'], $con(['estado_comercial' => 'Contactado', 'estado' => 'Cerrado'], ['ref' => 'x'], 'publicada', 5));
+check('publicada y la tarea dice otra cosa', ['publicada_y_la_tarea_dice_otra_cosa'], $con(['estado_comercial' => 'Contactado', 'estado' => 'Cerrado'], ['ref' => 'x'], 'publicada', 5, 6));
+check('captada y por publicar no es una contradicción', [], $con(['estado_comercial' => 'Por publicar', 'estado' => 'Abierto'], ['ref' => 'x'], 'captada', 5));
 check('estados que no coinciden', ['estados_que_no_coinciden'], $con(['estado_comercial' => 'Contactado', 'estado' => 'Cerrado'], null, 'en_gestion', null));
 check('desistida y cerrada cuadra', [], $con(['estado_comercial' => 'Desistido', 'estado' => 'Cerrado'], null, 'perdida', null));
 check('repetida sin la otra tarea', ['repetida_sin_la_otra_tarea'], $con(['estado_comercial' => 'Duplicado', 'estado' => 'Cerrado'], null, 'descartada', null));

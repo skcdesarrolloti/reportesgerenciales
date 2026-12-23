@@ -233,7 +233,7 @@ class MercadeoOportunidades
         'dias_a_publicacion' => $publicada !== null && $captada !== null ? round(max(0, $publicada - $captada) / self::DIA, 1) : null,
         'captada_sin_ficha' => $estado === 'captada' && $captada === null,
       ],
-      'conciliacion' => self::conciliacion($t, $r, $estado, $captada),
+      'conciliacion' => self::conciliacion($t, $r, $estado, $captada, $publicada),
       'control' => [
         'updated_at' => $iso(max($ultima ?? 0, $r['actualizado'] ?? 0) ?: null), 'anulada_en' => null,
         'id_canonico' => $estado === 'descartada' && !empty($t['_tarea_relacionada']) ? 'OP-T' . (int) $t['_tarea_relacionada'] : null,
@@ -435,9 +435,10 @@ class MercadeoOportunidades
 
   /**
    * Qué no cuadra entre la tarea y el inmueble, para que el equipo lo revise. ref_sugerida es el inmueble que el panel le
-   * mencionó al propietario al publicar: es una pista, no un vínculo.
+   * mencionó al propietario al publicar: es una pista, no un vínculo. Un inmueble captado que sigue en borrador («Por
+   * publicar») es el camino normal: solo cuenta como publicada si ya se publicó.
    */
-  public static function conciliacion(array $t, ?array $r, string $estado, ?int $captada): array
+  public static function conciliacion(array $t, ?array $r, string $estado, ?int $captada, ?int $publicada = null): array
   {
     $com = trim((string) ($t['estado_comercial'] ?? ''));
     $gen = trim((string) ($t['estado'] ?? ''));
@@ -446,7 +447,7 @@ class MercadeoOportunidades
     $m = [];
     if ($dicha && $r === null) $m[] = 'captada_sin_inmueble';
     if ($dicha && $r !== null && $captada === null) $m[] = 'fecha_de_captacion_no_coincide';
-    if (!$dicha && $estado !== 'descartada' && ($captada !== null || $pista !== null)) $m[] = 'publicada_y_la_tarea_dice_otra_cosa';
+    if (!$dicha && $estado !== 'descartada' && ($publicada !== null || $pista !== null)) $m[] = 'publicada_y_la_tarea_dice_otra_cosa';
     if ($gen !== '' && !$m && ($gen === 'Cerrado') !== (in_array($com, MotivosCatalogo::CERRADOS, true) || in_array($com, ['Captado', 'Recaptado', 'Duplicado', 'Trasladado', 'Entregado', 'Vendido'], true))) $m[] = 'estados_que_no_coinciden';
     if ($estado === 'descartada' && empty($t['_tarea_relacionada'])) $m[] = 'repetida_sin_la_otra_tarea';
     return ['pendiente' => (bool) $m, 'motivos' => $m, 'ref_sugerida' => $pista];
@@ -517,7 +518,7 @@ class MercadeoOportunidades
       'estado' => 'publicada y captada salen de los eventos del inmueble con fecha hasta el corte (o del estado Captado si la tarea no tiene ficha ligada: captada_sin_ficha); perdida = tarea cerrada sin captación; descartada = Duplicado o Trasladado; pausada = Postergado; en_gestion = abierta. El estado comercial es el de hoy.',
       'calificacion' => 'Criterio propuesto v1, pendiente de aprobación comercial: unidad identificable (ref, o tipo y barrio), modalidad conocida y próximo paso registrado (la tarea de captación). calificada_en = creación de la tarea; el panel no guarda la historia de la calificación. Sin ningún dato: desconocida.',
       'meta' => 'La meta de captación cuenta solo las nuevas (decisión de Dirección, 22-dic-2026). resultado.tipo_captacion: nueva o recaptacion según el hecho de captación o la ficha del inmueble; null si no hay inmueble ligado. cuenta_para_la_meta es true solo para las nuevas. La cifra oficial de la meta sigue en ejecucion/mensual, que ya cuenta solo fichas nuevas por su publicación.',
-      'conciliacion' => 'Lo que no cuadra entre la tarea y el inmueble: captada_sin_inmueble, fecha_de_captacion_no_coincide (el inmueble ligado se captó mucho antes de crear la tarea), publicada_y_la_tarea_dice_otra_cosa, estados_que_no_coinciden y repetida_sin_la_otra_tarea. ref_sugerida es el inmueble que el panel le mencionó al propietario al publicar: es una pista. Se corrige en el panel comercial › Captaciones por revisar; esta ruta no cambia nada.',
+      'conciliacion' => 'Lo que no cuadra entre la tarea y el inmueble: captada_sin_inmueble, fecha_de_captacion_no_coincide (el inmueble ligado se captó mucho antes de crear la tarea), publicada_y_la_tarea_dice_otra_cosa (el inmueble ya se publicó; si sigue por publicar no se marca), estados_que_no_coinciden y repetida_sin_la_otra_tarea. ref_sugerida es el inmueble que el panel le mencionó al propietario al publicar: es una pista. Se corrige en el panel comercial › Captaciones por revisar; esta ruta no cambia nada.',
       'proxima_accion' => 'Fecha para retomar (con el texto de lo que se va a hacer), próxima cita del calendario o recordatorio. null en una oportunidad abierta = nadie ha dejado un próximo paso. alertas: las que el panel tiene abiertas para esa tarea. traslado_por_aceptar_desde: quien la recibió todavía no la acepta y responde quien la entregó.',
       'fechas' => 'ISO 8601 con zona de Bogotá. corte limita los resultados a esa fecha (si es futura se usa hoy: corte_efectivo).',
       'conversion' => 'conversion_30 y conversion_60 = captadas dentro del plazo desde la calificación ÷ calificadas que ya cumplieron el plazo al corte. Consolide con numeradores y denominadores, nunca promediando tasas.',
