@@ -104,5 +104,11 @@ ok($r['exitos'] === 1 && $d['abiertas']['arriendo'] === ['pendientes' => 2, 'pos
 ok($d['desenlaces'][0]['codigo_principal'] === 'M08' && $d['desenlaces'][0]['resultado_busqueda'] === 'perdida', 'cada pérdida con su causa principal');
 ok(!preg_match('/celular|correo|nombre/', json_encode([$ver($C::eventos($filas, $tareas, $desde)), $d])), 'sin datos de contacto');
 
+$antes = [['resultado_busqueda' => 'exito', 'causa_sustentada' => null, 'razon' => null, 'fecha_ts' => 100], ['resultado_busqueda' => 'perdida', 'causa_sustentada' => null, 'razon' => 'sin_fuente', 'fecha_ts' => 100],
+  ['resultado_busqueda' => 'perdida', 'causa_sustentada' => true, 'razon' => null, 'fecha_ts' => 200]];
+$r = $C::perdidasDelTotal($antes, 150);
+ok($r['perdidas'] === 1 && $r['estado'] === 'con_datos' && $r['exitos'] === 1, 'el total mide las pérdidas desde que se pregunta quién lo dijo, sin perder los negocios de antes');
+ok($C::perdidasDelTotal($antes, null)['estado'] === 'pendiente', 'si nunca se ha preguntado, queda pendiente');
+
 if ($fallas) { echo "{$fallas} fallas\n"; exit(1); }
 echo "ControlCierresTest: todo bien\n";

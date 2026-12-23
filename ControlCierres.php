@@ -256,6 +256,16 @@ class ControlCierres
       'estado' => $estado, 'razones' => $razones ?: new stdClass(), 'exitos' => $n['exito'], 'silencios' => $n['silencio'], 'por_aclarar' => $n['por_aclarar']];
   }
 
+  /**
+   * Pérdidas de todo el período: solo desde que se pregunta quién dijo el motivo, porque antes no hay cómo sustentar una causa.
+   * Los éxitos, los silencios y lo que falta aclarar no dependen de eso y se cuentan completos.
+   */
+  public static function perdidasDelTotal(array $desenlaces, ?int $fuente): array
+  {
+    $medibles = $fuente === null ? $desenlaces : array_values(array_filter($desenlaces, fn($x) => $x['fecha_ts'] >= $fuente));
+    return array_intersect_key(self::perdidas($desenlaces), ['exitos' => 1, 'silencios' => 1, 'por_aclarar' => 1]) + self::perdidas($medibles, $fuente !== null);
+  }
+
   /** Un evento como sale en la API: sin nombres, teléfonos ni textos del cliente. */
   public static function filaEvento(array $e, array $busquedas): array
   {
@@ -342,8 +352,6 @@ class ControlCierres
       $ev = array_values(array_filter($eventos, fn($e) => $e['linea'] === $l));
       $de = array_values(array_filter($desenlaces, fn($x) => $x['linea'] === $l));
       $fuente = self::primera($filas, $l, 'motivo_fuente');
-      // El total de pérdidas va desde que se pregunta quién dijo el motivo: antes no hay cómo sustentar una causa.
-      $medibles = $fuente === null ? $de : array_values(array_filter($de, fn($x) => $x['fecha_ts'] >= $fuente));
       $acuerdo = self::primera($filas, $l, 'pausa_acordada');
       $iso = fn($t) => $t !== null ? DemandaArriendo::iso($t) : null;
       $meses = [];
@@ -362,7 +370,7 @@ class ControlCierres
       $salida[] = ['linea' => $l, 'nombre' => self::LINEAS[$l],
         'fiable_desde' => ['motivo_de_cierre' => $motivoDesde !== null ? DemandaArriendo::iso($motivoDesde) : null, 'eventos' => $registro[$l] !== null ? DemandaArriendo::iso($registro[$l]) : null,
           'fuente_del_motivo' => $iso($fuente), 'acuerdo_de_la_pausa' => $iso($acuerdo)],
-        'total' => self::resumen($ev, $medibles, true, true, $fuente !== null), 'por_mes' => $meses, 'hoy' => $ids ? null : $d['abiertas'][$l]];
+        'total' => ['perdidas' => self::perdidasDelTotal($de, $fuente)] + self::resumen($ev, $de), 'por_mes' => $meses, 'hoy' => $ids ? null : $d['abiertas'][$l]];
     }
     $limpio = fn($e) => array_diff_key($e, ['_m' => 1]);
     $verDesenlace = fn($x) => ['fecha_desenlace' => DemandaArriendo::iso($x['fecha_ts'])] + array_diff_key($x, ['fecha_ts' => 1]);
