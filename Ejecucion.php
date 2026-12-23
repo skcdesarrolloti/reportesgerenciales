@@ -3199,6 +3199,17 @@ class Ejecucion
   // ============================================================
   // ================== EJECUCIÃƒâ€œN MENSUAL =======================
   // ============================================================
+  /** La clave común de cada venta o contrato, la misma de reportes/negocios/cerrados. */
+  public static function identificarNegocios(array &$porMes, string $tabla): void
+  {
+    $tipo = strpos($tabla, 'jet_cct_inmuebles_vendidos') !== false ? 'venta' : (strpos($tabla, 'jet_cct_contratos_arrendamiento') !== false ? 'contrato' : null);
+    foreach ($porMes as &$filas) {
+      foreach ($filas as &$r) $r['id_negocio'] = $tipo !== null && (int) ($r['_ID'] ?? 0) > 0 ? $tipo . ':' . (int) $r['_ID'] : null;
+      unset($r);
+    }
+    unset($filas);
+  }
+
   /**
    * Identifica cada captación del detalle: ref seudónima del inmueble (la de reportes/oferta/cobertura), id_captacion (el de
    * reportes/captaciones/eventos) y sus fechas con zona. fecha_evento es la publicación en la hora de la base (UTC en el
@@ -3339,6 +3350,7 @@ class Ejecucion
         $extraWhereSql
       );
       $appendDetalleRows($detalleSql);
+      self::identificarNegocios($detallesByMonth, (string) ($cfg['tabla_op_full'] ?? ''));
     } elseif ($includeDetalle && $tipoNorm === 'estudios a la aseguradora') {
       $idField = $cfg['id_field'];
       $numSolicitudExpr = self::buildPreferredTextColumnExpr(

@@ -12,11 +12,15 @@
 //   con la fecha y el motivo de la tarea, solo desde que el panel pide el motivo.
 // - Repetidas y trasladadas (A01, A02) van aparte: no son un cierre de la búsqueda.
 //
+// Tres clases de retoma: acordada con el cliente (con su soporte), interna (pausa nuestra) y reintento (sin haber hablado con él).
+// La causa que dijo el cliente necesita su soporte: un mensaje, una gestión, un archivo o la encuesta.
+//
 // Lo que no se puede comprobar es «pendiente» (null), nunca cero ni cumplido.
 
 require_once __DIR__ . '/MotivosCatalogo.php';
 require_once __DIR__ . '/CalidadAtencion.php';
 require_once __DIR__ . '/DemandaArriendo.php';
+require_once __DIR__ . '/VentasConciliadas.php';
 
 class ControlCierres
 {
@@ -31,6 +35,8 @@ class ControlCierres
   const GENERICOS = ['El cliente desistió', 'Arrendatario desistio'];
   /** No contestó o los datos estaban mal: silencio, no pérdida. */
   const SILENCIOS = ['M21', 'M22'];
+  /** Lo que respondió quien postergó => clase de retoma. */
+  const RETOMAS = ['si' => 'acordada', 'no' => 'interna', 'desconocido' => 'reintento'];
   /** Un cierre de la tarea y su fila se guardan a la vez. */
   const MARGEN = 86400;
 
@@ -98,10 +104,10 @@ class ControlCierres
       if (array_filter($cierres[$id] ?? [], fn($c) => $f >= $c - self::MARGEN)) continue;
       $estado = trim((string) $t['estado_comercial']);
       $motivo = trim((string) ($t['motivo_cierre'] ?? ''));
-      $res = ['Entregado' => 'R01', 'Vendido' => 'R01', 'Duplicado' => 'A01', 'Trasladado' => 'A02'][$estado] ?? '';
+      $res = ['Entregado' => 'R01', 'Vendido' => isset($t['_sin_venta']) ? '' : 'R01', 'Duplicado' => 'A01', 'Trasladado' => 'A02'][$estado] ?? '';
       $out[] = ['id' => 'cierre:tarea-' . (int) $id, 'revision' => 1, 'replicas' => 0, 'fuente' => ['Entregado' => 'acta_entrega', 'Vendido' => 'venta_registrada'][$estado] ?? 'tarea', 'inferida' => (bool) ($t['_inferida'] ?? false), 'fila' => [
         'accion' => 'cierre', 'id' => 0, 'id_tarea' => (int) $id, 'fecha' => $f, 'tema' => $t['tema_ayuda'], 'id_empleado' => $t['id_empleado'], 'resultado' => $res, 'motivo' => $motivo,
-        'motivo_codigo' => $res !== '' ? '' : MotivosCatalogo::codigoMotivo($motivo), 'motivo_fuente' => '', 'soporte_tipo' => '', 'soporte_id' => '', 'revision' => '', 'pausa_acordada' => '', 'fecha_retomar' => 0, 'estado_previo' => '']];
+        'motivo_codigo' => $res !== '' ? '' : MotivosCatalogo::codigoMotivo($motivo), 'motivo_fuente' => '', 'soporte_tipo' => '', 'soporte_id' => '', 'revision' => '', 'pausa_acordada' => '', 'fecha_retomar' => 0, 'estado_previo' => '', 'sin_venta' => $t['_sin_venta'] ?? null]];
     }
     usort($out, fn($a, $b) => [(int) $a['fila']['fecha'], $a['id']] <=> [(int) $b['fila']['fecha'], $b['id']]);
     return $out;
@@ -130,7 +136,9 @@ class ControlCierres
     if ($retoma <= 0) return [false, 'sin_fecha'];
     if (self::dia($retoma) <= self::dia((int) $fila['fecha'])) return [false, 'no_es_posterior'];
     switch ((string) $fila['pausa_acordada']) {
-      case 'si': case 'no': return [true, null];
+      // Una fecha acordada se acredita con el mensaje, la gestión o el archivo. Antes de la fase 15 del panel no se pedía.
+      case 'si': $s = (string) ($fila['soporte_tipo'] ?? ''); return $s === '' ? [null, 'no_se_pidio_el_soporte'] : ($s === 'ninguno' ? [false, 'acuerdo_sin_soporte'] : [true, null]);
+      case 'no': return [true, null];
       case 'desconocido': return [false, 'sin_hablar_con_el_cliente'];
       default: return [null, 'no_se_registro_el_acuerdo'];
     }
@@ -155,6 +163,8 @@ class ControlCierres
     if (in_array($r, self::PERDIDAS, true)) return 'perdida';
     if ($r === 'R06') return 'silencio';
     if ($r === 'R08') return 'por_aclarar';
+    // Dice Vendido y no hay una venta nuestra registrada: compró por fuera o falta aclararlo (VentasConciliadas).
+    if ($estado === 'Vendido' && !empty($fila['sin_venta'])) return $fila['sin_venta'] === 'externa' ? 'perdida' : 'por_aclarar';
     // Sin el formulario: lo dice el estado y, si no, el motivo.
     if (in_array($estado, ['Entregado', 'Vendido'], true)) return 'exito';
     $codigo = (string) $fila['motivo_codigo'] ?: MotivosCatalogo::codigoMotivo((string) $fila['motivo']);
@@ -164,8 +174,8 @@ class ControlCierres
   }
 
   /**
-   * ¿La causa principal de una pérdida está sustentada? Lo está si es concreta y la dijo el cliente o la aseguradora, o si el
-   * cliente la confirmó en la encuesta. null = se cerró sin preguntar quién lo dijo. [cumple, por qué no, evidencia]
+   * ¿La causa principal de una pérdida está sustentada? Lo está si es concreta y la dijo el cliente o la aseguradora, con
+   * su soporte, o si el cliente la confirmó en la encuesta. null = se cerró sin preguntar quién lo dijo o con qué se sabe. [cumple, por qué no, evidencia]
    */
   public static function causaSustentada(array $fila, ?array $encuesta, int $ahora): array
   {
@@ -186,7 +196,9 @@ class ControlCierres
     $fuente = (string) $fila['motivo_fuente'];
     if (in_array($fuente, ['cliente', 'aseguradora'], true)) {
       $tipo = (string) $fila['soporte_tipo'];
-      return [true, null, ['tipo' => $tipo !== '' && $tipo !== 'ninguno' ? $tipo : 'dicho_por_' . $fuente, 'id' => (string) $fila['soporte_id'] !== '' ? $tipo . ':' . $fila['soporte_id'] : null]];
+      if ($tipo === '') return [null, 'no_se_pidio_el_soporte', null];
+      if ($tipo === 'ninguno') return [false, 'lo_dijo_sin_soporte', null];
+      return [true, null, ['tipo' => $tipo, 'id' => (string) $fila['soporte_id'] !== '' ? $tipo . ':' . $fila['soporte_id'] : null]];
     }
     return $fuente === 'consultor' ? [false, 'es_lo_que_cree_el_equipo', null] : [null, 'sin_fuente', null];
   }
@@ -280,8 +292,19 @@ class ControlCierres
       'motivo_valido' => $pausa ? null : $cumple,
       'fecha_retoma' => $pausa && (int) $f['fecha_retomar'] > 0 ? DemandaArriendo::iso((int) $f['fecha_retomar']) : null,
       'pausa_acordada' => $pausa ? ((string) $f['pausa_acordada'] ?: null) : null,
+      'clase_retoma' => $pausa ? (self::RETOMAS[(string) $f['pausa_acordada']] ?? null) : null,
+      'soporte' => in_array((string) ($f['soporte_tipo'] ?? ''), ['', 'ninguno'], true) ? null : (string) $f['soporte_tipo'],
+      'registrado_por' => trim((string) ($f['autor'] ?? '')) ?: null,
+      'motivo_secundario' => trim((string) ($f['motivo_secundario'] ?? '')) ?: null,
       'fecha_retoma_valida' => $pausa ? $cumple : null, 'razon' => $razon,
     ];
+  }
+
+  /** Las retomas por clase: cada una con su base. Un reintento programa trabajo y no se mide como acuerdo. */
+  public static function porClase(array $pausas, bool $cubierto): array
+  {
+    $de = fn(?string $clase) => array_values(array_filter($pausas, fn($e) => $e['clase_retoma'] === $clase));
+    return ['acordada' => self::medida(array_column($de('acordada'), 'fecha_retoma_valida'), $cubierto), 'interna' => self::medida(array_column($de('interna'), 'fecha_retoma_valida'), $cubierto), 'reintento' => ['total' => count($de('reintento'))], 'sin_clase' => ['total' => count($de(null))]];
   }
 
   /**
@@ -294,7 +317,7 @@ class ControlCierres
     $p = array_filter($eventos, fn($e) => $e['tipo'] === 'postergacion');
     return [
       'cierres' => self::medida(array_column($c, 'motivo_valido'), $cierresCubiertos) + ['aparte' => count(array_filter($eventos, fn($e) => $e['aparte']))],
-      'postergaciones' => self::medida(array_column($p, 'fecha_retoma_valida'), $pausasCubiertas),
+      'postergaciones' => self::medida(array_column($p, 'fecha_retoma_valida'), $pausasCubiertas) + ['por_clase' => self::porClase($p, $pausasCubiertas)],
       'perdidas' => self::perdidas($desenlaces, $causasCubiertas),
     ];
   }
@@ -391,10 +414,10 @@ class ControlCierres
     return [
       'evento' => 'Un cierre o una postergación. Corregir la fecha de retoma, o postergar otra vez el mismo día una tarea que seguía postergada, conserva id_evento y sube revision_vigente; otra postergación después es otro evento. Un cierre sobre una tarea ya cerrada es una réplica y no suma. El panel no anula eventos (anulado siempre es false): una tarea que se reabre conserva su cierre y sale en hoy.reabiertas.',
       'cierres' => 'cumplen = cierres con un motivo concreto que registró el equipo. No cumplen los que no tienen motivo, los de «Motivo desconocido» y «Otro» sin escribir. Ninguna inferencia automática cuenta. Repetidas y trasladadas van en aparte.',
-      'postergaciones' => 'cumplen = la fecha de retoma es posterior al día del evento y se registró si la pausa se acordó con el cliente (si) o es nuestra (no). «No hemos podido hablarlo con el cliente» no cumple. Sin ese dato queda por_comprobar.',
+      'postergaciones' => 'cumplen = la fecha de retoma es posterior al día del evento y se acordó con el cliente con un soporte, o es una pausa nuestra con su motivo y quien la registró. Un reintento (no se ha podido hablar con el cliente) no acredita un acuerdo y no cumple. Sin ese dato, o si se acordó antes de que el panel pidiera el soporte, queda por_comprobar. por_clase las trae separadas, cada una con su base.',
       'fecha_inferida' => 'true = la entrega o la venta cerró la tarea sin guardar la hora: se usa su última actividad.',
       'estado' => 'con_datos, sin_base (no hubo eventos) o pendiente (falta cobertura: el registro empezó después o hay eventos por comprobar). Con sin_base y pendiente el porcentaje es null, nunca cero.',
-      'perdidas' => 'Búsquedas únicas cuyo último desenlace es una pérdida (id_busqueda = la primera tarea de la cadena de traslados), por la fecha de ese desenlace y con el estado de hoy. Causa sustentada: motivo concreto que dijo el cliente o la aseguradora, o que el cliente confirmó en la encuesta. No lo es lo que cree el equipo, un motivo genérico, uno por confirmar ni uno que el cliente contradijo. Si se cerró sin preguntar quién lo dijo queda por_comprobar. El total va desde fiable_desde.fuente_del_motivo.',
+      'perdidas' => 'Búsquedas únicas cuyo último desenlace es una pérdida (id_busqueda = la primera tarea de la cadena de traslados), por la fecha de ese desenlace y con el estado de hoy. Causa sustentada: motivo concreto que dijo el cliente, con un mensaje, una gestión o un archivo que lo muestre, que confirmó en la encuesta o que dio la aseguradora. No lo es lo que cree el equipo, un motivo genérico, uno por confirmar ni uno que el cliente contradijo. Si se cerró sin preguntar quién lo dijo o con qué se sabe queda por_comprobar. motivo_secundario va aparte y no cambia la causa principal. Una tarea Vendido sin venta nuestra registrada no es un éxito: es pérdida si compró por fuera, o por_aclarar. El total va desde fiable_desde.fuente_del_motivo.',
       'aparte_de_las_perdidas' => 'exitos, silencios (no contestó o los datos estaban mal) y por_aclarar no entran en el denominador. hoy = búsquedas que siguen abiertas, postergadas y reabiertas en este momento.',
       'arriendo_o_venta' => 'Las tareas de «Arriendo o venta» van en arriendo, como en el cierre del panel.',
       'privacidad' => 'Sin nombres, teléfonos ni textos escritos al cliente.',
@@ -436,6 +459,8 @@ class ControlCierres
       $r['_cierre'] = $f > 0 ? $f : (in_array($r['estado_comercial'], ['Entregado', 'Vendido'], true) && (int) $r['fecha_actualizacion'] > 0 ? (int) $r['fecha_actualizacion'] : null);
       $out[(int) $r['_ID']] = $r;
     }
+    $vendidas = array_keys(array_filter($out, fn($r) => $r['estado_comercial'] === 'Vendido'));
+    foreach (VentasConciliadas::tareasSinVenta($db, $vendidas) as $id => $clase) $out[$id]['_sin_venta'] = $clase;
     return $out;
   }
 }

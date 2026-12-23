@@ -50,3 +50,10 @@ desenlace y con el estado de hoy. Máximo 5 %.
   Cierre de ventas). Mientras tanto las postergaciones y las pérdidas de venta salen `pendiente`.
 
 Código: `ControlCierres.php`. Pruebas: `tests/ControlCierresTest.php`, con los tres casos de aceptación del documento.
+
+## Retomas por clase y causas con soporte (1.31.0)
+
+- `postergaciones.por_clase` separa `acordada` (con el cliente y con su soporte), `interna` (pausa nuestra) y `reintento` (sin haber hablado con él, no se mide como acuerdo). `sin_clase` son las de antes de que se preguntara.
+- Cada evento trae `clase_retoma`, `soporte`, `registrado_por` y `motivo_secundario`.
+- Una fecha acordada o una causa que dijo el cliente sin soporte no cumple (`acuerdo_sin_soporte`, `lo_dijo_sin_soporte`). Si el panel todavía no lo pedía queda por comprobar (`no_se_pidio_el_soporte`).
+- Una tarea Vendido sin una venta nuestra registrada no es un éxito: es pérdida si compró por fuera, o `por_aclarar` (`VentasConciliadas.php`).

@@ -16,6 +16,8 @@ $n = 0;
 $fila = function (array $x) use (&$n, $ts) {
   $x['fecha'] = $ts($x['fecha']);
   if (isset($x['fecha_retomar'])) $x['fecha_retomar'] = $ts($x['fecha_retomar']);
+  // Lo que dice el cliente y lo que acuerda llevan soporte, salvo que la prueba diga otra cosa.
+  if (!isset($x['soporte_tipo']) && (($x['motivo_fuente'] ?? '') === 'cliente' || ($x['pausa_acordada'] ?? '') === 'si')) $x += ['soporte_tipo' => 'mensaje', 'soporte_id' => '50'];
   return $x + ['id' => ++$n, 'id_tarea' => 1, 'accion' => 'cierre', 'tema' => 'Arriendo', 'id_empleado' => '12', 'resultado' => '', 'motivo' => '', 'motivo_codigo' => '', 'motivo_fuente' => '', 'soporte_tipo' => '', 'soporte_id' => '',
     'revision' => '', 'pausa_acordada' => '', 'fecha_retomar' => 0, 'estado_previo' => 'Mostrando', 'version' => 1];
 };
@@ -36,6 +38,16 @@ $r = $C::resumen($e, []);
 ok($r['postergaciones']['cumplen'] === 1 && $r['postergaciones']['total'] === 2 && $r['postergaciones']['porcentaje'] === 50.0, 'dos postergaciones, una sin fecha válida: 1 de 2');
 $otra = $C::eventos([$filas[0], $fila($pausa + ['fecha' => '2027-01-08 09:00', 'fecha_retomar' => '2027-02-01 07:00', 'pausa_acordada' => 'si', 'estado_previo' => 'Postergado'])], [], null);
 ok(count($otra) === 2, 'postergar otra vez otro día es otro evento');
+
+// --- Tres clases de retoma
+$clases = $ver($C::eventos([
+  $fila($pausa + ['id_tarea' => 1, 'fecha' => '2027-01-05', 'fecha_retomar' => '2027-01-20', 'pausa_acordada' => 'si']), $fila($pausa + ['id_tarea' => 2, 'fecha' => '2027-01-05', 'fecha_retomar' => '2027-01-20', 'pausa_acordada' => 'si', 'soporte_tipo' => 'ninguno']),
+  $fila($pausa + ['id_tarea' => 3, 'fecha' => '2027-01-05', 'fecha_retomar' => '2027-01-20', 'pausa_acordada' => 'no']), $fila($pausa + ['id_tarea' => 4, 'fecha' => '2027-01-05', 'fecha_retomar' => '2027-01-08', 'pausa_acordada' => 'desconocido']),
+], [], null));
+ok(array_column($clases, 'clase_retoma') === ['acordada', 'acordada', 'interna', 'reintento'] && array_column($clases, 'razon') === [null, 'acuerdo_sin_soporte', null, 'sin_hablar_con_el_cliente'], 'cada retoma con su clase; un acuerdo sin soporte no cumple');
+$k = $C::resumen($clases, [])['postergaciones']['por_clase'];
+ok($k['acordada']['total'] === 2 && $k['acordada']['cumplen'] === 1 && $k['interna']['porcentaje'] === 100.0 && $k['reintento']['total'] === 1, 'cada clase con su base, y el reintento no se mide como acuerdo');
+ok($C::retomaValida($fila($pausa + ['fecha' => '2027-01-05', 'fecha_retomar' => '2027-01-20', 'pausa_acordada' => 'si', 'soporte_tipo' => '']))[1] === 'no_se_pidio_el_soporte', 'las de antes de pedir el soporte quedan por comprobar');
 
 // --- Un cierre replicado con motivo válido da 1 de 1.
 $cierre = ['resultado' => 'R05', 'motivo' => 'Se cansó de esperar', 'motivo_codigo' => 'M08', 'motivo_fuente' => 'cliente'];
@@ -72,10 +84,14 @@ $fin = fn($x, $estado = 'Desistido') => $C::resultadoBusqueda($fila($x + ['fecha
 ok($fin(['resultado' => 'R03']) === 'perdida' && $fin(['resultado' => 'R06'], 'Cerrado') === 'silencio' && $fin(['resultado' => 'R08'], 'Cerrado') === 'por_aclarar' && $fin(['resultado' => 'A01'], 'Duplicado') === 'aparte', 'con el formulario manda lo que se respondió');
 ok($fin(['motivo' => 'Falta de respuesta del cliente']) === 'silencio' && $fin(['motivo' => 'Mejor oferta económica']) === 'perdida' && $fin(['motivo' => 'Negocio realizado'], 'Finalizado') === 'por_aclarar', 'sin él, el estado y el motivo');
 
+ok($C::resultadoBusqueda(['sin_venta' => 'pendiente'] + $fila(['fecha' => '2027-01-01']), 'Vendido') === 'por_aclarar' && $C::resultadoBusqueda(['sin_venta' => 'externa'] + $fila(['fecha' => '2027-01-01']), 'Vendido') === 'perdida' && $fin([], 'Vendido') === 'exito', 'Vendido sin una venta nuestra registrada no es un éxito');
+
 // --- Causa sustentada
 $ahora = $ts('2027-02-01');
 $causa = fn($x, $s = null) => $C::causaSustentada($fila($x + $cierre + ['fecha' => '2027-01-01']), $s, $ahora);
-ok($causa([])[0] === true && $causa([])[2]['tipo'] === 'dicho_por_cliente', 'lo dijo el cliente');
+ok($causa([])[0] === true && $causa([])[2] === ['tipo' => 'mensaje', 'id' => 'mensaje:50'], 'lo dijo el cliente, con su mensaje');
+ok($causa(['soporte_tipo' => 'ninguno'])[1] === 'lo_dijo_sin_soporte' && $causa(['soporte_tipo' => ''])[0] === null, 'sin soporte no se sustenta; si no se pidió, no se puede comprobar');
+ok($causa(['motivo_fuente' => 'aseguradora', 'soporte_tipo' => 'estudio', 'soporte_id' => '7'])[0] === true, 'la aseguradora, con su estudio');
 ok($causa(['motivo_fuente' => 'consultor'])[1] === 'es_lo_que_cree_el_equipo', 'lo que cree el equipo no la sustenta');
 ok($causa(['motivo' => 'El cliente desistió', 'motivo_codigo' => 'M19'])[1] === 'motivo_generico', 'un motivo genérico tampoco');
 ok($causa(['revision' => 'pendiente'])[1] === 'por_confirmar' && $causa(['motivo_fuente' => ''])[0] === null, 'una por confirmar tampoco; sin preguntar quién lo dijo, no se puede comprobar');

@@ -1,8 +1,19 @@
 {
-    "version": "1.30.0",
+    "version": "1.31.0",
     "fecha": "2026-12-23",
     "huella": "5a00ee8ce435",
     "historial": [
+        {
+            "version": "1.31.0",
+            "fecha": "2026-12-23",
+            "huella": "5a00ee8ce435",
+            "resumen": "Ventas propias, externas y por conciliar en negocios/cerrados con su clave común (también en ejecucion/mensual y en resultado_busqueda), retomas por clase y causas con soporte (fase 15)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.30.0",
             "fecha": "2026-12-23",

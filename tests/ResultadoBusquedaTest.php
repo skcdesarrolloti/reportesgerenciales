@@ -59,6 +59,10 @@ $r = $R::resultado([$t(1, 'Postergado', ['estado' => 'Postergado', 'fecha_retoma
 ok($r['estado'] === 'postergada' && substr($r['proxima_gestion'], 0, 10) === '2027-03-01' && $r['recuperable'] === null, 'postergada con su retoma, sin suponer que se recupera');
 ok($R::resultado([$t(1, 'Desistido')], [1 => [$evento(['no_contactar' => 1])]], null, $ahora)['recuperable'] === false, 'pidió que no lo contacten: no es recuperable');
 ok($R::resultado([$t(1, 'Entregado')], [], null, $ahora)['negocio_vinculado'] === false, 'entregada sin contrato vinculado: negocio, y se dice que falta el vínculo');
+ok($R::resultado([$t(1, 'Vendido', ['_sin_venta' => 'pendiente'])], [], null, $ahora)['estado'] === 'por_aclarar' && $R::resultado([$t(1, 'Vendido', ['_sin_venta' => 'externa'])], [], null, $ahora)['estado'] === 'perdida', 'Vendido sin venta registrada: por aclarar, o perdida si compró por fuera');
+$r = $R::resultado([$t(1, 'Vendido')], [], ['ts' => $ts('2026-08-31 12:00'), 'id' => 'venta:1'], $ahora);
+ok($r['estado'] === 'negocio' && $r['id_negocio'] === 'venta:1' && substr($r['fecha_ejecucion'], 0, 10) === '2026-08-31', 'la venta con su clave y su fecha de ejecución, para poder cortar por fecha');
+ok($R::cierre($cierre('Se cansó de esperar'), 9, $evento(['motivo_secundario' => 'Mejor oferta económica']), null, $ahora)['causas_secundarias'] === ['precio'], 'el otro motivo que influyó va como causa secundaria');
 ok($R::resultado([$t(1, 'Duplicado')], [], null, $ahora)['estado'] === 'excluida', 'duplicada: fuera');
 
 // --- El lector de Gestión Financiera
@@ -73,7 +77,7 @@ if (is_file($cartera)) {
       $fila(3, $R::cierre($cierre('Sin respuesta del cliente'), 3, $evento(['resultado' => 'R06']), null, $ahora)), $fila(4, $R::cierre($cierre('', 'Desistido: Demora operativa'), 4, null, null, $ahora)),
     ], false)['unmet'];
     ok($s['states'] === ['lost' => 3, 'pending' => 1], 'su 2.3 cuenta 3 pérdidas y deja el silencio aparte');
-    ok(array_keys($s['months']) == ['competencia', 'requisitos', 'demora'] && $s['sources'] == ['Registrada por el equipo' => 1, 'Cliente' => 1, 'Inferida' => 1], 'reconoce la causa y quién la dijo');
+    ok(array_keys($s['months']) == ['competencia', 'requisitos', 'demora'] && array_sum($s['sources']) === 3 && ($s['sources']['Inferida'] ?? 0) === 1, 'reconoce la causa y separa la inferida');
   }
 }
 

@@ -16,6 +16,8 @@ require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/OfertaCompatible.php';
 require_once __DIR__ . '/CalidadAtencion.php';
 require_once __DIR__ . '/DemandaArriendo.php';
+require_once __DIR__ . '/MediosOrigen.php';
+require_once __DIR__ . '/VentasConciliadas.php';
 
 class NegociosCerrados
 {
@@ -181,6 +183,39 @@ class NegociosCerrados
     ];
   }
 
+  /** Lo que no se pudo saber de un negocio, para que ninguno desaparezca de los totales sin explicación. */
+  public static function faltantes(array $f): array
+  {
+    $out = [];
+    if (($f['linea'] === 'venta' ? $f['precio_venta'] : $f['canon_mensual']) === null) $out[] = 'sin_valor';
+    if ($f['area_m2'] === null) $out[] = $f['area_ficha_hoy'] === null ? 'sin_area' : 'area_del_cierre_sin_comprobar';
+    if ($f['id_tarea'] === null) $out[] = 'sin_tarea';
+    if ($f['barrio'] === null) $out[] = 'sin_barrio';
+    elseif ($f['id_poligono'] === null) $out[] = 'barrio_fuera_del_mapa';
+    if ($f['linea'] === 'venta') {
+      if (!($f['confirmada'] ?? false)) $out[] = 'sin_soporte';
+      if (($f['atribucion']['origen']['codigo'] ?? null) === null) $out[] = 'sin_origen';
+    }
+    return $out;
+  }
+
+  /** De dónde llegó el cliente de cada negocio: el primer contacto de su búsqueda, aunque la tarea se haya trasladado. */
+  private static function atribuir(mysqli $db, array $filas): array
+  {
+    $ids = array_values(array_unique(array_filter(array_merge(array_column($filas, 'id_busqueda'), array_column($filas, 'id_tarea')))));
+    if (!$ids) return array_map(fn($f) => $f + ['atribucion' => null], $filas);
+    $tareas = CalidadAtencion::q($db, 'SELECT _ID, medio FROM ' . DB_PREFIX . 'jet_cct_tickets WHERE _ID IN (' . implode(',', array_map('intval', $ids)) . ')');
+    $o = MediosOrigen::deTareas($db, MediosOrigen::cargar($db), $tareas, []);
+    foreach ($filas as &$f) {
+      $suya = $o[(int) $f['id_tarea']] ?? null;
+      // Una corrección hecha en la última tarea vale para toda la búsqueda.
+      $x = ($suya['origen']['fuente'] ?? null) === 'correccion' ? $suya : ($o[(int) $f['id_busqueda']] ?? $suya);
+      $f['atribucion'] = $x === null ? null : ['origen' => $x['origen'], 'canal_contacto' => $x['canal_contacto'], 'primer_contacto' => $x['primer_contacto'], 'campana' => null];
+    }
+    unset($f);
+    return $filas;
+  }
+
   // ======================================================================
   //  Ruta
   // ======================================================================
@@ -202,6 +237,19 @@ class NegociosCerrados
     $fin = min($ahora, (new DateTimeImmutable(sprintf('%04d-%02d-01', $year, $hasta), $z))->modify('+1 month')->getTimestamp() - 1);
     $ids = array_values(array_filter($alcance['ids'] ?? [], fn($i) => $i !== '' && $i !== 'sin_asignar'));
     $filas = array_values(array_filter(self::cargar($db, $ini, $fin, $lineas, $ahora), fn($f) => !$ids || in_array((string) $f['id_empleado'], $ids, true)));
+    $codigo = OfertaCobertura::puedeVerCodigo();
+    $casos = in_array('venta', $lineas, true) ? array_values(array_filter(VentasConciliadas::casos($db, $ini, $fin), fn($c) => !$ids || in_array((string) $c['id_empleado'], $ids, true))) : [];
+    $revisiones = $casos || $filas ? VentasConciliadas::revisiones($db) : [];
+    $filas = self::atribuir($db, $filas);
+    foreach ($filas as &$f) {
+      $f['id_ejecucion'] = (int) substr($f['id_negocio'], strpos($f['id_negocio'], ':') + 1);
+      $f['id_cierre'] = $f['id_tarea'] !== null ? 'cierre:tarea-' . $f['id_tarea'] : null;
+      if ($f['linea'] === 'venta') $f = VentasConciliadas::deVenta($f['id_ejecucion'], $revisiones) + $f;
+      $f['datos_faltantes'] = self::faltantes($f);
+      if ($codigo) $f['codigo_inmueble'] = $f['_codigo'] !== '' ? $f['_codigo'] : null;
+      unset($f['_codigo']);
+    }
+    unset($f);
 
     // Los tipos que hubo en el período, para el filtro, antes de aplicarlo.
     $tipos = [];
@@ -220,7 +268,7 @@ class NegociosCerrados
       $porMes = [];
       foreach ($meses as $m => $x) $porMes[] = ['mes' => $m] + self::medir($x) + ['cobertura' => self::cobertura($x)];
       $salida[] = ['linea' => $l, 'nombre' => self::LINEAS[$l], 'total' => self::medir($suyas) + ['cobertura' => self::cobertura($suyas)], 'por_mes' => $porMes,
-        'por_tipo' => self::agrupar($suyas, ['tipo']), 'por_tipo_estrato_amoblado' => self::agrupar($suyas, ['tipo', 'estrato', 'amoblado']), 'por_barrio' => self::porBarrio($suyas), 'tipos' => $tipos[$l] ?? []];
+        'por_tipo' => self::agrupar($suyas, ['tipo']), 'por_tipo_estrato_amoblado' => self::agrupar($suyas, ['tipo', 'estrato', 'amoblado']), 'por_barrio' => self::porBarrio($suyas), 'tipos' => $tipos[$l] ?? []] + ($l === 'venta' ? ['conciliacion' => VentasConciliadas::resumen($suyas, $casos)] : []);
     }
     $ver = fn($f) => ['id_negocio' => $f['id_negocio'], 'linea' => $f['linea'], 'fecha_ejecucion' => DemandaArriendo::iso($f['fecha_ts'])] + array_diff_key($f, ['fecha_ts' => 1]);
     $base = ['success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso($ahora), 'filters' => ['linea' => $pedida ?: null, 'tipo' => $tipo !== '' ? trim((string) param('tipo', '')) : null, 'year' => $year, 'month_from' => $desde, 'month_to' => $hasta, 'id_empleado' => $ids ?: null, 'rol' => $alcance['rol'] ?? null],
@@ -231,7 +279,12 @@ class NegociosCerrados
       foreach ($lineas as $l) { $x = array_values(array_filter($filas, fn($f) => $f['linea'] === $l && $f['valor_m2'] !== null)) ?: array_values(array_filter($filas, fn($f) => $f['linea'] === $l)); $ej[$l] = $x ? $ver(end($x)) : null; }
       json($base + ['ejemplos' => $ej, 'meta' => self::meta()]);
     }
-    if ($si(param('incluir_negocios', '1'))) $base['negocios'] = array_map($ver, $filas);
+    if ($si(param('incluir_negocios', '1'))) {
+      $base['negocios'] = array_map($ver, $filas);
+      // No son ventas nuestras: van aparte y no entran en ningún total.
+      $base['ventas_por_conciliar'] = array_map(fn($c) => ['id_caso' => $codigo || $c['id_caso'][0] !== 'i' ? $c['id_caso'] : 'i:' . OfertaCobertura::ref($c['codigo']), 'clase' => $c['clase'], 'vendedor' => $c['vendedor'], 'razon' => $c['razon'],
+        'fecha' => DemandaArriendo::iso($c['fecha_ts']), 'id_tarea' => $c['id_tarea'], 'ref' => $c['codigo'] !== '' ? OfertaCobertura::ref($c['codigo']) : null, 'id_empleado' => $c['id_empleado'] ?: null] + ($codigo ? ['codigo_inmueble' => $c['codigo'] ?: null] : []), $casos);
+    }
     json($base + ['meta' => self::meta()]);
   }
 
@@ -239,6 +292,10 @@ class NegociosCerrados
   {
     return [
       'negocio' => 'Un contrato de arrendamiento entregado (por su fecha de entrega) o una venta registrada (por su fecha). No entran los desistidos ni los que están por entregar. Un inmueble arrendado dos veces en el año son dos negocios; sus anuncios no lo repiten.',
+      'id_negocio' => 'Clave común: es el id_negocio de ejecucion/mensual (tipo Numero de negocios) y de resultado_busqueda en reportes/tickets/conversion/detalle. id_ejecucion es el _ID de la fila que cuentan las metas. Una venta cuenta una vez aunque tenga varias tareas.',
+      'ventas' => 'intermediacion = propia: está registrada como venta nuestra y cuenta en las metas. confirmada = tiene promesa o escritura. ventas_por_conciliar son las que dicen Vendido sin venta registrada (pendiente), las que vendió el propietario u otra inmobiliaria (externa), las que no se vendieron y las anuladas: no suman en ningún total.',
+      'atribucion' => 'El primer contacto de la búsqueda del cliente, aunque la tarea se haya trasladado; los demás medios son asistencias. WhatsApp es canal, no origen. Sin evidencia el origen es null. campana sale null hasta que se registren las campañas.',
+      'datos_faltantes' => 'Por qué falta un dato. El negocio cuenta igual en los totales.',
       'canon' => 'canon_mensual es el pactado, sin administración y sin IVA: el de la hoja de cierre o el del mandato. No es el del contrato de hoy, que cambia con cada incremento anual. canon_fuente dice de dónde salió.',
       'administracion' => '0 = el negocio no la tiene; null = no se escribió.',
       'area' => 'Área construida en m². Arriendo: la del mandato firmado. Venta: la de la ficha en la fecha de la venta, solo si se puede comprobar. area_ficha_hoy es la de hoy y no entra en valor_m2.',
@@ -246,7 +303,7 @@ class NegociosCerrados
       'medianas' => 'Se comparan por mediana dentro del período pedido. observaciones = negocios con área y valor válidos. muestra_suficiente = 5 o más.',
       'dias' => 'dias_desde_solicitud: de la creación de la tarea del cliente al cierre. dias_desde_publicacion: de la última publicación del inmueble al cierre. null si falta la fecha o pasan de dos años.',
       'mapa' => 'id_poligono es el de barrios/poligonos.',
-      'privacidad' => 'Sin nombres, teléfonos, direcciones ni código del inmueble: ref es el mismo seudónimo de reportes/oferta/cobertura.',
+      'privacidad' => 'Sin nombres, teléfonos, direcciones ni código del inmueble: ref es el mismo seudónimo de reportes/oferta/cobertura. codigo_inmueble solo sale para gerencia.',
     ];
   }
 
@@ -309,6 +366,7 @@ class NegociosCerrados
       $r['tarea_fecha'] = $t['fecha'] ?? null;
       $f = self::negocio($r, $l, $cambios[$r['codigo']] ?? [], $historial, $ahora);
       if ($t !== null) $f['id_busqueda'] = (int) ($origen[(int) $t['_ID']] ?? $t['_ID']);
+      $f['_codigo'] = trim((string) $r['codigo']);
       $out[] = $f;
     }
     usort($out, fn($a, $b) => [$a['fecha_ts'], $a['id_negocio']] <=> [$b['fecha_ts'], $b['id_negocio']]);

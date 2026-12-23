@@ -88,7 +88,7 @@ class ResultadoBusqueda
       'id_cierre' => $evento['id'] ?? 'cierre:tarea-' . $tarea,
       'codigo_principal' => $principal,
       'motivo_codigo' => $motivo !== '' ? MotivosCatalogo::codigoMotivo($motivo) : null,
-      'causas_secundarias' => $por !== null && $por !== $principal ? [$por] : [],
+      'causas_secundarias' => array_values(array_unique(array_filter([$por !== $principal ? $por : null, trim((string) ($fila['motivo_secundario'] ?? '')) !== '' && ($s = self::codigo((string) $fila['motivo_secundario'], null)) !== $principal && $s !== 'pendiente' ? $s : null]))),
       'causa_dicha_por' => $fila !== null && (string) $fila['motivo_fuente'] !== '' ? (string) $fila['motivo_fuente'] : null,
       'causa_confirmada_cliente' => $c['codigo'] ?? null,
       'fecha_confirmacion' => ($c['codigo'] ?? null) !== null ? $c['fecha'] : null,
@@ -111,9 +111,10 @@ class ResultadoBusqueda
     $cierres = $eventos[$id] ?? [];
     $ultimo = $cierres ? end($cierres) : null;
     $iso = fn($ts) => $ts !== null && (int) $ts > 0 ? DemandaArriendo::iso((int) $ts) : null;
-    $out = ['estado' => 'abierta', 'fecha_corte' => $iso($ahora), 'fecha_resultado' => null, 'id_cierre' => null, 'id_tarea' => $id, 'negocio_vinculado' => $negocio !== null, 'reabierta' => false, 'recuperable' => null, 'proxima_gestion' => null];
+    $out = ['estado' => 'abierta', 'fecha_corte' => $iso($ahora), 'fecha_resultado' => null, 'id_cierre' => null, 'id_tarea' => $id, 'negocio_vinculado' => $negocio !== null, 'id_negocio' => $negocio['id'] ?? null, 'fecha_ejecucion' => $iso($negocio['ts'] ?? null), 'reabierta' => false, 'recuperable' => null, 'proxima_gestion' => null];
     $ganada = null;
-    foreach ($tareas as $x) if (in_array(trim((string) $x['estado_comercial']), ['Entregado', 'Vendido'], true)) $ganada = $x;
+    // Que la tarea diga Vendido no prueba una venta nuestra: hace falta la venta registrada (VentasConciliadas).
+    foreach ($tareas as $x) if (in_array(trim((string) $x['estado_comercial']), ['Entregado', 'Vendido'], true) && empty($x['_sin_venta'])) $ganada = $x;
     // Un negocio vinculado prevalece sobre una pérdida, aunque la tarea diga otra cosa.
     if ($negocio !== null || $ganada !== null) {
       $g = $ganada !== null ? (int) $ganada['_ID'] : $id;
@@ -126,7 +127,7 @@ class ResultadoBusqueda
     }
     $motivo = trim((string) ($t['motivo_cierre'] ?? ''));
     $fila = $ultimo['fila'] ?? ['resultado' => ['Duplicado' => 'A01', 'Trasladado' => 'A02'][$estado] ?? '', 'motivo' => $motivo, 'motivo_codigo' => MotivosCatalogo::codigoMotivo($motivo), 'fecha' => $t['fecha_cierre'] ?? null, 'no_contactar' => 0];
-    $r = ControlCierres::resultadoBusqueda($fila, $estado);
+    $r = ControlCierres::resultadoBusqueda($fila + ['sin_venta' => $t['_sin_venta'] ?? null], $estado);
     return ['estado' => ['silencio' => 'sin_respuesta', 'exito' => 'negocio', 'aparte' => $estado === 'Duplicado' ? 'excluida' : 'por_aclarar'][$r] ?? $r, 'fecha_resultado' => $iso($fila['fecha'] ?? null), 'id_cierre' => $ultimo['id'] ?? 'cierre:tarea-' . $id,
       'recuperable' => (int) ($fila['no_contactar'] ?? 0) === 1 ? false : null] + $out;
   }
@@ -164,10 +165,11 @@ class ResultadoBusqueda
       if ($hayFilas) foreach (CalidadAtencion::q($db, "SELECT * FROM `{$p}scm_task_closures` WHERE id_tarea IN ({$en}) AND accion IN ('cierre', 'postergacion') ORDER BY fecha, id") as $r) $cerradas[] = $r;
       if ($hayContratos) {
         $sin = "'" . implode("','", OfertaCobertura::CONTRATO_SIN_EFECTO) . "'";
-        foreach (CalidadAtencion::q($db, "SELECT CAST(id_ticket_cliente AS UNSIGNED) AS id, MIN(fecha_entrega + 0) AS ts FROM `{$p}jet_cct_contratos_arrendamiento` WHERE TRIM(id_ticket_cliente) IN ({$txt}) AND fecha_entrega + 0 > 0 AND LOWER(TRIM(COALESCE(estado, ''))) NOT IN ({$sin}) GROUP BY 1") as $r) $negocios[(int) $r['id']] = ['ts' => (int) $r['ts']];
+        foreach (CalidadAtencion::q($db, "SELECT CAST(id_ticket_cliente AS UNSIGNED) AS id, MIN(fecha_entrega + 0) AS ts, MIN(_ID) AS negocio FROM `{$p}jet_cct_contratos_arrendamiento` WHERE TRIM(id_ticket_cliente) IN ({$txt}) AND fecha_entrega + 0 > 0 AND LOWER(TRIM(COALESCE(estado, ''))) NOT IN ({$sin}) GROUP BY 1") as $r) $negocios[(int) $r['id']] = ['ts' => (int) $r['ts'], 'id' => 'contrato:' . (int) $r['negocio']];
       }
-      if ($hayVentas) foreach (CalidadAtencion::q($db, "SELECT CAST(id__ticket AS UNSIGNED) AS id, MAX(fecha + 0) AS ts FROM `{$p}jet_cct_inmuebles_vendidos` WHERE TRIM(id__ticket) IN ({$txt}) GROUP BY 1") as $r) $negocios[(int) $r['id']] = ['ts' => (int) $r['ts']];
+      if ($hayVentas) foreach (CalidadAtencion::q($db, "SELECT CAST(id__ticket AS UNSIGNED) AS id, MAX(fecha + 0) AS ts, MAX(_ID) AS negocio FROM `{$p}jet_cct_inmuebles_vendidos` WHERE TRIM(id__ticket) IN ({$txt}) GROUP BY 1") as $r) $negocios[(int) $r['id']] = ['ts' => (int) $r['ts'], 'id' => 'venta:' . (int) $r['negocio']];
     }
+    if ($hayVentas) foreach (VentasConciliadas::tareasSinVenta($db, array_keys(array_filter($tareas, fn($r) => trim((string) $r['estado_comercial']) === 'Vendido'))) as $id => $clase) $tareas[$id]['_sin_venta'] = $clase;
     $encuestas = CalidadAtencion::emparejar($cerradas, CalidadAtencion::encuestasDeTareas($db, array_column($cerradas, 'id_tarea')));
     $eventos = [];
     foreach (ControlCierres::eventos($cerradas, [], null) as $e) if ($e['fila']['accion'] === 'cierre') $eventos[(int) $e['fila']['id_tarea']][] = $e;

@@ -613,7 +613,7 @@ class OfertaCobertura
   }
 
   /** ¿Quien consulta puede ver el código comercial? Token de servidor o administrador; los demás reciben lo mismo sin él. */
-  private static function puedeVerCodigo(): bool
+  public static function puedeVerCodigo(): bool
   {
     $quien = class_exists('ApiClaves') ? ApiClaves::identificar($_SERVER) : ['tipo' => 'anonimo'];
     $perfil = $quien['tipo'] === 'sesion' && class_exists('AccesoReportes') ? AccesoReportes::perfilDelPedido() : null;
