@@ -1,8 +1,26 @@
 {
-    "version": "1.31.0",
+    "version": "1.32.0",
     "fecha": "2026-12-23",
-    "huella": "5a00ee8ce435",
+    "huella": "a52a8d4d5e30",
     "historial": [
+        {
+            "version": "1.32.0",
+            "fecha": "2026-12-23",
+            "huella": "a52a8d4d5e30",
+            "resumen": "Llamadas de cada tarea, comisionistas con su fuente, inmuebles consultados, cotizados y entregados, y contactos con dos o más búsquedas en tickets/conversion/detalle (fase 16)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/tickets/conversion/detalle": {
+                        "parametros_nuevos": [
+                            "incluir_llamadas",
+                            "recurrentes"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.31.0",
             "fecha": "2026-12-23",
@@ -2502,12 +2520,14 @@
                 "id_empleado",
                 "id_ticket",
                 "incluir_calidad",
+                "incluir_llamadas",
                 "incluir_oferta",
                 "limit",
                 "medio",
                 "month",
                 "month_from",
                 "month_to",
+                "recurrentes",
                 "rol",
                 "tema",
                 "year"

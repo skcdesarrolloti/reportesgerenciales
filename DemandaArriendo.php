@@ -29,6 +29,7 @@ require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/DemandaRequisitos.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/ResultadoBusqueda.php';
+require_once __DIR__ . '/LlamadasVinculadas.php';
 require_once __DIR__ . '/OfertaCompatible.php';
 
 class DemandaArriendo
@@ -104,7 +105,16 @@ class DemandaArriendo
     $db = db();
     $alcance = self::alcance();
     $f = self::filtros($db, $alcance);
+    $conLlamadas = self::siNo(param('incluir_llamadas', '0'));
+    if ($conLlamadas && !LlamadasVinculadas::permitido((string) $f['rol'])) json(['success' => false, 'error' => true, 'message' => 'Las llamadas de cada tarea solo las consulta gerencia.'], 403);
     $universo = self::universo($db, $f, true);
+    $repetidos = LlamadasVinculadas::repetidos($universo['filas'], $universo['busquedas']);
+    // recurrentes=1: solo las tareas de contactos con dos o más búsquedas en el filtro.
+    if (self::siNo(param('recurrentes', '0'))) {
+      $suyas = [];
+      foreach ($repetidos as $b) foreach ($b as $ids) foreach ($ids as $id) $suyas[$id] = true;
+      $universo['filas'] = array_values(array_filter($universo['filas'], fn($t) => isset($suyas[(int) $t['_ID']])));
+    }
     $pagina = self::paginar($universo['filas'], $f['cursor'], $f['limit']);
     $ahora = time();
     $fuentes = self::fuentes($db, array_column($pagina['filas'], '_ID'));
@@ -129,7 +139,9 @@ class DemandaArriendo
       $filas[count($filas) - 1]['demanda']['barrios_aceptados'] = self::barriosAceptados($filas[count($filas) - 1]['demanda'], $idsBarrios);
     }
     $filas = ResultadoBusqueda::aplicar($db, $filas, $universo['busquedas'], $f['tema'], $ahora);
+    if ($conLlamadas) $filas = LlamadasVinculadas::aplicar($db, $filas);
     $resumen = self::resumen($universo['filas'], $universo['busquedas']);
+    $resumen['recurrentes'] = LlamadasVinculadas::resumen($repetidos, ...($conLlamadas ? LlamadasVinculadas::deRepetidos($db, $repetidos) : []));
     $resumen['por_asesor'] = self::conciliarPorAsesor($universo['filas'], $universo['busquedas'], self::nombres($db, array_column($universo['filas'], 'id_empleado')));
     $resumen['universos'] = self::universos($universo['filas']);
     $resumen['demanda_por_barrio'] = self::demandaPorBarrio(self::barriosDelUniverso($db, $universo['filas']), $universo['busquedas']);
@@ -147,7 +159,7 @@ class DemandaArriendo
       'diccionario' => self::diccionario($universo['filas']),
       'filas' => $filas,
       'fiable_desde' => ResultadoBusqueda::fiabilidad($db, $f['tema']),
-      'meta' => self::meta(),
+      'meta' => self::meta() + ($conLlamadas ? LlamadasVinculadas::meta() : []),
     ]);
   }
 
