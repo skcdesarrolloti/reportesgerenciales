@@ -884,7 +884,7 @@ class DemandaArriendo
       $deCita = [];
       $co = function (string $c) use ($cc) { return isset($cc[$c]) ? "a.`{$c}`" : "NULL AS `{$c}`"; };
       foreach (self::q($db, "SELECT a.id, a.id_ticket, a.fecha_inicio, a.fecha_fin, a.estado, a.id_empleado,
-          {$co('creado_en')}, {$co('fue_trasladado')}, {$co('meta_json')}, {$co('creado_por')},
+          {$co('creado_en')}, {$co('fue_trasladado')}, {$co('meta_json')}, {$co('creado_por')}, {$co('titulo')},
           CASE WHEN TRIM(COALESCE(a.observacion, '')) <> '' THEN 1 ELSE 0 END AS con_observacion
         FROM calendario_actividades a WHERE a.id_ticket IN ({$num}) ORDER BY a.id") as $r) {
         $r['es_cita'] = isset($enHistorial[(string) $r['id']]) || ReporteCitas::metaEsCita($r['meta_json'] ?? null);
@@ -986,6 +986,19 @@ class DemandaArriendo
       }
     }
     return ['tareas' => $por, 'funcionarios' => $funcionarios, 'inmuebles' => self::inmueblesCotizados($db, $por)];
+  }
+
+  /** Cronología de unas tareas de cualquier tema: [_ID => {ticket, historial, eventos, trayectos (citas que son el camino, no la visita)}]. La usa CifrasPropietario. */
+  public static function cronologiasDe(mysqli $db, array $ids): array
+  {
+    $fuentes = self::fuentes($db, $ids);
+    $ahora = time();
+    $out = [];
+    foreach ($fuentes['tareas'] as $id => $x) {
+      if ($x['ticket'] !== null) $out[$id] = ['ticket' => $x['ticket'], 'historial' => $x['historial'], 'eventos' => self::cronologia(['_ID' => $id], $x, $ahora),
+        'trayectos' => array_fill_keys(array_column(array_filter($x['citas'], fn($c) => preg_match('/\btra\w*porte/iu', (string) ($c['titulo'] ?? '')) === 1), 'id'), true)];
+    }
+    return $out;
   }
 
   private static function fuentesDe(array $fuentes, int $id): array

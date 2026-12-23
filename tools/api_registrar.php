@@ -3,6 +3,7 @@
 //
 //   php tools/api_registrar.php "qué cambió"        registra los cambios del código
 //   php tools/api_registrar.php --ver               solo muestra qué cambió, sin guardar
+//   php tools/api_registrar.php --respuesta "…"     las rutas son las mismas, pero una respuesta trae campos nuevos: versión menor
 //
 // Calcula la versión sola: mayor si se quitó una ruta, un parámetro o un método
 // (puede romper a cartera o al frontend), menor si se agregó algo, parche si no.
@@ -15,7 +16,8 @@ require_once __DIR__ . '/../ApiCatalogo.php';
 
 $args = array_slice($argv, 1);
 $soloVer = in_array('--ver', $args, true);
-$resumen = trim(implode(' ', array_filter($args, fn($a) => $a !== '--ver')));
+$respuesta = in_array('--respuesta', $args, true);
+$resumen = trim(implode(' ', array_filter($args, fn($a) => !in_array($a, ['--ver', '--respuesta'], true))));
 
 $rutas = ApiCatalogo::rutas();
 $forma = ApiCatalogo::forma($rutas);
@@ -28,7 +30,12 @@ if ($primera) $dif = ['agregadas' => [], 'quitadas' => [], 'cambiadas' => []];
 
 echo "Versión registrada: {$contrato['version']} (huella " . ($contrato['huella'] ?: '—') . ")\n";
 echo "Código actual:      huella {$huella}, " . count($rutas) . " rutas\n";
-if ($huella === ($contrato['huella'] ?? '')) {
+$igual = $huella === ($contrato['huella'] ?? '');
+if ($igual && $respuesta) {
+  // La huella solo mira rutas y parámetros: un campo nuevo en la respuesta no la cambia, pero sí es una versión.
+  [$may, $men] = array_map('intval', explode('.', (string) $contrato['version']));
+  $nueva = $may . '.' . ($men + 1) . '.0';
+} elseif ($igual) {
   echo "No hay cambios sin registrar.\n";
   exit(0);
 }

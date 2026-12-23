@@ -38,6 +38,8 @@ class OfertaCobertura
   // Ocupación del mapa del panel comercial (PropertyMapService / commercial-property-map.js).
   const MAPA_Z = 1.6449;     // 90 % de confianza
   const MAPA_ERROR = 0.20;   // margen de error
+  // Marcas de destacado de la ficha (CommercialPropertiesRepository::PORTALS del panel comercial).
+  const DESTACADOS = ['mercado_libre_destacado', 'proppit_promocionado', 'ciencuadras_ascendido', 'ciencuadras_destacado', 'finca_raiz_silver', 'finca_raiz_gold', 'finca_raiz_black'];
 
   // ======================================================================
   //  Ruta
@@ -70,11 +72,12 @@ class OfertaCobertura
     $agregado = self::agregar($filtrados, $ids, $corte);
     if ($conInmuebles) $filtrados = PromocionInmueble::completar($db, $filtrados, $desde, $corte);
     $conCodigo = self::puedeVerCodigo();
+    $lista = $conInmuebles ? array_map(fn($i) => self::publico($i, $conCodigo), $filtrados) : null;
     $resp = [
       'success' => true,
       'version' => self::VERSION,
       'generado' => DemandaArriendo::iso($ahora),
-      'corte' => ['fecha' => DemandaArriendo::iso($corte), 'extraccion' => DemandaArriendo::iso($ahora), 'ventana_desde' => DemandaArriendo::iso($desde),
+      'corte' => ['id' => $lista !== null ? CifrasPropietario::idCorte(DemandaArriendo::iso($corte), $lista) : null, 'fecha' => DemandaArriendo::iso($corte), 'generado_en' => DemandaArriendo::iso($ahora), 'zona_horaria' => self::ZONA, 'extraccion' => DemandaArriendo::iso($ahora), 'ventana_desde' => DemandaArriendo::iso($desde),
         'nota' => 'Disponibilidad al instante del corte. Días publicados y consultas: dentro de la ventana (por defecto, el mes del corte).'],
       'filters' => ['tipo_negocio' => $modos ?: null, 'tipo_inmueble' => $tipo !== '' ? $tipo : null, 'barrio' => $barrios ?: null],
       'cobertura_historica' => self::coberturaHistorica($datos['historial_desde'], $corte),
@@ -82,7 +85,7 @@ class OfertaCobertura
       'conciliacion_oferta' => $agregado['conciliacion_oferta'],
       'actualizacion' => self::resumenActualizacion($filtrados, $datos['plazos'], $ahora, $conCodigo),
       'por_barrio' => $agregado['por_barrio'],
-      'inmuebles' => $conInmuebles ? array_map(fn($i) => self::publico($i, $conCodigo), $filtrados) : null,
+      'inmuebles' => $lista,
       'meta' => self::meta(),
     ];
     json($resp);
@@ -106,7 +109,7 @@ class OfertaCobertura
     $filas = self::q($db, "SELECT _ID, TRIM(CAST(codigo AS CHAR)) AS codigo, estado, fecha_publicacion, tipo_inmueble, tipo_negocio, barrio,
         precio_arriendo, precio_venta, precio_admin, {$o('area_construida')}, {$o('area_privada')}, {$o('habitaciones')}, {$o('estrato')}, {$o('ruta')},
         {$o('fecha_actualizacion')}, {$o('cct_modified')}, {$o('cct_created')}, {$o('banos')}, {$o('parqueadero')}, {$o('parqueaderos')},
-        {$o('amoblado')}, {$o('destinacion')}
+        {$o('amoblado')}, {$o('destinacion')}, {$o('id_funcionario')}, " . implode(', ', array_map($o, self::DESTACADOS)) . "
       FROM {$inm} WHERE TRIM(COALESCE(codigo, '')) <> '' AND TRIM(COALESCE(tipo_negocio, '')) <> ''");
     $filas = self::fichaVigente($filas);
     $plazos = PlazosActualizacion::leer($db);
@@ -188,6 +191,8 @@ class OfertaCobertura
         'amoblado' => self::siNo($r['amoblado'] ?? null),
         'destinacion' => trim((string) ($r['destinacion'] ?? '')) ?: null,
         'validacion' => self::esPublico((string) $r['estado']) ? PlazosActualizacion::estado($r['tipo_negocio'], $fechas, $plazos, $ahora) : null,
+        'id_funcionario' => trim((string) ($r['id_funcionario'] ?? '')),
+        'destacados' => count(array_filter(self::DESTACADOS, fn($c) => self::siNo($r[$c] ?? null) === 'Si')),
         'repetidas' => (int) $r['fichas'],
         'dias_publicado' => $dias,
         'consultas' => $consultas[$codigo] ?? ['unicas' => 0, 'tareas' => 0, 'por_canal' => []],
@@ -503,7 +508,9 @@ class OfertaCobertura
     $dia = fn($ts) => $ts !== null ? substr(DemandaArriendo::iso((int) $ts), 0, 10) : null;
     $iso = fn($ts) => $ts !== null ? DemandaArriendo::iso((int) $ts) : null;
     return [
-      'ref' => $i['ref'], 'barrio' => $i['barrio'], 'clave_barrio' => $i['clave_barrio'], 'tipo' => $i['tipo'], 'modalidad' => $i['modalidad'],
+      'ref' => $i['ref'],
+    ] + ($conCodigo ? ['codigo_inmueble' => $i['codigo']] : []) + [
+      'barrio' => $i['barrio'], 'clave_barrio' => $i['clave_barrio'], 'tipo' => $i['tipo'], 'modalidad' => $i['modalidad'],
       'situacion_al_corte' => $i['situacion'], 'estado_actual' => $i['estado_actual'],
       'intervalos' => array_map(fn($x) => ['inicio' => $iso($x['inicio']), 'fin' => $iso($x['fin']), 'origen_inicio' => $x['origen_inicio'],
         'origen_fin' => $x['origen_fin'], 'motivo_fin' => $x['motivo_fin'], 'vigente' => $x['vigente'], 'fin_desconocido' => $x['fin_desconocido']], $i['intervalos']),
@@ -514,7 +521,7 @@ class OfertaCobertura
       'ficha_actualizada' => $iso($i['ficha_actualizada'] ?? null),
       'fecha_validacion' => $iso($v['validado'] ?? null), 'origen_validacion' => $v['origen'] ?? null,
       'banos' => $i['banos'] ?? null, 'parqueaderos' => $i['parqueaderos'] ?? null, 'amoblado' => $i['amoblado'] ?? null, 'destinacion' => $i['destinacion'] ?? null,
-      'promocion' => ($conCodigo ? ['codigo' => $i['codigo']] : []) + [
+      'promocion' => ($conCodigo ? ['codigo' => $i['codigo']] + (array_key_exists('consultor', $i) ? ['consultor_asignado' => $i['consultor']] : []) : []) + [
         'vence_revision' => $dia($v['vence'] ?? null), 'estado' => $v['estado'] ?? 'no_publico', 'dias_desde_validacion' => $v['dias'] ?? null,
         'cotizable' => $v !== null && $v['estado'] !== 'vencido',
         'motivo_bloqueo' => $v === null ? 'no_publico' : ($v['estado'] === 'vencido' ? 'actualizacion_vencida' : null),
@@ -554,8 +561,9 @@ class OfertaCobertura
         . 'que cambia con cualquier edición. Cuenta cualquier motivo de actualización del panel, también las fotos. '
         . 'promocion.vence_revision: día en que el panel lo da por vencido. estado: al_dia, alerta, vencido o no_publico. Un vencido sigue publicado, pero el panel no deja cotizarlo '
         . '(cotizable = false, motivo_bloqueo = actualizacion_vencida). Todo al momento de la extracción, no al corte.',
-      'promocion_ciclo' => 'promocion.desde y hasta: el ciclo de publicación dentro de la ventana pedida. leads: contactos distintos que preguntaron por el inmueble. cotizaciones: en las que se incluyó. '
-        . 'visitas: tarea y día, del historial del inmueble. estudios y ofertas: los de ese inmueble, con sus fechas. retoques: del aviso en fachada. null: no se puede comprobar (no es cero). '
+      'promocion_ciclo' => 'promocion.desde y hasta: el ciclo de publicación dentro de la ventana pedida. leads: personas distintas que preguntaron por el inmueble (tareas y registros de llamada). '
+        . 'toques: conversaciones en que el interesado respondió (tarea, canal y día). cotizaciones: propuestas que le salieron al cliente, una por tarea. visitas: hechas. '
+        . 'llamadas: registros, no personas. Un número es completo; si algo quedó en duda es null y calidad dice por qué y cuánto se vio. Ver docs/informe-propietario.md. estudios y ofertas: los de ese inmueble, con sus fechas. retoques: del aviso en fachada. null: no se puede comprobar (no es cero). '
         . 'aviso_al_propietario: último aviso para confirmar los datos; sin nombres, teléfonos ni lo que escribió.',
       'caracteristicas' => 'banos, parqueaderos, amoblado (Si o No) y destinacion salen de la ficha de hoy; null = sin dato. parqueaderos es 0 solo si la ficha dice que no tiene.',
       'pendiente' => [

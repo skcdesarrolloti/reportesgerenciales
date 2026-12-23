@@ -1,8 +1,19 @@
 {
-    "version": "1.24.0",
+    "version": "1.25.0",
     "fecha": "2026-12-23",
     "huella": "2b3f1692ed7b",
     "historial": [
+        {
+            "version": "1.25.0",
+            "fecha": "2026-12-23",
+            "huella": "2b3f1692ed7b",
+            "resumen": "reportes/oferta/cobertura: cifras del informe al propietario por inmueble (interesados, contactos, cotizaciones, visitas, llamadas, casos) con su calidad, consultor/a, ciclo e id del corte",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.24.0",
             "fecha": "2026-12-23",

@@ -37,9 +37,7 @@ También en `inmuebles[].promocion`. `null` es «no se puede comprobar»; nunca 
 | Campo | Qué cuenta | Cuándo es `null` |
 | --- | --- | --- |
 | `desde`, `hasta` | Del inicio del ciclo o de la ventana (`desde` de la consulta), el mayor, al corte o al cierre del ciclo | Nunca |
-| `leads` | Contactos distintos que preguntaron por el inmueble (tarea de Arriendo o Venta con ese anuncio) | Si no hay ninguno: hay tareas sin inmueble |
-| `cotizaciones` | Cotizaciones que lo incluyeron, menos las que se sabe que no salieron | Nunca |
-| `visitas` | Tarea y día, del historial del inmueble. Sin trayectos ni visitas de captación | Si no hay ninguna: no todas se registran |
+| `leads`, `toques`, `cotizaciones`, `visitas`, `llamadas`, `casos` | Las cifras del informe al propietario, desde la 1.25.0 | Lo dice `calidad`: ver [informe-propietario.md](informe-propietario.md) |
 | `estudios`, `estudios_fechas[]` | Estudios con ese inmueble | Si hubo un estudio sin inmueble en una tarea que lo consultó o lo cotizó |
 | `ofertas`, `ofertas_fechas[]` | Ofertas de compra | Si no hay ninguna: el registro está en prueba |
 | `retoques` | Retoques del aviso en fachada | Nunca |
@@ -47,8 +45,6 @@ También en `inmuebles[].promocion`. `null` es «no se puede comprobar»; nunca 
 | `cierres_venta` | Ventas registradas | Si ya no está público y no hay venta registrada |
 
 Con `estudios_fechas` y `ofertas_fechas` se puede aplicar cualquier umbral de días.
-
-Sigue en `null`: `toques` (las gestiones son de la tarea, no del inmueble).
 
 `portales` (1.24.0): nombres de los portales donde la lectura diaria del panel de portales vio el inmueble durante el ciclo, una vez cada uno. `null` = en ninguno se pudo comprobar, porque Finca Raíz no siempre entrega todo su listado. `portales_detalle` trae `alta`, `visto_desde` y `baja`; `alta` en `null` = ya estaba en la primera lectura (21-dic-2026) y no se sabe cuándo se publicó. Antes de esa fecha no hay evidencia.
 

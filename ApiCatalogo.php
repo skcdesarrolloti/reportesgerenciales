@@ -51,6 +51,10 @@ class ApiCatalogo
       'compensacion/informe-anual', 'compensacion/variables', 'reportes/precaptaciones/conversion',
       // Calidad del servicio (ServiceQuality, AdvisorDevelopment): cierres y postergaciones con su encuesta.
       'reportes/tickets/calidad',
+      // Oportunidades de propietarios (OwnerPublicationAudit) y Mercado y publicidad: las seis consultas de portales.
+      'reportes/mercadeo/oportunidades', 'reportes/captaciones/eventos', 'reportes/portales/conciliacion', 'reportes/portales/anuncios',
+      'reportes/portales/lectura', 'reportes/portales/resultados', 'reportes/portales/origen', 'reportes/portales/cupos',
+      'funcionarios/globales', 'historial',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [
@@ -69,7 +73,7 @@ class ApiCatalogo
   const CONSUMIDORES_PREVISTOS = [
     // Propuesta «Oportunidades de Mercadeo y resultados comerciales» (fase 1.1, solo lectura): cuando Gestión Financiera la
     // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
-    'cartera' => ['reportes/mercadeo/oportunidades', 'reportes/mercadeo/medios', 'reportes/captaciones/eventos'],
+    'cartera' => ['reportes/mercadeo/medios'],
     'panel comercial' => [
       'reportes/tickets/conversion', 'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
       'ejecucion/mensual', 'reportes/colocaciones/indicadores',

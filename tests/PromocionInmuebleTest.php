@@ -17,7 +17,7 @@ $P = 'PromocionInmueble';
 $desde = $ts('2026-10-01 00:00:00');
 $corte = $ts('2026-12-22 23:59:59');
 $inter = fn($ini, $fin, $vigente = false, $motivo = null) => ['inicio' => $ini ? $ts($ini) : null, 'fin' => $fin ? $ts($fin) : null, 'motivo_fin' => $motivo, 'vigente' => $vigente, 'fin_desconocido' => false];
-$base = ['publico_hoy' => true, 'situacion' => 'disponible', 'contratos' => [], 'intervalos' => [$inter('2026-11-10 15:00:00', null, true)]];
+$base = ['modalidad' => 'arriendo', 'publico_hoy' => true, 'situacion' => 'disponible', 'contratos' => [], 'intervalos' => [$inter('2026-11-10 15:00:00', null, true)]];
 
 // --- Ventana: el mayor entre el inicio del ciclo y el de la ventana
 $dias = fn($v) => [date('Y-m-d', $v[0]), date('Y-m-d', $v[1])];
@@ -29,18 +29,18 @@ ok($dias($P::ventana($arrendado, $desde, $corte)) === ['2026-10-20', '2026-11-05
 
 // --- Qué pasó en el ciclo
 $e = [
-  'consultas' => [['ts' => $ts('2026-11-12 09:00'), 'contacto' => 'a', 'tarea' => 1], ['ts' => $ts('2026-11-15 09:00'), 'contacto' => 'a', 'tarea' => 2], ['ts' => $ts('2026-11-16 09:00'), 'contacto' => null, 'tarea' => 3], ['ts' => $ts('2026-10-05 09:00'), 'contacto' => 'z', 'tarea' => 4]],
-  'cotizaciones' => [['ts' => $ts('2026-11-12 10:00')], ['ts' => $ts('2026-11-20 10:00')]],
-  'visitas' => [['ts' => $ts('2026-11-13 10:00'), 'tarea' => '1'], ['ts' => $ts('2026-11-13 11:00'), 'tarea' => '1'], ['ts' => $ts('2026-11-14 11:00'), 'tarea' => '1']],
+  'cifras' => ['interesados' => [['ts' => $ts('2026-11-12 09:00'), 'claves' => ['tel:1'], 'tarea' => 1], ['ts' => $ts('2026-11-15 09:00'), 'claves' => ['tel:1'], 'tarea' => 2], ['ts' => $ts('2026-10-05 09:00'), 'claves' => ['tel:9'], 'tarea' => 4]],
+    'cotizaciones' => [['ts' => $ts('2026-11-12 10:00'), 'tarea' => 1, 'salio' => true], ['ts' => $ts('2026-11-20 10:00'), 'tarea' => 2, 'salio' => true]]],
   'estudios' => [['ts' => $ts('2026-12-01 10:00'), 'id' => 7]], 'retoques' => [['ts' => $ts('2026-12-02 10:00')]],
 ];
 $r = $P::resumenCiclo($base, $e, $desde, $corte);
-ok($r['leads'] === 2, 'un contacto con dos tareas es un interesado; lo de antes del ciclo no cuenta');
-ok($r['cotizaciones'] === 2 && $r['visitas'] === 2 && $r['retoques'] === 1, 'cotizaciones, visitas por día y retoques');
+ok($r['leads'] === 1, 'un contacto con dos tareas es un interesado; lo de antes del ciclo no cuenta');
+ok($r['cotizaciones'] === 2 && $r['visitas'] === 0 && $r['retoques'] === 1, 'cotizaciones, visitas y retoques');
+ok($r['inicio_ciclo'] === '2026-11-10' && $r['ciclo_id'] === null && $r['contratos'] === 0 && $P::resumenCiclo(['ciclo_id' => 'i_x-2', 'destacados' => 1] + $base, [], $desde, $corte)['ciclo_id'] === 'i_x-2', 'el ciclo, los contratos y los destacados de hoy');
 ok($r['estudios'] === 1 && $r['estudios_fechas'] === ['2026-12-01'], 'estudios con su fecha');
 ok($r['ofertas'] === null && $r['ofertas_fechas'] === [] && $r['portales'] === null && $r['toques'] === null, 'lo que no se puede comprobar es null');
 $vacio = $P::resumenCiclo($base, [], $desde, $corte);
-ok($vacio['leads'] === null && $vacio['visitas'] === null && $vacio['cotizaciones'] === 0 && $vacio['estudios'] === 0 && $vacio['cierres_venta'] === 0, 'cero solo donde el registro está completo');
+ok($vacio['leads'] === 0 && $vacio['visitas'] === 0 && $vacio['toques'] === 0 && $vacio['cotizaciones'] === 0 && $vacio['estudios'] === 0 && $vacio['cierres_venta'] === 0, 'cero solo donde el registro está completo');
 ok($P::resumenCiclo($base, ['estudios_sin_inmueble' => [['ts' => $ts('2026-12-01 10:00')]]], $desde, $corte)['estudios'] === null, 'un estudio sin inmueble de una tarea que lo cotizó: no se asigna ni se niega');
 $con = $P::resumenCiclo(['contratos' => [['fecha' => $ts('2026-11-04'), 'entrega' => null, 'estado' => 'Activo'], ['fecha' => $ts('2026-11-01'), 'entrega' => null, 'estado' => 'Desistido']]] + $arrendado, [], $desde, $corte);
 ok($con['cierres_arriendo'] === 1 && $con['cierres_venta'] === null, 'contrato del ciclo; los desistidos no cuentan');

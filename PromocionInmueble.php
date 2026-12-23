@@ -9,6 +9,7 @@
 // docs/promocion-propietarios.md
 
 require_once __DIR__ . '/OfertaCobertura.php';
+require_once __DIR__ . '/CifrasPropietario.php';
 
 class PromocionInmueble
 {
@@ -46,15 +47,14 @@ class PromocionInmueble
 
   /**
    * Lo que pasó con el inmueble en su ventana. $e: sus eventos, cada uno con ts:
-   *   consultas [{ts, contacto, tarea}], cotizaciones [{ts}], visitas [{ts, tarea}], estudios [{ts, id}],
+   *   cifras (los hechos de CifrasPropietario::cargar), estudios [{ts, id}],
    *   estudios_sin_inmueble [{ts}] (de tareas que lo consultaron o cotizaron), ofertas [{ts, id}], retoques [{ts}], ventas [{ts}],
    *   portales [{portal, desde, hasta, primera}] (no llevan ts: son intervalos).
    */
-  public static function resumenCiclo(array $i, array $e, int $desde, int $corte): array
+  public static function resumenCiclo(array $i, array $e, int $desde, int $corte, array $fiable = []): array
   {
     [$a, $b] = self::ventana($i, $desde, $corte);
     $en = fn(string $k) => array_values(array_filter($e[$k] ?? [], fn($x) => $x['ts'] !== null && $x['ts'] >= $a && $x['ts'] <= $b));
-    $distintos = fn(array $lista, callable $clave) => count(array_unique(array_map($clave, $lista)));
     $fechas = function (array $lista) { $d = array_map(fn($x) => date('Y-m-d', $x['ts']), $lista); sort($d); return $d; };
     // Sin registro completo, un cero no se puede asegurar.
     $osea = fn(int $n) => $n > 0 ? $n : null;
@@ -66,16 +66,16 @@ class PromocionInmueble
       return $ts !== null && $ts >= $a && $ts <= $b;
     });
     $ventas = count($en('ventas'));
+    $cifras = CifrasPropietario::cifras($e['cifras'] ?? [], $a, $b, $fiable);
+    $vigente = array_values(array_filter($i['intervalos'], fn($x) => $x['vigente']))[0] ?? ($i['intervalos'] ? $i['intervalos'][count($i['intervalos']) - 1] : null);
     $portales = self::portalesDelCiclo($e['portales'] ?? [], $a, $b);
     return [
+      'ciclo_id' => $i['ciclo_id'] ?? null, 'inicio_ciclo' => ($vigente['inicio'] ?? null) !== null ? date('Y-m-d', $vigente['inicio']) : null,
       'desde' => date('Y-m-d', $a), 'hasta' => date('Y-m-d', $b),
       // Los vistos en la lectura diaria. null = ninguno comprobado: Finca Raíz no siempre entrega todo su listado.
       'portales' => $portales ? array_values(array_unique(array_column($portales, 'portal'))) : null,
       'portales_detalle' => $portales,
-      'leads' => $osea($distintos($en('consultas'), fn($x) => $x['contacto'] ?? 'tarea:' . $x['tarea'])),
-      'toques' => null,
-      'cotizaciones' => count($en('cotizaciones')),
-      'visitas' => $osea($distintos($en('visitas'), fn($x) => $x['tarea'] . '|' . date('Y-m-d', $x['ts']))),
+    ] + $cifras + [
       'estudios' => count($estudios) > 0 || !$en('estudios_sin_inmueble') ? count($estudios) : null,
       'estudios_fechas' => $fechas($estudios),
       'ofertas' => $osea(count($ofertas)),
@@ -83,6 +83,9 @@ class PromocionInmueble
       'retoques' => count($en('retoques')),
       'cierres_arriendo' => count($contratos),
       'cierres_venta' => $ventas > 0 || $i['publico_hoy'] ? $ventas : null,
+      'contratos' => count($contratos) + $ventas > 0 || $i['publico_hoy'] || $i['modalidad'] === 'arriendo' ? count($contratos) + $ventas : null,
+      // Los activos hoy según la ficha, no los que tuvo en el ciclo.
+      'destacados' => $i['destacados'] ?? null,
     ];
   }
 
@@ -111,9 +114,8 @@ class PromocionInmueble
     $deTarea = [];
     $ts = fn($r) => DemandaArriendo::ts($r['fecha'] ?? null) ?? DemandaArriendo::ts($r['cct_created'] ?? null);
     $rango = fn(string $alias = '') => "{$alias}cct_created BETWEEN '" . date('Y-m-d H:i:s', $desde - 2 * 86400) . "' AND '" . date('Y-m-d H:i:s', $hasta + 2 * 86400) . "'";
-    foreach (self::q($db, "SELECT _ID, TRIM(CAST(id_inmueble AS CHAR)) AS codigo, fecha, cct_created, celular_solicitante, celular_wsp, id_cliente, correo_solicitante
+    foreach (self::q($db, "SELECT _ID, TRIM(CAST(id_inmueble AS CHAR)) AS codigo
       FROM {$p}jet_cct_tickets WHERE UPPER(TRIM(COALESCE(tema_ayuda, ''))) IN ('ARRIENDO', 'VENTA') AND TRIM(COALESCE(id_inmueble, '')) NOT IN ('', '0') AND " . $rango()) as $r) {
-      $out[$r['codigo']]['consultas'][] = ['ts' => $ts($r), 'contacto' => DemandaArriendo::claveContacto($r), 'tarea' => (int) $r['_ID']];
       $deTarea[(int) $r['_ID']][$r['codigo']] = true;
     }
     if (self::existe($db, "{$p}jet_cct_cotizacion_inmuebles")) {
@@ -122,16 +124,9 @@ class PromocionInmueble
       foreach (self::q($db, "SELECT _ID, id_ticket, fecha, cct_created, inmuebles{$envio} FROM {$p}jet_cct_cotizacion_inmuebles WHERE " . $rango()) as $r) {
         if (DemandaArriendo::envioCotizacion($r)['envio_confirmado'] === false) continue;
         foreach (DemandaArriendo::inmueblesCotizacion($r['inmuebles']) as $codigo) {
-          $out[$codigo]['cotizaciones'][] = ['ts' => $ts($r)];
           $deTarea[(int) $r['id_ticket']][$codigo] = true;
         }
       }
-    }
-    foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, id_ticket, fecha, cct_created, LEFT(COALESCE(observacion, ''), 120) AS obs
-      FROM {$p}jet_cct_historial_del_inmueble WHERE tipo_reporte = 'Visita' AND " . $rango()) as $r) {
-      // También anotan como visita el trayecto y la visita de captación.
-      if (preg_match('/transporte|captaci[oó]n/iu', $r['obs'])) continue;
-      $out[$r['codigo']]['visitas'][] = ['ts' => $ts($r), 'tarea' => trim((string) $r['id_ticket'])];
     }
     if (self::existe($db, "{$p}jet_cct_estudios_aseguradoras")) {
       foreach (self::q($db, "SELECT _ID, TRIM(CAST(COALESCE(id_inmueble, '') AS CHAR)) AS codigo, id_ticket, fecha, cct_created FROM {$p}jet_cct_estudios_aseguradoras WHERE " . $rango()) as $r) {
@@ -167,10 +162,18 @@ class PromocionInmueble
   public static function completar(mysqli $db, array $inmuebles, int $desde, int $corte): array
   {
     $eventos = self::eventos($db, $desde, $corte);
+    $cifras = CifrasPropietario::cargar($db, $desde, $corte);
+    foreach ($cifras['inmuebles'] as $codigo => $x) $eventos[$codigo]['cifras'] = $x;
+    $ciclos = CifrasPropietario::ciclos($db, $corte);
+    $consultores = CifrasPropietario::consultores($db);
     $avisos = [];
     foreach (self::avisos($db) as $a) $avisos[$a['codigo']] = $a;
     foreach ($inmuebles as &$i) {
-      $i['ciclo'] = self::resumenCiclo($i, $eventos[$i['codigo']] ?? [], $desde, $corte);
+      $i['ciclo_id'] = $ciclos[$i['codigo']] ?? null;
+      // Quien lo tiene hoy, no quien hizo cada gestión. null = la ficha no tiene consultor/a.
+      $emp = $i['id_funcionario'] ?? '';
+      $i['consultor'] = in_array($emp, ['', '0'], true) ? null : ($consultores[$emp] ?? ['id' => $emp, 'nombre' => null, 'vigente' => false]);
+      $i['ciclo'] = self::resumenCiclo($i, $eventos[$i['codigo']] ?? [], $desde, $corte, $cifras['fiable']);
       $i['aviso'] = isset($avisos[$i['codigo']]) ? self::avisoPublico($avisos[$i['codigo']]) : null;
     }
     unset($i);
