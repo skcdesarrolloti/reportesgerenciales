@@ -13,8 +13,10 @@
 // Resultado: el inmueble ligado a la tarea (VinculoTareaInmueble, como reportes/captaciones/eventos) y sus eventos con la
 // misma ref, id_ciclo e id_captacion. Una tarea con varios inmuebles da una oportunidad por inmueble.
 //
-// Lo que el panel no guarda sale null y se dice en meta.pendiente: campaña, solicitud y área de Mercadeo,
-// próxima acción escrita, fusiones (id canónico) y la historia de la calificación. Nunca se deduce.
+// La meta de captación cuenta solo las nuevas: las recaptaciones van aparte (resultado.tipo_captacion). Lo que no cuadra
+// entre la tarea y el inmueble no se corrige aquí: sale en conciliacion para que el equipo lo revise en el panel.
+// Lo que el panel no guarda sale null y se dice en meta.pendiente: campaña, solicitud y área de Mercadeo y la historia de
+// la calificación. Nunca se deduce.
 
 require_once __DIR__ . '/CaptacionesEventos.php';
 require_once __DIR__ . '/MotivosCatalogo.php';
@@ -32,6 +34,8 @@ class MercadeoOportunidades
   /** Un mes es de cobertura fiable para un campo si al menos este % de sus oportunidades lo tiene (y los siguientes también). */
   const FIABLE = 90;
   const DIA = 86400;
+  /** Días antes de crear la tarea en que pudo registrarse el inmueble (código adelantado) y seguir siendo su captación. */
+  const ANTICIPO = 60;
 
   // ======================================================================
   //  Reglas (sin base de datos; tests/MercadeoOportunidadesTest.php)
@@ -125,6 +129,13 @@ class MercadeoOportunidades
         if ($e['tipo'] === 'captada' && $e['ts'] !== null && ($creada === null || $e['ts'] >= $creada - self::DIA)) { $cap = $e; break; }
       }
     }
+    // El inmueble se registró poco antes de crear la tarea (código adelantado) y se publicó después: es la misma captación.
+    if ($cap === null && $creada !== null) {
+      $despues = array_filter($eventos, fn($e) => in_array($e['tipo'], ['publicada', 'reactivada'], true) && $e['ts'] !== null && $e['ts'] >= $creada - self::DIA);
+      foreach (array_reverse($eventos) as $e) {
+        if ($despues && $e['tipo'] === 'captada' && $e['ts'] !== null && $e['ts'] < $creada && $e['ts'] >= $creada - self::ANTICIPO * self::DIA) { $cap = $e; break; }
+      }
+    }
     $pub = $col = null;
     if ($cap !== null) {
       foreach ($eventos as $e) {
@@ -135,7 +146,7 @@ class MercadeoOportunidades
     }
     $act = 0;
     foreach ($eventos as $e) $act = max($act, (int) ($e['actualizado'] ?? 0));
-    return ['ref' => $inmueble['ref'], 'modalidad' => $inmueble['modalidad'] ?? null, 'id_captacion' => $cap['id_captacion'] ?? null, 'id_ciclo' => $cap['id_ciclo'] ?? null,
+    return ['ref' => $inmueble['ref'], 'modalidad' => $inmueble['modalidad'] ?? null, 'tipo_captacion' => self::tipoCaptacion($cap, $inmueble), 'id_captacion' => $cap['id_captacion'] ?? null, 'id_ciclo' => $cap['id_ciclo'] ?? null,
       'captada' => $cap['ts'] ?? null, 'publicada' => $pub['ts'] ?? null, 'id_publicacion' => $pub['id_publicacion'] ?? null,
       'colocada' => $col['ts'] ?? null, 'id_colocacion' => $col['id_evento'] ?? null, 'operacion' => $col['operacion'] ?? null, 'actualizado' => $act ?: null,
       'actual' => $inmueble['actual'] ?? null];
@@ -182,11 +193,8 @@ class MercadeoOportunidades
     $motivo = trim((string) ($t['motivo_cierre'] ?? ''));
     $perdida = in_array($estado, ['perdida', 'descartada'], true);
     $ultima = max(DemandaArriendo::ts($t['fecha_actualizacion'] ?? null) ?? 0, DemandaArriendo::ts($t['cct_modified'] ?? null) ?? 0) ?: null;
-    $proxima = null;
-    foreach (['fecha_retomar' => 'retomar', 'fecha_cita' => 'cita', 'fecha_recordatorio' => 'recordatorio'] as $c => $tipoP) {
-      $f = DemandaArriendo::ts($t[$c] ?? null);
-      if ($f !== null && in_array($estado, ['en_gestion', 'pausada'], true)) { $proxima = ['tipo' => $tipoP, 'fecha' => $iso($f), 'vencida' => $f < time()]; break; }
-    }
+    $lograda = in_array($estado, ['captada', 'publicada'], true);
+    $tipoCap = $lograda ? ($r['tipo_captacion'] ?? null) : null;
     $o = [
       'id_oportunidad' => null, 'version' => null,
       'id_propietario' => self::propietario($t, $secreto),
@@ -211,10 +219,13 @@ class MercadeoOportunidades
         'creada_en' => $iso($creada), 'calificada_en' => null, 'estado' => $estado, 'estado_comercial' => $estadoCom ?: null,
         'motivo_perdida' => $perdida && $motivo !== '' ? ['texto' => $motivo, 'codigo' => MotivosCatalogo::codigoMotivo($motivo), 'categoria' => MotivosCatalogo::categoria($estadoCom === 'Desistido' ? 'desistimiento' : 'cierre', $motivo, $elegidas)] : null,
         'cerrada_en' => $perdida ? $iso(DemandaArriendo::ts($t['fecha_cierre'] ?? null) ?? $ultima) : null,
-        'ultima_gestion' => $iso($ultima), 'proxima_accion' => $proxima,
+        'ultima_gestion' => $iso($ultima), 'proxima_accion' => self::proximaAccion($t, $estado, time()),
+        'traslado_por_aceptar_desde' => $iso($t['_traslado'] ?? null), 'alertas' => $t['_alertas'] ?? [],
       ],
       'calificacion' => null,
       'resultado' => [
+        // La meta cuenta solo las nuevas. null = no hay inmueble con qué comprobarlo.
+        'tipo_captacion' => $tipoCap, 'cuenta_para_la_meta' => $lograda && $tipoCap !== null ? $tipoCap === 'nueva' : null,
         'ref' => $r['ref'] ?? null, 'id_captacion' => $captada !== null ? $r['id_captacion'] : null, 'id_ciclo' => $captada !== null ? $r['id_ciclo'] : null,
         'fecha_captacion' => $iso($captada), 'fecha_publicacion' => $iso($publicada), 'id_publicacion' => $publicada !== null ? $r['id_publicacion'] : null,
         'fecha_colocacion' => $iso($colocada), 'id_colocacion' => $colocada !== null ? $r['id_colocacion'] : null, 'operacion_colocacion' => $colocada !== null ? $r['operacion'] : null,
@@ -222,8 +233,10 @@ class MercadeoOportunidades
         'dias_a_publicacion' => $publicada !== null && $captada !== null ? round(max(0, $publicada - $captada) / self::DIA, 1) : null,
         'captada_sin_ficha' => $estado === 'captada' && $captada === null,
       ],
+      'conciliacion' => self::conciliacion($t, $r, $estado, $captada),
       'control' => [
-        'updated_at' => $iso(max($ultima ?? 0, $r['actualizado'] ?? 0) ?: null), 'anulada_en' => null, 'id_canonico' => null,
+        'updated_at' => $iso(max($ultima ?? 0, $r['actualizado'] ?? 0) ?: null), 'anulada_en' => null,
+        'id_canonico' => $estado === 'descartada' && !empty($t['_tarea_relacionada']) ? 'OP-T' . (int) $t['_tarea_relacionada'] : null,
         'origen_evidencia' => 'jet_cct_tickets' . ($r ? ' + historia del inmueble (reportes/captaciones/eventos)' : ''),
       ],
       '_ts' => ['creada_en' => $creada, 'captada' => $captada, 'publicada' => $publicada, 'updated_at' => max($ultima ?? 0, $r['actualizado'] ?? 0) ?: null],
@@ -262,7 +275,8 @@ class MercadeoOportunidades
   public static function resumen(array $ops, int $corte, string $base): array
   {
     $vacio = fn() => ['oportunidades' => 0, 'calificadas' => 0, 'incompletas' => 0, 'desconocidas' => 0, 'descartadas' => 0, 'propietarios_distintos' => 0, 'sin_propietario' => 0,
-      'en_gestion' => 0, 'pausadas' => 0, 'perdidas' => 0, 'captadas' => 0, 'publicadas' => 0, 'captadas_sin_publicar' => 0,
+      'en_gestion' => 0, 'pausadas' => 0, 'perdidas' => 0, 'captadas' => 0, 'captadas_nuevas' => 0, 'recaptaciones' => 0, 'captadas_sin_comprobar' => 0,
+      'publicadas' => 0, 'captadas_sin_publicar' => 0, 'por_conciliar' => 0, 'sin_proxima_accion' => 0,
       'conversion_30' => ['captadas' => 0, 'observables' => 0], 'conversion_60' => ['captadas' => 0, 'observables' => 0],
       'dias_a_publicacion' => ['suma' => 0.0, 'n' => 0], '_prop' => []];
     $cohorte = [];
@@ -286,7 +300,12 @@ class MercadeoOportunidades
         if ($e === 'en_gestion') $g['en_gestion']++;
         if ($e === 'pausada') $g['pausadas']++;
         if ($e === 'perdida') $g['perdidas']++;
-        if ($e === 'captada' || $e === 'publicada') $g['captadas']++;
+        if ($e === 'captada' || $e === 'publicada') {
+          $g['captadas']++;
+          $g[['nueva' => 'captadas_nuevas', 'recaptacion' => 'recaptaciones'][$o['resultado']['tipo_captacion'] ?? ''] ?? 'captadas_sin_comprobar']++;
+        }
+        if (!empty($o['conciliacion']['pendiente'])) $g['por_conciliar']++;
+        if (in_array($e, ['en_gestion', 'pausada'], true) && $o['gestion']['proxima_accion'] === null) $g['sin_proxima_accion']++;
         if ($e === 'publicada') $g['publicadas']++;
         if ($e === 'captada') $g['captadas_sin_publicar']++;
         $c0 = $o['_ts']['calificada_en'];
@@ -304,6 +323,10 @@ class MercadeoOportunidades
         $m = self::mes($o['_ts'][$k]);
         if ($m === null) continue;
         $ejec[$m][$canal][$col] = ($ejec[$m][$canal][$col] ?? 0) + 1;
+        if ($k === 'captada') {
+          $tc = ['nueva' => 'nuevas', 'recaptacion' => 'recaptaciones'][$o['resultado']['tipo_captacion'] ?? ''] ?? null;
+          if ($tc !== null) $ejec[$m][$canal][$tc] = ($ejec[$m][$canal][$tc] ?? 0) + 1;
+        }
       }
     }
     $cerrar = function (array $g) {
@@ -323,7 +346,7 @@ class MercadeoOportunidades
     $filasE = [];
     foreach ($ejec as $m => $canales) {
       ksort($canales);
-      foreach ($canales as $c => $g) $filasE[] = ['mes' => $m, 'canal' => $c, 'captaciones' => $g['captaciones'] ?? 0, 'publicaciones' => $g['publicaciones'] ?? 0];
+      foreach ($canales as $c => $g) $filasE[] = ['mes' => $m, 'canal' => $c, 'captaciones' => $g['captaciones'] ?? 0, 'nuevas' => $g['nuevas'] ?? 0, 'recaptaciones' => $g['recaptaciones'] ?? 0, 'publicaciones' => $g['publicaciones'] ?? 0];
     }
     return ['fecha_base' => $base, 'cohorte' => $filas, 'total' => $cerrar($total), 'ejecucion' => $filasE];
   }
@@ -344,6 +367,9 @@ class MercadeoOportunidades
       'motivo_perdida' => fn($o) => $o['gestion']['estado'] !== 'perdida' ? null : $o['gestion']['motivo_perdida'] !== null,
       'ref_de_captadas' => fn($o) => !in_array($o['gestion']['estado'], ['captada', 'publicada'], true) ? null : $o['ref'] !== null,
       'id_precaptacion' => fn($o) => $o['id_precaptacion'] !== null,
+      'proxima_accion' => fn($o) => !in_array($o['gestion']['estado'], ['en_gestion', 'pausada'], true) ? null : $o['gestion']['proxima_accion'] !== null,
+      'tipo_captacion' => fn($o) => !in_array($o['gestion']['estado'], ['captada', 'publicada'], true) ? null : $o['resultado']['tipo_captacion'] !== null,
+      'id_canonico' => fn($o) => $o['gestion']['estado'] !== 'descartada' ? null : $o['control']['id_canonico'] !== null,
       'area_generadora' => fn($o) => false, 'id_campana' => fn($o) => false, 'medio_contacto' => fn($o) => false,
     ];
     $por = [];
@@ -394,6 +420,63 @@ class MercadeoOportunidades
       'desde' => self::mes($x['desde']), 'hasta' => self::mes($x['hasta'])], $c));
   }
 
+  /**
+   * nueva, recaptacion o null si no se sabe. La dice el hecho de captación de la tarea; sin él, la ficha ligada. Una tarea
+   * cerrada como Captado o Recaptado sin inmueble queda sin clasificar: no hay con qué comprobarlo.
+   */
+  public static function tipoCaptacion(?array $cap, ?array $inmueble): ?string
+  {
+    if ($cap !== null && $cap['condicion'] !== null) return $cap['condicion'] === 'recaptado' ? 'recaptacion' : 'nueva';
+    foreach ($inmueble['hechos'] ?? [] as $h) {
+      if ($h['tipo'] === 'captada' && array_key_exists('recaptacion', $h)) return !empty($h['recaptacion']) ? 'recaptacion' : 'nueva';
+    }
+    return null;
+  }
+
+  /**
+   * Qué no cuadra entre la tarea y el inmueble, para que el equipo lo revise. ref_sugerida es el inmueble que el panel le
+   * mencionó al propietario al publicar: es una pista, no un vínculo.
+   */
+  public static function conciliacion(array $t, ?array $r, string $estado, ?int $captada): array
+  {
+    $com = trim((string) ($t['estado_comercial'] ?? ''));
+    $gen = trim((string) ($t['estado'] ?? ''));
+    $dicha = in_array($com, ['Captado', 'Recaptado'], true);
+    $pista = $r === null ? ($t['_ref_mensaje'] ?? null) : null;
+    $m = [];
+    if ($dicha && $r === null) $m[] = 'captada_sin_inmueble';
+    if ($dicha && $r !== null && $captada === null) $m[] = 'fecha_de_captacion_no_coincide';
+    if (!$dicha && $estado !== 'descartada' && ($captada !== null || $pista !== null)) $m[] = 'publicada_y_la_tarea_dice_otra_cosa';
+    if ($gen !== '' && !$m && ($gen === 'Cerrado') !== (in_array($com, MotivosCatalogo::CERRADOS, true) || in_array($com, ['Captado', 'Recaptado', 'Duplicado', 'Trasladado', 'Entregado', 'Vendido'], true))) $m[] = 'estados_que_no_coinciden';
+    if ($estado === 'descartada' && empty($t['_tarea_relacionada'])) $m[] = 'repetida_sin_la_otra_tarea';
+    return ['pendiente' => (bool) $m, 'motivos' => $m, 'ref_sugerida' => $pista];
+  }
+
+  /**
+   * Lo que sigue en una oportunidad abierta: la fecha para retomarla con lo que se va a hacer, la próxima cita del
+   * calendario o el recordatorio. null = nadie ha dejado un próximo paso.
+   */
+  public static function proximaAccion(array $t, string $estado, int $ahora): ?array
+  {
+    if (!in_array($estado, ['en_gestion', 'pausada'], true)) return null;
+    $fila = fn(string $tipo, int $f, ?string $texto = null) => ['tipo' => $tipo, 'fecha' => DemandaArriendo::iso($f), 'vencida' => $f < $ahora, 'texto' => $texto];
+    $retomar = DemandaArriendo::ts($t['fecha_retomar'] ?? null);
+    if ($retomar !== null) return $fila('retomar', $retomar, ($t['_proxima_accion'] ?? '') !== '' ? $t['_proxima_accion'] : null);
+    $citas = array_filter($t['_citas'] ?? [], fn($x) => $x >= $ahora);
+    if ($citas) return $fila('cita', min($citas));
+    foreach (['fecha_cita' => 'cita', 'fecha_recordatorio' => 'recordatorio'] as $c => $tipo) {
+      $f = DemandaArriendo::ts($t[$c] ?? null);
+      if ($f !== null) return $fila($tipo, $f);
+    }
+    return !empty($t['_citas']) ? $fila('cita', max($t['_citas'])) : null;
+  }
+
+  /** Algo no cuadra o, si sigue abierta, nadie dejó un próximo paso. */
+  public static function porRevisar(array $o): bool
+  {
+    return !empty($o['conciliacion']['pendiente']) || (in_array($o['gestion']['estado'], ['en_gestion', 'pausada'], true) && $o['gestion']['proxima_accion'] === null);
+  }
+
   /** Página estable por cursor «ts~id_oportunidad» sobre la fecha base. */
   public static function pagina(array $ops, string $base, string $cursor, int $limite): array
   {
@@ -433,6 +516,9 @@ class MercadeoOportunidades
       'universo' => 'Cada tarea comercial de tema Captación o Recaptación es una oportunidad de propietario, con o sin captación. Una tarea con varios inmuebles ligados da una por inmueble: la primera conserva OP-T<id> y las demás OP-T<id>-<ref>. Las precaptaciones sin tarea son contactos (reportes/precaptaciones/conversion).',
       'estado' => 'publicada y captada salen de los eventos del inmueble con fecha hasta el corte (o del estado Captado si la tarea no tiene ficha ligada: captada_sin_ficha); perdida = tarea cerrada sin captación; descartada = Duplicado o Trasladado; pausada = Postergado; en_gestion = abierta. El estado comercial es el de hoy.',
       'calificacion' => 'Criterio propuesto v1, pendiente de aprobación comercial: unidad identificable (ref, o tipo y barrio), modalidad conocida y próximo paso registrado (la tarea de captación). calificada_en = creación de la tarea; el panel no guarda la historia de la calificación. Sin ningún dato: desconocida.',
+      'meta' => 'La meta de captación cuenta solo las nuevas (decisión de Dirección, 22-dic-2026). resultado.tipo_captacion: nueva o recaptacion según el hecho de captación o la ficha del inmueble; null si no hay inmueble ligado. cuenta_para_la_meta es true solo para las nuevas. La cifra oficial de la meta sigue en ejecucion/mensual, que ya cuenta solo fichas nuevas por su publicación.',
+      'conciliacion' => 'Lo que no cuadra entre la tarea y el inmueble: captada_sin_inmueble, fecha_de_captacion_no_coincide (el inmueble ligado se captó mucho antes de crear la tarea), publicada_y_la_tarea_dice_otra_cosa, estados_que_no_coinciden y repetida_sin_la_otra_tarea. ref_sugerida es el inmueble que el panel le mencionó al propietario al publicar: es una pista. Se corrige en el panel comercial › Captaciones por revisar; esta ruta no cambia nada.',
+      'proxima_accion' => 'Fecha para retomar (con el texto de lo que se va a hacer), próxima cita del calendario o recordatorio. null en una oportunidad abierta = nadie ha dejado un próximo paso. alertas: las que el panel tiene abiertas para esa tarea. traslado_por_aceptar_desde: quien la recibió todavía no la acepta y responde quien la entregó.',
       'fechas' => 'ISO 8601 con zona de Bogotá. corte limita los resultados a esa fecha (si es futura se usa hoy: corte_efectivo).',
       'conversion' => 'conversion_30 y conversion_60 = captadas dentro del plazo desde la calificación ÷ calificadas que ya cumplieron el plazo al corte. Consolide con numeradores y denominadores, nunca promediando tasas.',
       'cohorte_y_ejecucion' => 'resumen.cohorte va por el mes de la fecha base; resumen.ejecucion por el mes de la captación o la publicación. No se suman: una oportunidad de enero captada en febrero está en la cohorte de enero y en la ejecución de febrero. La ejecución oficial (ejecucion/mensual) cuenta fichas nuevas por su publicación y tiene otro alcance.',
@@ -441,7 +527,7 @@ class MercadeoOportunidades
       'incremental' => 'actualizado_desde trae lo creado o cambiado desde esa fecha. Actualice por id_oportunidad y version; confirme el cursor al completar el lote. Una tarea borrada deja de salir: compare control.total y control.huella.',
       'procedencia' => 'id_canal_origen y canal son el medio de la tarea. origen (dónde nos conoció) y canal_contacto (por dónde escribió) salen de ese medio con el catálogo de reportes/mercadeo/medios o de la corrección de la tarea; codigo null = por confirmar. Un cambio en el catálogo cambia version pero no updated_at.',
       'pendiente' => ['procedencia.id_campana', 'procedencia.area_generadora (sin evidencia de Mercadeo: sin_atribuir)', 'procedencia.fecha_atribucion',
-        'necesidad.id_solicitud_mercadeo', 'id_inmueble_provisional', 'historia de la calificación', 'control.id_canonico (fusiones)', 'control.anulada_en'],
+        'necesidad.id_solicitud_mercadeo', 'id_inmueble_provisional', 'historia de la calificación', 'control.anulada_en', 'control.id_canonico y proxima_accion.texto: solo desde que el panel los pide (diciembre de 2026, en prueba)'],
       'privacidad' => 'Sin nombres, teléfonos, correos, documentos, dirección ni código comercial. Solo lectura.',
     ];
   }
@@ -475,6 +561,7 @@ class MercadeoOportunidades
     $estados = array_values(array_filter(array_map('trim', explode(',', (string) param('estado', '')))));
     if (array_diff($estados, self::ESTADOS)) $error('estado: ' . implode(', ', self::ESTADOS) . '.');
     $canales = array_values(array_filter(array_map('trim', explode(',', (string) param('canal', '')))));
+    $revisar = (string) param('revisar', '0') === '1';
     $limite = (int) param('limite', param('limit', 200));
     $limite = max(1, min(self::LIMITE, $limite ?: 200));
     $cursor = trim((string) param('cursor', ''));
@@ -494,6 +581,7 @@ class MercadeoOportunidades
       if ($actualizado !== null && ($o['_ts']['updated_at'] ?? 0) < $actualizado) continue;
       if ($canales && !in_array($o['procedencia']['id_canal_origen'] ?? 'sin_canal', $canales, true)) continue;
       if ($estados && !in_array($o['gestion']['estado'], $estados, true)) continue;
+      if ($revisar && !self::porRevisar($o)) continue;
       $sel[] = $o;
     }
     $iso = fn(?int $x) => $x !== null ? DemandaArriendo::iso($x) : null;
@@ -502,7 +590,7 @@ class MercadeoOportunidades
     $resp = [
       'success' => true, 'version' => self::VERSION, 'generado' => $iso($ahora), 'corte_efectivo' => $iso($corte),
       'filters' => ['linea' => $linea, 'desde' => $iso($desde), 'hasta' => $iso($hasta), 'fecha_base' => $base, 'corte' => $iso($corte), 'actualizado_desde' => $iso($actualizado),
-        'estado' => $estados ?: null, 'canal' => $canales ?: null, 'rol' => $alcance['rol'] ?? null, 'id_empleado' => $ids ?: null],
+        'estado' => $estados ?: null, 'canal' => $canales ?: null, 'revisar' => $revisar ?: null, 'rol' => $alcance['rol'] ?? null, 'id_empleado' => $ids ?: null],
     ];
     if ((string) param('ejemplos', '0') === '1') {
       json($resp + ['ejemplos' => self::ejemplos($sel), 'meta' => self::meta()]);
@@ -555,6 +643,65 @@ class MercadeoOportunidades
     }
   }
 
+  /**
+   * Lo que el panel guarda de cada tarea de captación desde la fase 6 (tablas scm_captation_*) y sus citas del calendario.
+   * Una tabla que aún no existe no aporta nada: el campo queda vacío.
+   */
+  private static function completarSeguimiento(mysqli $db, array &$tareas): void
+  {
+    $p = DB_PREFIX;
+    $k = [];
+    foreach ($tareas as $i => $t) $k[(int) $t['_ID']] = $i;
+    if (!$k) return;
+    if (CalidadAtencion::existe($db, "{$p}scm_captation_log")) {
+      foreach (CalidadAtencion::q($db, "SELECT id_tarea, accion, tarea_relacionada, proxima_accion FROM {$p}scm_captation_log ORDER BY id") as $r) {
+        if (!isset($k[(int) $r['id_tarea']])) continue;
+        if ((int) $r['tarea_relacionada'] > 0) $tareas[$k[(int) $r['id_tarea']]]['_tarea_relacionada'] = (int) $r['tarea_relacionada'];
+        if ($r['accion'] === 'postergacion') $tareas[$k[(int) $r['id_tarea']]]['_proxima_accion'] = trim((string) $r['proxima_accion']);
+      }
+    }
+    if (CalidadAtencion::existe($db, "{$p}scm_captation_handoffs")) {
+      foreach (CalidadAtencion::q($db, "SELECT id_tarea, fecha FROM {$p}scm_captation_handoffs WHERE estado = 'pendiente'") as $r) if (isset($k[(int) $r['id_tarea']])) $tareas[$k[(int) $r['id_tarea']]]['_traslado'] = (int) $r['fecha'];
+    }
+    if (CalidadAtencion::existe($db, "{$p}scm_captation_reviews")) {
+      foreach (CalidadAtencion::q($db, "SELECT id_tarea, regla, detectada, limite, nivel FROM {$p}scm_captation_reviews WHERE estado = 'abierta' ORDER BY id") as $r) {
+        if (isset($k[(int) $r['id_tarea']])) $tareas[$k[(int) $r['id_tarea']]]['_alertas'][] = ['regla' => $r['regla'], 'desde' => DemandaArriendo::iso((int) $r['detectada']), 'limite' => (int) $r['limite'] > 0 ? DemandaArriendo::iso((int) $r['limite']) : null, 'en_supervision' => (int) $r['nivel'] >= 3];
+      }
+    }
+    if (CalidadAtencion::existe($db, 'calendario_actividades')) {
+      $zona = new DateTimeZone(OfertaCobertura::ZONA);
+      $abiertas = array_filter(array_keys($k), fn($id) => trim((string) ($tareas[$k[$id]]['estado'] ?? '')) !== 'Cerrado');
+      foreach (array_chunk($abiertas, 1000) as $lote) {
+        foreach (CalidadAtencion::q($db, 'SELECT id_ticket, fecha_inicio, estado FROM calendario_actividades WHERE id_ticket IN (' . implode(',', $lote) . ") AND estado = 'No'") as $r) {
+          try { $tareas[$k[(int) $r['id_ticket']]]['_citas'][] = (new DateTimeImmutable((string) $r['fecha_inicio'], $zona))->getTimestamp(); } catch (Exception $e) { continue; }
+        }
+      }
+    }
+  }
+
+  /** El inmueble que el panel le mencionó al propietario al publicar, si es uno solo y existe. @param array<int,mixed> $ids @return array<int,string> tarea => ref */
+  private static function refsEnMensajes(mysqli $db, array $ids): array
+  {
+    $p = DB_PREFIX;
+    $codigos = [];
+    foreach (array_chunk($ids, 1000) as $lote) {
+      foreach (CalidadAtencion::q($db, "SELECT id_ticket, respuesta FROM {$p}jet_cct_historial_del_ticket WHERE id_ticket IN ('" . implode("','", array_map('intval', $lote)) . "') AND respuesta LIKE '%ha sido publicado%'") as $r) {
+        foreach (self::codigosPublicados((string) $r['respuesta']) as $c) $codigos[(int) $r['id_ticket']][$c] = true;
+      }
+    }
+    $codigos = array_map(fn($x) => (string) array_key_first($x), array_filter($codigos, fn($x) => count($x) === 1));
+    if (!$codigos) return [];
+    $hay = array_column(CalidadAtencion::q($db, "SELECT DISTINCT TRIM(codigo) AS c FROM {$p}jet_cct_inmuebles WHERE codigo IN ('" . implode("','", array_unique($codigos)) . "')"), 'c', 'c');
+    return array_map([OfertaCobertura::class, 'ref'], array_filter($codigos, fn($c) => isset($hay[$c])));
+  }
+
+  /** Códigos de «Su inmueble código 91371 ha sido publicado…». Misma regla que CaptationReview en el panel comercial. @return list<string> */
+  public static function codigosPublicados(string $html): array
+  {
+    $x = (string) preg_replace('/\s+/u', ' ', strip_tags(html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    return preg_match_all('/inmueble\s+c[oó]digo\s*#?\s*(\d{4,8})\s*,?\s*ha sido publicado/iu', $x, $m) ? array_values(array_unique($m[1])) : [];
+  }
+
   /** Oportunidades creadas entre dos días (AAAA-MM-DD, Bogotá), al corte de hoy, para otros informes. */
   public static function delPeriodo(mysqli $db, string $desde, string $hasta): array
   {
@@ -599,6 +746,8 @@ class MercadeoOportunidades
       }
     }
     self::completarModalidad($db, $tareas, $prec);
+    self::completarSeguimiento($db, $tareas);
+    $mensajes = self::refsEnMensajes($db, array_values(array_filter(array_map(fn($t) => (int) $t['_ID'], $tareas), fn($id) => empty($porTarea[$id]))));
     $catalogo = MediosOrigen::cargar($db);
     $corregidas = MediosOrigen::correcciones($db, array_column($tareas, '_ID'));
     $secreto = DemandaArriendo::secretoSeudonimo();
@@ -607,6 +756,7 @@ class MercadeoOportunidades
     $out = [];
     foreach ($tareas as $t) {
       $t['_origen'] = MediosOrigen::resolver($catalogo, $t['medio'] ?? null, null, $corregidas[(int) $t['_ID']] ?? null);
+      $t['_ref_mensaje'] = $mensajes[(int) $t['_ID']] ?? null;
       foreach (self::deTarea($t, array_values($porTarea[(int) $t['_ID']] ?? []), array_keys($prec[(int) $t['_ID']] ?? []), $corte, $secreto, $elegidas) as $o) {
         $o['necesidad']['barrio_ids'] = $o['necesidad']['clave_barrio'] !== null ? ($barrios[$o['necesidad']['clave_barrio']] ?? []) : [];
         $out[] = $o;

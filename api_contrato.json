@@ -1,8 +1,25 @@
 {
-    "version": "1.22.0",
+    "version": "1.23.0",
     "fecha": "2026-12-23",
-    "huella": "f63c11746d78",
+    "huella": "e5f9f39cc6a8",
     "historial": [
+        {
+            "version": "1.23.0",
+            "fecha": "2026-12-23",
+            "huella": "e5f9f39cc6a8",
+            "resumen": "Captación: la meta cuenta solo las nuevas (tipo de captación, conciliación con el inmueble, próxima acción con texto, traslados y alertas) y filtro revisar en reportes/mercadeo/oportunidades",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/mercadeo/oportunidades": {
+                        "parametros_nuevos": [
+                            "revisar"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.22.0",
             "fecha": "2026-12-23",
@@ -1976,7 +1993,8 @@
                 "incluir_resumen",
                 "limit",
                 "limite",
-                "linea"
+                "linea",
+                "revisar"
             ]
         },
         "reportes/mercadeo/origenes": {

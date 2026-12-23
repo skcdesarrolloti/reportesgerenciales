@@ -116,5 +116,43 @@ $x = MercadeoOportunidades::ejemplos(array_merge($ops, [$o2c]));
 check('ejemplos', ['OP-T500', 'OP-T600-i_def'], [$x['perdida']['id_oportunidad'] ?? null, $x['captada_sin_publicar']['id_oportunidad'] ?? null]);
 check('ejemplo sin campos internos', false, isset($x['perdida']['_ts']));
 
+// La meta cuenta solo las nuevas; una recaptación o una captada sin inmueble no suman
+check('nueva cuenta para la meta', ['nueva', true, false], [$o2['resultado']['tipo_captacion'], $o2['resultado']['cuenta_para_la_meta'], $o2['conciliacion']['pendiente']]);
+$iR = $i; $iR['ref'] = 'i_rec'; $iR['hechos'][0]['recaptacion'] = true;
+$oR = MercadeoOportunidades::deTarea(['estado_comercial' => 'Recaptado'] + $t2, [[$iR, CaptacionesEventos::deInmueble($iR)]], [], $corte, $sec, [])[0];
+check('recaptación aparte', ['recaptacion', false], [$oR['resultado']['tipo_captacion'], $oR['resultado']['cuenta_para_la_meta']]);
+$oS = MercadeoOportunidades::deTarea(['estado' => 'Cerrado', '_ref_mensaje' => 'i_pista'] + $t2, [], [], $corte, $sec, [])[0];
+check('captada sin inmueble: no se da por nueva', [null, null, ['captada_sin_inmueble'], 'i_pista'], [$oS['resultado']['tipo_captacion'], $oS['resultado']['cuenta_para_la_meta'], $oS['conciliacion']['motivos'], $oS['conciliacion']['ref_sugerida']]);
+$rM = MercadeoOportunidades::resumen([$o, $o2, $oR, $oS], $corte, 'creada_en')['total'];
+check('nuevas + recaptaciones + sin comprobar = captadas', [3, 1, 1, 1, 1], [$rM['captadas'], $rM['captadas_nuevas'], $rM['recaptaciones'], $rM['captadas_sin_comprobar'], $rM['por_conciliar']]);
+$eM = MercadeoOportunidades::resumen([$o2, $oR], $corte, 'creada_en')['ejecucion'][0];
+check('ejecución separada', [2, 1, 1], [$eM['captaciones'], $eM['nuevas'], $eM['recaptaciones']]);
+$iA = $i; $iA['hechos'][0] = ['ts' => $ts('2026-04-20 10:00'), 'ticket' => null] + $iA['hechos'][0]; $iA['tareas'] = [];
+$oA = MercadeoOportunidades::deTarea($t2, [[$iA, CaptacionesEventos::deInmueble($iA)]], [], $corte, $sec, [])[0];
+check('código adelantado: captada antes de la tarea y publicada después', ['publicada', true, 0.0, false], [$oA['gestion']['estado'], $oA['resultado']['cuenta_para_la_meta'], (float) $oA['resultado']['dias_a_captacion'], $oA['conciliacion']['pendiente']]);
+$iA['hechos'][0]['ts'] = $ts('2025-10-01 10:00');
+$oA = MercadeoOportunidades::deTarea($t2, [[$iA, CaptacionesEventos::deInmueble($iA)]], [], $corte, $sec, [])[0];
+check('captada mucho antes: queda por conciliar', ['fecha_de_captacion_no_coincide'], $oA['conciliacion']['motivos']);
+// Conciliación
+$con = fn(array $x, $r, $e, $c) => MercadeoOportunidades::conciliacion($x, $r, $e, $c)['motivos'];
+check('el inmueble se captó antes de la tarea', ['fecha_de_captacion_no_coincide'], $con(['estado_comercial' => 'Captado', 'estado' => 'Cerrado'], ['ref' => 'x'], 'captada', null));
+check('publicada y la tarea dice otra cosa', ['publicada_y_la_tarea_dice_otra_cosa'], $con(['estado_comercial' => 'Contactado', 'estado' => 'Cerrado'], ['ref' => 'x'], 'publicada', 5));
+check('estados que no coinciden', ['estados_que_no_coinciden'], $con(['estado_comercial' => 'Contactado', 'estado' => 'Cerrado'], null, 'en_gestion', null));
+check('desistida y cerrada cuadra', [], $con(['estado_comercial' => 'Desistido', 'estado' => 'Cerrado'], null, 'perdida', null));
+check('repetida sin la otra tarea', ['repetida_sin_la_otra_tarea'], $con(['estado_comercial' => 'Duplicado', 'estado' => 'Cerrado'], null, 'descartada', null));
+$oD = MercadeoOportunidades::deTarea(['estado_comercial' => 'Duplicado', 'estado' => 'Cerrado', '_tarea_relacionada' => 777] + $t2, [], [], $corte, $sec, [])[0];
+check('la original de una repetida', ['OP-T777', []], [$oD['control']['id_canonico'], $oD['conciliacion']['motivos']]);
+check('código del mensaje', ['91371'], MercadeoOportunidades::codigosPublicados('Su Inmueble C&oacute;digo <b> 91371 </b> ha sido publicado en la p&aacute;gina'));
+check('un código sin publicar no es pista', [], MercadeoOportunidades::codigosPublicados('la información del inmueble 91371.'));
+check('por revisar', [true, false, false], [MercadeoOportunidades::porRevisar($oS), MercadeoOportunidades::porRevisar($o2), MercadeoOportunidades::porRevisar($o)]);
+// Próxima acción
+$hoy = $ts('2026-12-01 08:00');
+$pa = fn(array $x, string $e = 'en_gestion') => MercadeoOportunidades::proximaAccion($x, $e, $hoy);
+check('sin próximo paso', null, $pa([]));
+check('cerrada no tiene próximo paso', null, $pa(['fecha_retomar' => (string) $hoy], 'perdida'));
+check('retomar con lo que se hará', ['retomar', false, 'Llamarla'], [($q = $pa(['fecha_retomar' => (string) $ts('2026-12-10'), '_proxima_accion' => 'Llamarla', '_citas' => [$ts('2026-12-05')]], 'pausada'))['tipo'], $q['vencida'], $q['texto']]);
+check('la próxima cita, no la que ya pasó', DemandaArriendo::iso($ts('2026-12-05')), $pa(['_citas' => [$ts('2026-11-05'), $ts('2026-12-08'), $ts('2026-12-05')]])['fecha']);
+check('una cita que ya pasó sale vencida', true, $pa(['_citas' => [$ts('2026-11-05')]])['vencida']);
+
 if ($fallas) { echo "{$fallas} fallas\n"; exit(1); }
 echo "MercadeoOportunidadesTest: todo bien\n";
