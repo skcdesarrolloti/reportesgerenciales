@@ -1,8 +1,22 @@
 {
-    "version": "1.27.0",
+    "version": "1.28.0",
     "fecha": "2026-12-23",
-    "huella": "bb104258d504",
+    "huella": "258360d0f052",
     "historial": [
+        {
+            "version": "1.28.0",
+            "fecha": "2026-12-23",
+            "huella": "258360d0f052",
+            "resumen": "barrios/poligonos: mapa oficial de Cartagena con su correspondencia; reportes/negocios/cerrados: valor contratado por m² de contratos entregados y ventas",
+            "detalle": {
+                "agregadas": [
+                    "barrios/poligonos",
+                    "reportes/negocios/cerrados"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.27.0",
             "fecha": "2026-12-23",
@@ -530,6 +544,15 @@
             ],
             "parametros": [
                 "detalle"
+            ]
+        },
+        "barrios/poligonos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "geometria",
+                "id"
             ]
         },
         "compensacion/administracion-mantenimiento": {
@@ -2075,6 +2098,20 @@
                 "desde",
                 "hasta",
                 "tema"
+            ]
+        },
+        "reportes/negocios/cerrados": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "ejemplos",
+                "incluir_negocios",
+                "linea",
+                "month_from",
+                "month_to",
+                "tipo",
+                "year"
             ]
         },
         "reportes/oferta": {

@@ -61,6 +61,7 @@ require_once __DIR__ . '/MotivosCatalogo.php';
 require_once __DIR__ . '/CalidadAtencion.php';
 require_once __DIR__ . '/MotivosCierre.php';
 require_once __DIR__ . '/ControlCierres.php';
+require_once __DIR__ . '/NegociosCerrados.php';
 require_once __DIR__ . '/MercadeoOportunidades.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
@@ -518,6 +519,10 @@ switch ($route) {
   case 'reportes/tickets/motivos':
     if ($method !== 'GET') method_not_allowed('GET');
     MotivosCierre::reporte();
+    break;
+  case 'reportes/negocios/cerrados':
+    if ($method !== 'GET') method_not_allowed('GET');
+    NegociosCerrados::reporte();
     break;
   case 'reportes/tickets/control-cierres':
     if ($method !== 'GET') method_not_allowed('GET');
@@ -1025,6 +1030,10 @@ switch ($route) {
     CompensacionSKC::regenerarSnapshotRevisiones();
     break;
 
+  case 'barrios/poligonos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    BarriosMapa::reporte();
+    break;
   case 'barrios/listar':
     if ($method !== 'GET') method_not_allowed('GET');
     Barrios::listar();

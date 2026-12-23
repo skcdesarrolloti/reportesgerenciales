@@ -48,7 +48,7 @@ class Barrios
         'claves_distintas' => count($claves),
         'pendiente' => [
           'tipo' => 'El catálogo no distingue barrio oficial, sector ni urbanización.',
-          'poligono' => 'El código del polígono del mapa (MIDAS 2025) y las equivalencias de nombres viven en el panel comercial (PropertyMapService); el catálogo aún no los guarda.',
+          'poligono' => 'El polígono de cada barrio y su correspondencia están en barrios/poligonos (barrio_ids = el id de esta lista).',
         ],
         'nota' => 'clave: minúsculas, sin tildes ni espacios de más (castillo grande = castillogrande). Es la clave de por_barrio en reportes/oferta/cobertura.',
       ]);

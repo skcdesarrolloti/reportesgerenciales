@@ -1,0 +1,57 @@
+<?php
+// php tests/NegociosCerradosTest.php — valor contratado por m² (sin base de datos).
+define('DB_PREFIX', 'test_');
+require_once __DIR__ . '/../NegociosCerrados.php';
+
+$fallas = 0;
+function ok($cond, $nombre)
+{
+  global $fallas;
+  echo ($cond ? 'ok   - ' : 'FALLA - ') . $nombre . "\n";
+  if (!$cond) $fallas++;
+}
+$ts = fn($f) => (new DateTimeImmutable($f, new DateTimeZone('America/Bogota')))->getTimestamp();
+$N = 'NegociosCerrados';
+$ahora = $ts('2027-02-01');
+$historial = $ts('2026-12-21');
+$contrato = ['id' => 9, 'ejecucion' => $ts('2026-08-10'), 'estado' => 'Entregado', 'codigo' => '84016', 'id_empleado' => '12', 'id_tarea' => '500', 'barrio' => 'Manga', 'tipo' => 'Apartamento', 'destinacion' => 'Vivienda', 'contrato_estrato' => '4', 'mandato_estrato' => '4',
+  'hoja_canon' => '2.400.000', 'hoja_admin' => '350.000', 'mandato_canon' => '2400000', 'mandato_admin' => '350000', 'contrato_canon' => '2.524.800', 'contrato_admin' => '0', 'incremento' => 0, 'iva' => 'No',
+  'mandato_area' => '80', 'ficha_area' => '95', 'ficha_estrato' => '5', 'ficha_amoblado' => 'a:1:{i:0;s:2:"Si";}', 'ficha_barrio' => 'Manga', 'publicacion' => (string) $ts('2026-07-01'), 'ficha_modificada' => '2027-01-20 10:00:00', 'tarea_fecha' => (string) $ts('2026-07-21')];
+
+// --- Prueba de aceptación: $2.400.000 sin administración y 80 m² aportan $30.000/m²
+$f = $N::negocio($contrato, 'arriendo', [], $historial, $ahora);
+ok($f['valor_m2'] === 30000 && $f['canon_mensual'] === 2400000 && $f['administracion'] === 350000, '2.400.000 y 80 m²: 30.000 por m², con la administración aparte');
+ok($f['canon_fuente'] === 'hoja_de_cierre' && $f['area_fuente'] === 'mandato_firmado' && $f['area_m2'] === 80.0 && $f['area_ficha_hoy'] === 95.0, 'usa lo firmado, no el contrato con incremento ni la ficha de hoy');
+ok($f['amoblado'] === null && $f['amoblado_ficha_hoy'] === 'Si', 'lo que no se sabe al cierre es null; el de hoy va aparte');
+ok($f['dias_desde_solicitud'] === 20 && $f['dias_desde_publicacion'] === 40, 'días hasta la entrega');
+ok($f['precio_venta'] === null && $f['id_poligono'] !== null && !isset($f['codigo']), 'un arriendo no trae precio de venta, y no sale el código del inmueble');
+
+// --- Área y valor inválidos
+ok($N::area('57,6') === 57.6 && $N::area('1.250') === 1250.0 && $N::area('62.5 m²') === 62.5 && $N::area('0') === null && $N::area('N/A') === null, 'formas de escribir el área');
+ok($N::negocio(['mandato_area' => '0', 'ficha_area' => '95'] + $contrato, 'arriendo', [], $historial, $ahora)['valor_m2'] === null, 'sin área del cierre no hay valor por m²: no se completa con la de hoy');
+ok($N::canonPactado(['hoja_canon' => '350.000.000', 'mandato_canon' => '1.200.000'], $ts('2026-08-10'), $ahora) === [1200000, null, 'mandato'], 'un canon imposible se descarta y se usa el del mandato');
+ok($N::canonPactado(['contrato_canon' => '1.285.200'], $ts('2025-06-09'), $ahora) === [null, null, null], 'el contrato de más de un año ya tuvo incremento: null');
+ok($N::canonPactado(['contrato_canon' => '900.000', 'contrato_admin' => 'No aplica'], $ts('2027-01-10'), $ahora) === [900000, 0, 'contrato'], 'el contrato reciente sí sirve');
+ok($N::administracion('') === null && $N::administracion('No aplica') === 0, 'sin administración es 0; sin dato es null');
+
+// --- Venta: el área de ese día, con el historial de cambios
+$venta = ['id' => 3, 'ejecucion' => $ts('2027-01-15 12:00'), 'valor' => '320000000', 'ficha_area' => '90', 'ficha_modificada' => '2027-01-28 10:00:00', 'barrio' => null] + $contrato;
+$v = $N::negocio($venta, 'venta', ['area_construida' => [['ts' => $ts('2027-01-28'), 'anterior' => '80']]], $historial, $ahora);
+ok($v['area_m2'] === 80.0 && $v['valor_m2'] === 4000000 && $v['precio_venta'] === 320000000 && $v['canon_mensual'] === null, 'en venta, el precio total y el área de la fecha de la venta');
+ok($v['amoblado'] === 'Si' && $v['barrio'] === 'Manga', 'con historial se sabe cómo estaba');
+ok($N::negocio(['ejecucion' => $ts('2026-08-31')] + $venta, 'venta', [], $historial, $ahora)['area_m2'] === null, 'una venta de antes del historial no tiene área al cierre');
+
+// --- Medianas
+$filas = [];
+foreach ([20000, 30000, 25000, null] as $i => $m2) $filas[] = ['tipo' => 'Apartamento', 'estrato' => $i < 2 ? '4' : '3', 'valor_m2' => $m2, 'canon_mensual' => 1000000, 'precio_venta' => null, 'dias_desde_solicitud' => $i ? 10 * $i : null];
+$m = $N::medir($filas);
+ok($m['mediana_m2'] === 25000 && $m['observaciones'] === 3 && $m['negocios'] === 4 && $m['muestra_suficiente'] === false, 'mediana, observaciones y aviso de pocos casos');
+$g = $N::agrupar($filas, ['tipo', 'estrato']);
+ok(count($g) === 2 && $g[0]['estrato'] === '4' && $g[0]['mediana_m2'] === 25000, 'por tipo y estrato');
+$b = fn($n, $p, $k) => ['barrio' => $n, 'clave_barrio' => $k, 'id_poligono' => $p] + $filas[0];
+$x = $N::porBarrio([$b('Bosque', 'b1', 'bosque'), $b('El Bosque', 'b1', 'el bosque'), $b('El Bosque', 'b1', 'el bosque'), $b('Turbaco', null, 'turbaco')]);
+ok(count($x) === 2 && $x[0]['barrio'] === 'El Bosque' && $x[0]['negocios'] === 3 && $x[1]['id_poligono'] === null, 'un barrio escrito de dos formas es uno');
+ok($N::medir([])['mediana_m2'] === null, 'sin negocios no hay mediana');
+
+if ($fallas) { echo "{$fallas} fallas\n"; exit(1); }
+echo "NegociosCerradosTest: todo bien\n";
