@@ -33,7 +33,13 @@ declarado por el cliente, si no notas y si no anuncio.
 - `barrios/poligonos` agrega la correspondencia `aprobada`: lo que el equipo decidió en el panel. Si el nombre no está en el directorio, `id` es `null`.
 - El visor está en el panel comercial, `public/assets/mapa-demanda/` (`LEEME.md`). Cruzar por `id_poligono`, no por nombre.
 
-`extraerBarrios` ya no recalcula la clave de cada barrio en cada texto: da lo mismo y tarda unas cinco veces menos. Con eso
+**Comprobado con los datos reales el 24-dic-2026, enero de 2026.** Arriendo: 161 búsquedas = 122 con una zona + 30 con alternativas + 9 sin zona, igual que el corte
+de gerencia. Con las equivalencias quedan 123 + 29 + 9 (una de las alternativas eran dos nombres del mismo barrio) y 113 en el mapa: 99 por
+nombre, 11 por equivalencia y 3 por las coordenadas del anuncio. Pendientes 10: Pradera 5, Turbaco 2, Contadora, Villa Grande y Zona norte.
+Venta: 20 búsquedas y 11 con una zona. La primera versión daba 12 porque leía llamadas de más de 30 días antes de la tarea; `caracterizacion` y
+`territorio` ya usan la misma llamada de origen que el detalle.
+
+`extraerBarrios` ya no recalcula la clave de cada barrio en cada texto: da lo mismo y tarda unas siete veces menos. Con eso
 `reportes/demanda/caracterizacion` y `territorio` responden más rápido.
 
 ## 2.4B.1 · Resultado económico al cierre: disponible

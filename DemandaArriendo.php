@@ -460,14 +460,27 @@ class DemandaArriendo
       }
     }
     $ll = "{$p}jet_cct_cct_llamadas";
-    if (!$de || !self::existe($db, $ll)) return $out;
+    if (!$out || !self::existe($db, $ll)) return $out;
     $lc = self::columnas($db, $ll);
     $lo = fn(string $c) => isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`";
-    foreach (array_chunk(array_keys($de), 1000) as $lote) {
-      foreach (self::q($db, "SELECT l._ID, l.fecha, l.cct_created, {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
+    // Las que apuntan a la tarea y la que ella dice que la originó, como en el detalle.
+    $porTarea = [];
+    foreach (array_chunk(array_keys($out), 1000) as $lote) {
+      $suyas = array_keys(array_intersect($de, $lote));
+      foreach (self::q($db, "SELECT l._ID, l.id_ticket, l.fecha, l.cct_created, {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
           {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')},
           LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
-        FROM {$ll} l WHERE l._ID IN (" . implode(',', $lote) . ')') as $r) $out[$de[(int) $r['_ID']]][1] = $r;
+        FROM {$ll} l WHERE TRIM(COALESCE(l.id_ticket, '')) IN ('" . implode("','", $lote) . "')" . ($suyas ? ' OR l._ID IN (' . implode(',', $suyas) . ')' : '')) as $r) {
+        $tid = (int) trim((string) $r['id_ticket']);
+        if (!isset($out[$tid])) $tid = $de[(int) $r['_ID']] ?? 0;
+        if (isset($out[$tid])) $porTarea[$tid][(int) $r['_ID']] = $r;
+      }
+    }
+    // Solo la llamada de la solicitud: una más vieja es de otra búsqueda y lo que dijo entonces no describe esta.
+    foreach ($porTarea as $id => $llamadas) {
+      $t = $out[$id][0];
+      $origen = array_search('origen', self::relacionLlamadas($llamadas, trim((string) $t['id_llamada']), self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0]), true);
+      if ($origen !== false) $out[$id][1] = $llamadas[$origen];
     }
     return $out;
   }
@@ -2770,15 +2783,18 @@ class DemandaArriendo
     $t = self::clave(strip_tags($texto));
     if ($t === '' || !$catalogo) return [];
     $genericos = ['centro', 'norte', 'sur', 'jardin', 'jardines', 'country', 'bosque', 'libertad', 'esperanza', 'paraiso', 'porvenir', 'progreso'];
-    // La clave de cada barrio se calcula una vez y solo se busca con cuidado el que aparece en el texto.
+    // La clave de cada barrio se calcula una vez, y solo se buscan los que empiezan con una palabra del texto.
     static $claves = [], $de = null;
     if ($de !== $catalogo) {
       $de = $catalogo;
       $claves = [];
-      foreach ($catalogo as $nombre) if (mb_strlen($k = self::clave((string) $nombre)) >= 4) $claves[] = [$k, (string) $nombre];
+      foreach (array_values($catalogo) as $i => $nombre) if (mb_strlen($k = self::clave((string) $nombre)) >= 4) $claves[preg_match('/^[\p{L}\p{N}]+/u', $k, $m) ? $m[0] : ''][$i] = [$k, (string) $nombre];
     }
+    $cerca = $claves[''] ?? [];
+    foreach (array_unique(preg_split('/[^\p{L}\p{N}]+/u', $t, -1, PREG_SPLIT_NO_EMPTY) ?: []) as $palabra) $cerca += $claves[$palabra] ?? [];
+    ksort($cerca);
     $out = [];
-    foreach ($claves as [$k, $nombre]) {
+    foreach ($cerca as [$k, $nombre]) {
       if (strpos($t, $k) === false || !preg_match('/(?<![\p{L}\p{N}])' . preg_quote($k, '/') . '(?![\p{L}\p{N}])/u', $t, $m, PREG_OFFSET_CAPTURE)) continue;
       $antes = substr($t, max(0, $m[0][1] - 30), min(30, $m[0][1]));
       $conPista = (bool) preg_match('/(barrio|sector|zona|por el|en el|cerca)/', $antes);

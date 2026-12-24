@@ -81,6 +81,10 @@ ok($a['pendientes'][0]['nombre'] === 'Turbaco' && $a['pendientes'][0]['fuentes']
 ok(json_encode($T::agregar($bs)) === json_encode($T::agregar($bs)) && $T::agregar([])['base']['zona_unica'] === 0, 'repetir da lo mismo y sin búsquedas no falla');
 ok($a['sin_demanda_identificada'] === 203, 'polígonos sin demanda identificada');
 
+$an = fn($p) => $T::clasificar(['fuente' => 'anuncio', 'lugares' => ['cielo mar' => 'Cielo mar'], 'puntos' => ['cielo mar' => [$p]], 'tipo' => null, 'preferencia' => 'no_registrada']);
+$a = $T::agregar([1 => $an($crespo), 2 => $an([null, null]), 3 => $an(['11,9', '-74,0'])]);
+ok(count($a['pendientes']) === 1 && $a['pendientes'][0]['busquedas'] === 2 && $a['pendientes'][0]['motivo'] === $T::VARIOS_MOTIVOS && $a['pendientes'][0]['observados'] === [['id_poligono' => $id('Crespo'), 'nombre' => 'Crespo']] && $a['base']['ubicadas'] === 1, 'un nombre pendiente sale una vez y dice dónde cayeron sus otros anuncios');
+
 // El directorio toma lo aprobado (Gestión Financiera ya lee esas correspondencias)
 $x = BarriosMapa::cruzar([['id' => 1, 'barrio' => 'Pradera', 'ciudad' => 'Cartagena'], ['id' => 2, 'barrio' => 'Zona norte', 'ciudad' => 'Cartagena']], $dec + $T::decisiones([$d('Cielo mar', 'barrio', $id('Crespo'))]));
 ok($x['por'][$id('Manga')][0]['correspondencia'] === 'aprobada' && $x['por'][$id('Crespo')][0]['id'] === null && $x['sin_poligono'][0]['motivo'] === 'zona_amplia', 'barrios/poligonos entrega los nombres aprobados');
@@ -88,6 +92,7 @@ ok($x['por'][$id('Manga')][0]['correspondencia'] === 'aprobada' && $x['por'][$id
 // Buscar barrios en el texto: más rápido y con el mismo resultado
 $cat = ['Manga', 'Centro', 'El Bosque', 'Pie de la Popa', 'Bosque', 'Sur'];
 ok(array_column(DemandaArriendo::extraerBarrios('Busca en el barrio Manga o por el BOSQUE; no en mangas', $cat), 'valor') === ['Manga', 'El Bosque', 'Bosque'], 'barrios nombrados en el texto');
+ok(array_column(DemandaArriendo::extraerBarrios('Vive en (Bocagrande), le sirve pie de la popa/manga. ¿Centro? supercentro', ['Centro', 'Pie de la Popa', 'Manga', 'Bocagrande', 'Popa', 'Gran']), 'valor') === ['Centro', 'Pie de la Popa', 'Manga', 'Bocagrande', 'Popa'], 'en el orden del catálogo y junto a signos');
 
 echo $fallas ? "\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);

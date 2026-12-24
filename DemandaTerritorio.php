@@ -27,6 +27,7 @@ class DemandaTerritorio
     'zona_amplia' => 'Abarca varios barrios: falta saber cuál', 'otro_municipio' => 'Está fuera de Cartagena: no tiene capa aquí', 'sector_pendiente' => 'No hay un territorio con ese nombre: falta revisarlo',
     'ambiguo' => 'Sus anuncios caen en territorios distintos', 'sin_geometria' => 'Se revisó y no tiene polígono en MIDAS',
   ];
+  const VARIOS_MOTIVOS = 'No hay un territorio con ese nombre y a sus anuncios les falta una ubicación clara';
   /** Metros alrededor del punto: si alguno cae en otro territorio, está en el borde y no se asigna. */
   const BORDE_M = 20;
 
@@ -197,7 +198,7 @@ class DemandaTerritorio
     $base = ['busquedas' => count($busquedas), 'zona_unica' => 0, 'ubicadas' => 0, 'pendientes' => 0, 'con_alternativas' => 0, 'sin_zona' => 0, 'sin_preferencia' => 0];
     $antes = ['zona_unica' => 0, 'con_alternativas' => 0];
     $cero = ['declarada' => 0, 'notas' => 0, 'anuncio' => 0];
-    $por = $pend = $alt = $estados = [];
+    $por = $pend = $alt = $estados = $vistos = [];
     foreach ($busquedas as $b) {
       if ($b['nombres'] === 1) $antes['zona_unica']++; elseif ($b['nombres'] > 1) $antes['con_alternativas']++;
       if ($b['clase'] === 'sin_zona') { $base['sin_zona']++; if ($b['preferencia'] === 'sin_preferencia') $base['sin_preferencia']++; continue; }
@@ -215,8 +216,9 @@ class DemandaTerritorio
       $l = $b['lugares'][0];
       if ($l['id_poligono'] === null) {
         $base['pendientes']++;
-        $k = $l['clave'] . '|' . $l['estado'] . '|' . $l['motivo'];
+        $k = $l['clave'] . '|' . $l['estado'];
         $pend[$k] = $pend[$k] ?? ['nombre' => $l['texto_original'], 'clave' => $l['clave'], 'estado' => $l['estado'], 'motivo' => $l['motivo'], 'municipio' => $l['municipio'], 'barrio_ids' => $l['barrio_ids'], 'busquedas' => 0, 'fuentes' => $cero, 'observados' => []];
+        if ($pend[$k]['motivo'] !== $l['motivo']) $pend[$k]['motivo'] = self::VARIOS_MOTIVOS;
         $pend[$k]['busquedas']++;
         $pend[$k]['fuentes'][$b['fuente']]++;
         foreach ($l['observados'] as $o) $pend[$k]['observados'][$o] = ['id_poligono' => $o, 'nombre' => self::territorios()[$o]['nombre']];
@@ -230,7 +232,10 @@ class DemandaTerritorio
       $f['fuentes'][$b['fuente']]++;
       $f['tipos'][$b['tipo'] ?? 'Sin dato'] = ($f['tipos'][$b['tipo'] ?? 'Sin dato'] ?? 0) + 1;
       if (!empty($b['cerrada'])) $f['cierres_vinculados']++;
-      foreach ($b['lugares'] as $x) $f['nombres'][$x['texto_original']] = $x['estado'];
+      foreach ($b['lugares'] as $x) {
+        $f['nombres'][$x['texto_original']] = $x['estado'];
+        if ($x['estado'] === 'observada') $vistos[$x['clave']][$id] = ['id_poligono' => $id, 'nombre' => $f['nombre']];
+      }
       // Si sus nombres se ubicaron de formas distintas, vale la más firme.
       $e = array_values(array_intersect(['coincidencia_exacta', 'alias_aprobado', 'aproximada', 'observada'], array_column($b['lugares'], 'estado')))[0];
       $estados[$e] = ($estados[$e] ?? 0) + 1;
@@ -248,7 +253,8 @@ class DemandaTerritorio
       $f['nombres'] = array_map(fn($t, $e) => ['texto_original' => (string) $t, 'estado' => $e], array_keys($f['nombres']), $f['nombres']);
     }
     unset($f);
-    foreach ($pend as &$p) $p['observados'] = array_values($p['observados']);
+    // Dónde cayeron los demás anuncios con ese mismo nombre: ayuda a decidir, pero no la ubica.
+    foreach ($pend as &$p) $p['observados'] = array_values($p['observados'] + ($vistos[$p['clave']] ?? []));
     unset($p);
     usort($por, fn($a, $b) => [$b['busquedas'], $b['en_alternativas'], $a['nombre']] <=> [$a['busquedas'], $a['en_alternativas'], $b['nombre']]);
     usort($pend, fn($a, $b) => [$b['busquedas'], $a['nombre']] <=> [$a['busquedas'], $b['nombre']]);
