@@ -81,19 +81,27 @@ class BarriosMapa
   /**
    * Cruza el directorio con el mapa.
    * @param array $directorio [['id', 'barrio', 'ciudad']]
+   * @param array $decisiones DemandaTerritorio::leerDecisiones(): lo que el equipo aprobó en el panel para un nombre
    * @return array{por:array, sin_poligono:array, aproximados:array}
    */
-  public static function cruzar(array $directorio): array
+  public static function cruzar(array $directorio, array $decisiones = []): array
   {
     $por = $sin = $aprox = [];
+    $vistos = [];
     foreach ($directorio as $b) {
       $fila = ['id' => (int) $b['id'], 'barrio' => (string) $b['barrio'], 'clave' => OfertaCobertura::claveBarrio((string) $b['barrio']), 'ciudad' => trim((string) ($b['ciudad'] ?? '')) ?: null];
+      $d = $decisiones[self::normalizar($fila['barrio'])] ?? null;
+      $vistos[self::normalizar($fila['barrio'])] = true;
+      if ($d !== null && $d['decision'] === 'barrio') { $por[$d['id_poligono']][] = $fila + ['correspondencia' => 'aprobada']; continue; }
+      if ($d !== null) { $sin[] = $fila + ['motivo' => $d['decision'] === 'otro_municipio' ? 'fuera_de_cartagena' : $d['decision']]; continue; }
       if (!self::deCartagena((string) ($b['ciudad'] ?? '')) || in_array(self::normalizar($fila['barrio']), self::OTROS_MUNICIPIOS, true)) { $sin[] = $fila + ['motivo' => 'fuera_de_cartagena']; continue; }
       $p = self::poligono($fila['barrio']);
-      if ($p === null) { $sin[] = $fila + ['motivo' => 'sin_correspondencia']; continue; }
+      if ($p === null) { $sin[] = $fila + ['motivo' => in_array(self::normalizar($fila['barrio']), DemandaTerritorio::ZONAS_AMPLIAS, true) ? 'zona_amplia' : 'sin_correspondencia']; continue; }
       $por[$p[0]][] = $fila + ['correspondencia' => $p[1]];
       if ($p[1] === 'aproximada') $aprox[] = $fila + ['id_poligono' => $p[0]];
     }
+    // Nombres aprobados que no están en el directorio (salen de anuncios o de notas).
+    foreach ($decisiones as $k => $d) if ($d['decision'] === 'barrio' && !isset($vistos[$k])) $por[$d['id_poligono']][] = ['id' => null, 'barrio' => (string) $d['nombre'], 'clave' => OfertaCobertura::claveBarrio((string) $d['nombre']), 'ciudad' => null, 'correspondencia' => 'aprobada'];
     return ['por' => $por, 'sin_poligono' => $sin, 'aproximados' => $aprox];
   }
 
@@ -105,7 +113,7 @@ class BarriosMapa
       'type' => 'Feature', 'id' => $p['codigo'],
       'properties' => ['id_poligono' => $p['codigo'], 'nombre' => $p['nombre'], 'tipo' => $p['tipo'], 'municipio' => self::MUNICIPIO, 'localidad' => $p['localidad'] ?: null, 'ucg' => $p['ucg'] ?: null,
         'viviendas' => $p['viviendas'], 'hogares' => $p['hogares'], 'personas' => $p['personas'],
-        'barrio_ids' => array_values(array_unique(array_column($barrios, 'id'))), 'claves' => array_values(array_unique(array_column($barrios, 'clave'))),
+        'barrio_ids' => array_values(array_unique(array_filter(array_column($barrios, 'id'), fn($i) => $i !== null))), 'claves' => array_values(array_unique(array_column($barrios, 'clave'))),
         'correspondencias' => array_map(fn($b) => ['id' => $b['id'], 'barrio' => $b['barrio'], 'correspondencia' => $b['correspondencia']], $barrios)],
       'geometry' => $geometria ? $f['geometry'] : null,
     ];
@@ -122,7 +130,7 @@ class BarriosMapa
     $t = DB_PREFIX . 'jet_cct_barrios';
     $r = $db->query("SELECT _ID AS id, TRIM(barrio) AS barrio, TRIM(COALESCE(ciudad, '')) AS ciudad FROM `{$t}` WHERE TRIM(COALESCE(barrio, '')) <> '' ORDER BY barrio, _ID");
     if (!$r) json(['success' => false, 'error' => true, 'message' => 'Error consultando el directorio de barrios'], 500);
-    $x = self::cruzar(fetch_all_assoc($r));
+    $x = self::cruzar(fetch_all_assoc($r), DemandaTerritorio::leerDecisiones($db));
     $con = !in_array(strtolower(trim((string) param('geometria', '1'))), ['0', 'no', 'false'], true);
     $ids = array_filter(array_map('trim', explode(',', (string) param('id', ''))), fn($v) => $v !== '');
     $features = [];
@@ -146,8 +154,8 @@ class BarriosMapa
       'meta' => [
         'id_poligono' => 'Identificador del territorio en MIDAS (gid) con el prefijo de su capa: b barrio, cp centro poblado, du desarrollo urbanístico. Es el mismo del Mapa de cobertura del panel comercial.',
         'barrio_ids' => 'Los _ID del directorio (barrios/listar?detalle=1) que caen en ese polígono. Puede haber varios, o ninguno.',
-        'correspondencia' => 'nombre = el mismo; equivalente = el mismo barrio escrito de otra forma; aproximada = un sector, o un barrio que MIDAS parte en varios: no la use para conteos exactos por polígono.',
-        'sin_poligono' => 'sin_correspondencia = no hay un territorio con ese nombre; fuera_de_cartagena = es otro municipio, aunque el directorio lo guarde como barrio. No se les asigna un punto ni un polígono.',
+        'correspondencia' => 'nombre = el mismo; equivalente = el mismo barrio escrito de otra forma; aprobada = lo decidió el equipo en el panel comercial (con id null si el nombre no está en el directorio); aproximada = un sector, o un barrio que MIDAS parte en varios: no la use para conteos exactos por polígono.',
+        'sin_poligono' => 'sin_correspondencia = no hay un territorio con ese nombre; zona_amplia = abarca varios barrios; sin_geometria = se revisó y no tiene polígono; fuera_de_cartagena = es otro municipio, aunque el directorio lo guarde como barrio. No se les asigna un punto ni un polígono.',
         'jurisdiccion' => 'Solo Cartagena. Turbaco, Arjona y los demás municipios no tienen capa aquí.',
         'privacidad' => 'Sin clientes ni direcciones de inmuebles.',
       ],

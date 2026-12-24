@@ -1,8 +1,27 @@
 {
-    "version": "1.34.0",
+    "version": "1.35.0",
     "fecha": "2026-12-24",
-    "huella": "0695ef36ca7c",
+    "huella": "f62abedc24d5",
     "historial": [
+        {
+            "version": "1.35.0",
+            "fecha": "2026-12-24",
+            "huella": "f62abedc24d5",
+            "resumen": "Mapa de demanda (2.2.2): búsquedas únicas por territorio con su rango y las que no se pueden ubicar con su motivo; incluir_ubicacion en el detalle; nombres aprobados en barrios/poligonos",
+            "detalle": {
+                "agregadas": [
+                    "reportes/demanda/territorio"
+                ],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/tickets/conversion/detalle": {
+                        "parametros_nuevos": [
+                            "incluir_ubicacion"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.34.0",
             "fecha": "2026-12-24",
@@ -2057,6 +2076,33 @@
                 "year"
             ]
         },
+        "reportes/demanda/territorio": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "compradores",
+                "conciliacion",
+                "cursor",
+                "desde",
+                "estado",
+                "estado_administrativo",
+                "estado_comercial",
+                "grupo",
+                "hasta",
+                "id_empleado",
+                "id_ticket",
+                "limit",
+                "medio",
+                "month",
+                "month_from",
+                "month_to",
+                "rol",
+                "tema",
+                "tipo",
+                "year"
+            ]
+        },
         "reportes/despublicaciones": {
             "metodos": [
                 "GET"
@@ -2551,6 +2597,7 @@
                 "incluir_calidad",
                 "incluir_llamadas",
                 "incluir_oferta",
+                "incluir_ubicacion",
                 "limit",
                 "medio",
                 "month",

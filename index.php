@@ -496,6 +496,10 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     DemandaArriendo::caracterizacion();
     break;
+  case 'reportes/demanda/territorio':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DemandaArriendo::territorio();
+    break;
   case 'reportes/demanda/oferta':
     if ($method !== 'GET') method_not_allowed('GET');
     DemandaArriendo::ofertaYSeguimiento();

@@ -20,6 +20,22 @@ Ruta: `GET barrios/poligonos` (`geometria=0` para recibir solo la correspondenci
 - No se inventan puntos. Turbaco, Arjona y los demás municipios no tienen capa.
 - No trae clientes ni direcciones.
 
+## 2.2.2 · Mapa de demanda: disponible desde la 1.35.0
+
+Ruta: `GET reportes/demanda/territorio` (token o sesión). Búsquedas únicas por territorio, con la regla de `MarketDemandProfile`:
+declarado por el cliente, si no notas y si no anuncio.
+
+- `base`: `busquedas` = `zona_unica` + `con_alternativas` + `sin_zona`, y `zona_unica` = `ubicadas` + `pendientes`.
+- `antes_de_homologar`: las mismas zonas contadas por nombre, para comparar con cortes anteriores. Baja `con_alternativas` cuando dos nombres son el mismo barrio.
+- `ubicadas_por`: cuántas por nombre exacto, por equivalencia, aproximadas y observadas por las coordenadas del anuncio.
+- `bandas` con los códigos de `geoRange`, calculadas con enteros. `pendientes[]` con estado, motivo, fuentes y municipio.
+- En el detalle, `incluir_ubicacion=1` da lo mismo por búsqueda (`filas[].ubicacion`), con el texto original, `barrio_ids` e `id_poligono`.
+- `barrios/poligonos` agrega la correspondencia `aprobada`: lo que el equipo decidió en el panel. Si el nombre no está en el directorio, `id` es `null`.
+- El visor está en el panel comercial, `public/assets/mapa-demanda/` (`LEEME.md`). Cruzar por `id_poligono`, no por nombre.
+
+`extraerBarrios` ya no recalcula la clave de cada barrio en cada texto: da lo mismo y tarda unas cinco veces menos. Con eso
+`reportes/demanda/caracterizacion` y `territorio` responden más rápido.
+
 ## 2.4B.1 · Resultado económico al cierre: disponible
 
 Ruta: `GET reportes/negocios/cerrados` (token o sesión). `ejemplos=1` da un negocio anónimo por línea.

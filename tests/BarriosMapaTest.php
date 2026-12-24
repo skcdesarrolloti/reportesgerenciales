@@ -31,7 +31,7 @@ ok(BarriosMapa::poligono('Barrio inventado') === null && BarriosMapa::poligono('
 
 $x = BarriosMapa::cruzar([['id' => 1, 'barrio' => 'Manga', 'ciudad' => 'Cartagena'], ['id' => 2, 'barrio' => 'Castillo grande', 'ciudad' => ''], ['id' => 3, 'barrio' => 'Castillogrande', 'ciudad' => 'Cartagena de Indias'],
   ['id' => 4, 'barrio' => 'Centro', 'ciudad' => 'Barranquilla'], ['id' => 5, 'barrio' => 'Zona norte', 'ciudad' => 'Cartagena'], ['id' => 6, 'barrio' => 'Turbaco', 'ciudad' => 'Cartagena'], ['id' => 7, 'barrio' => 'Zarabanda', 'ciudad' => 'Cartagena']]);
-ok(array_column($x['sin_poligono'], 'motivo', 'id') === [4 => 'fuera_de_cartagena', 5 => 'sin_correspondencia', 6 => 'fuera_de_cartagena'], 'dice por qué no tienen polígono');
+ok(array_column($x['sin_poligono'], 'motivo', 'id') === [4 => 'fuera_de_cartagena', 5 => 'zona_amplia', 6 => 'fuera_de_cartagena'], 'dice por qué no tienen polígono');
 ok(array_column($x['por'][BarriosMapa::poligono('Castillogrande')[0]], 'id') === [2, 3] && array_column($x['aproximados'], 'id') === [7], 'un polígono con dos barrios del directorio, y los aproximados aparte');
 foreach ($mapa['features'] as $f) if ($f['properties']['nombre'] === 'Manga') $manga = $f;
 $f = BarriosMapa::feature($manga, $x['por'][$manga['properties']['codigo']], false);

@@ -64,7 +64,7 @@ class ApiCatalogo
       'presupuestos/list', 'ejecucion/mensual', 'ejecucion/funcionario-mensual', 'ejecucion/snapshot-mes',
       'historial', 'reportes/estudios-aseguradoras',
       // Informe de promoción al propietario (OwnerReportSource).
-      'reportes/oferta/cobertura',
+      'reportes/demanda/territorio', 'reportes/oferta/cobertura',
     ],
     // Panel inmobiliario (control-servicios-inmobiliarios, EmployeeBudgetReport): Métricas › presupuesto y su API.
     'panel inmobiliario' => [

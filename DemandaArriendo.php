@@ -6,6 +6,7 @@
 //   GET reportes/tickets/conversion/eventos   cronología: eventos con ID único, fecha ISO 8601 con zona, actor y canal
 //                                             (y, si se pide, las llamadas de arriendo que no dieron tarea)
 //   GET reportes/demanda/caracterizacion      qué piden las búsquedas y cuánto se conoce de cada una, por mes (agregado, sin filas)
+//   GET reportes/demanda/territorio           búsquedas únicas por barrio y las que no se pueden ubicar (DemandaTerritorio)
 //   GET reportes/tickets/conversion/tiempos   mediana y percentil 90 de cada tramo, con el equipo del mismo canal y el
 //                                             mismo período del año anterior; cobertura, sin dato y vencidos
 //
@@ -29,6 +30,8 @@ require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/DemandaRequisitos.php';
 require_once __DIR__ . '/Calificacion.php';
 require_once __DIR__ . '/NecesidadesDemanda.php';
+require_once __DIR__ . '/BarriosMapa.php';
+require_once __DIR__ . '/DemandaTerritorio.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/ResultadoBusqueda.php';
 require_once __DIR__ . '/LlamadasVinculadas.php';
@@ -157,6 +160,12 @@ class DemandaArriendo
     }
     $filas = ResultadoBusqueda::aplicar($db, $filas, $universo['busquedas'], $f['tema'], $ahora);
     if ($conLlamadas) $filas = LlamadasVinculadas::aplicar($db, $filas);
+    // incluir_ubicacion=1: en qué territorio está la búsqueda de cada fila, con la misma cuenta de reportes/demanda/territorio.
+    if (self::siNo(param('incluir_ubicacion', '0'))) {
+      $lugares = self::ubicaciones($db, $universo, $f, $corte);
+      foreach ($filas as &$u) $u['ubicacion'] = $lugares[(int) $u['id_busqueda']] ?? null;
+      unset($u);
+    }
     $resumen = self::resumen($universo['filas'], $universo['busquedas']);
     $resumen['recurrentes'] = LlamadasVinculadas::resumen($repetidos, ...($conLlamadas ? LlamadasVinculadas::deRepetidos($db, $repetidos) : []));
     $resumen['por_asesor'] = self::conciliarPorAsesor($universo['filas'], $universo['busquedas'], self::nombres($db, array_column($universo['filas'], 'id_empleado')));
@@ -254,6 +263,54 @@ class DemandaArriendo
         'ficha' => 'La ficha del cliente existe en el panel comercial desde el 22 de diciembre de 2026 (en prueba). Lo anterior no se completa: habitaciones, baños, parqueaderos, área, estrato, amoblado y características solo salen de ella.',
       ],
     ]);
+  }
+
+  /** GET reportes/demanda/territorio: búsquedas únicas por territorio, para el mapa de demanda (2.2.2). Solo agregados. */
+  public static function territorio()
+  {
+    $db = db();
+    $f = ['compradores' => true] + self::filtros($db, self::alcance());
+    $ahora = time();
+    $universo = self::universo($db, $f);
+    $busquedas = self::ubicaciones($db, $universo, $f, null);
+    $tipos = array_count_values(array_filter(array_column($busquedas, 'tipo')));
+    arsort($tipos);
+    $tipo = self::clave((string) param('tipo', ''));
+    if ($tipo !== '') $busquedas = array_filter($busquedas, fn($b) => self::clave((string) $b['tipo']) === $tipo);
+    json(['success' => true, 'version' => self::VERSION, 'tema' => $f['tema'], 'generado' => self::iso($ahora), 'corte' => self::corte($f, $ahora), 'filters' => self::filtrosPublicos($f) + ['tipo' => $tipo ?: null],
+      'capa' => ['version' => BarriosMapa::VERSION_MAPA, 'nombre' => 'MIDAS 2025', 'municipio' => BarriosMapa::MUNICIPIO, 'territorios' => count(DemandaTerritorio::territorios()), 'geometria' => 'barrios/poligonos'],
+      'tareas' => count($universo['filas'])] + DemandaTerritorio::agregar($busquedas, DemandaTerritorio::ofertaHoy($db, $f['tema'], DemandaTerritorio::leerDecisiones($db)))
+      + ['oferta_corte' => self::iso($ahora), 'tipos' => array_map(fn($t, $n) => ['tipo' => (string) $t, 'busquedas' => $n], array_keys($tipos), $tipos), 'meta' => DemandaTerritorio::meta()]);
+  }
+
+  /** La búsqueda de cada tarea del filtro, ubicada: [id_busqueda => DemandaTerritorio::clasificar() + cerrada]. */
+  private static function ubicaciones(mysqli $db, array $universo, array $f, ?int $corte): array
+  {
+    $filas = array_values(array_filter($universo['filas'], fn($t) => $t['grupo'] !== 'excluida'));
+    $ids = array_map(fn($t) => (int) $t['_ID'], $filas);
+    $fichas = self::fichas($db, $ids, $universo['busquedas'], $corte);
+    $solicitudes = self::solicitudes($db, $ids);
+    $inmuebles = DemandaTerritorio::inmuebles($db, array_map(fn($x) => trim((string) $x[0]['id_inmueble']), $solicitudes));
+    $catalogo = self::catalogoBarrios($db);
+    $cadenas = [];
+    foreach ($filas as $t) {
+      $id = (int) $t['_ID'];
+      $creada = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
+      if ($creada === null) continue;
+      [$ticket, $llamada] = $solicitudes[$id] ?? [$t, null];
+      $i = $inmuebles[trim((string) ($ticket['id_inmueble'] ?? ''))] ?? null;
+      $cadenas[$universo['busquedas'][$id]['origen'] ?? $id][] = ['orden' => [$creada, $id], 'cerrada' => (int) $t['vinculado'] === 1, 'punto' => $i['punto'] ?? null,
+        'demanda' => DemandaRequisitos::aplicar(self::demanda($ticket, $llamada, [], $inmuebles, $catalogo, $creada, $f['tema']), $fichas[$id] ?? [], $creada, $f['tema'])];
+    }
+    $decisiones = DemandaTerritorio::leerDecisiones($db);
+    $idsBarrios = OfertaCobertura::idsCatalogo($db);
+    $hasta = $f['hasta'] ?: sprintf('%04d-%02d-31', $f['year'], $f['month_to'] ?? $f['month'] ?? 12);
+    $out = [];
+    foreach ($cadenas as $k => $c) {
+      usort($c, fn($a, $b) => $a['orden'] <=> $b['orden']);
+      $out[$k] = DemandaTerritorio::clasificar(DemandaTerritorio::lugares($c, $hasta), $decisiones, $idsBarrios) + ['cerrada' => (bool) array_filter(array_column($c, 'cerrada'))];
+    }
+    return $out;
   }
 
   /**
@@ -2713,10 +2770,16 @@ class DemandaArriendo
     $t = self::clave(strip_tags($texto));
     if ($t === '' || !$catalogo) return [];
     $genericos = ['centro', 'norte', 'sur', 'jardin', 'jardines', 'country', 'bosque', 'libertad', 'esperanza', 'paraiso', 'porvenir', 'progreso'];
+    // La clave de cada barrio se calcula una vez y solo se busca con cuidado el que aparece en el texto.
+    static $claves = [], $de = null;
+    if ($de !== $catalogo) {
+      $de = $catalogo;
+      $claves = [];
+      foreach ($catalogo as $nombre) if (mb_strlen($k = self::clave((string) $nombre)) >= 4) $claves[] = [$k, (string) $nombre];
+    }
     $out = [];
-    foreach ($catalogo as $nombre) {
-      $k = self::clave((string) $nombre);
-      if (mb_strlen($k) < 4 || !preg_match('/(?<![\p{L}\p{N}])' . preg_quote($k, '/') . '(?![\p{L}\p{N}])/u', $t, $m, PREG_OFFSET_CAPTURE)) continue;
+    foreach ($claves as [$k, $nombre]) {
+      if (strpos($t, $k) === false || !preg_match('/(?<![\p{L}\p{N}])' . preg_quote($k, '/') . '(?![\p{L}\p{N}])/u', $t, $m, PREG_OFFSET_CAPTURE)) continue;
       $antes = substr($t, max(0, $m[0][1] - 30), min(30, $m[0][1]));
       $conPista = (bool) preg_match('/(barrio|sector|zona|por el|en el|cerca)/', $antes);
       $out[$k] = ['valor' => (string) $nombre, 'confianza' => $conPista && !in_array($k, $genericos, true) ? 'media' : 'baja'];
