@@ -37,6 +37,18 @@ No se deben llenar cupos con inmuebles que no están disponibles.
 | `tareas_arriendo` | Tareas asignadas en arriendo |
 | `negocios_arriendo`, `valor_arriendo` | Negocios de arriendo, en cantidad y en pesos |
 
+### Metas de 2027 que salen sin meta (revisado el 23-dic-2026)
+
+No es un error de lectura: esas filas no están cargadas en Presupuestos. Se leyó `presupuestos/list` de 2026 y 2027.
+
+| Meta | Área y tipo en Presupuestos | 2026 | 2027 |
+| --- | --- | --- | --- |
+| `captaciones_arriendo` | Arrendamientos · Captaciones | 860 | 1.000 |
+| `captaciones_venta` | Ventas · Captaciones | 120 | sin filas |
+| `tareas_arriendo` | Arrendamientos · Tareas asignadas en colocacion | 1.865 | sin filas |
+
+Las 3.091 tareas de la planeación están escritas en Gestión Financiera (`plan_mercadeo.php`), no en Presupuestos. Hablan de lo mismo, tareas de arrendatarios de la empresa, pero no se copiaron: gerencia debe cargarlas por persona y mes, y después aprobarlas.
+
 ## Portales de cada inmueble
 
 `promocion.portales` de `reportes/oferta/cobertura` ya no va en `null`: ver [promocion-propietarios.md](promocion-propietarios.md).
