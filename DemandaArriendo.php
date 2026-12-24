@@ -149,7 +149,8 @@ class DemandaArriendo
       $u = &$filas[count($filas) - 1];
       $u['demanda']['barrios_aceptados'] = self::barriosAceptados($u['demanda'], $idsBarrios);
       // Captaciones y duplicados no son una búsqueda: no se califican.
-      $cal = Calificacion::de($u['demanda'], $fichas[$id] ?? [], $f['tema'], self::cuando($tarea['fecha'] ?? null, $tarea['cct_created'] ?? null)[0], $corte ?? $ahora);
+      $cal = Calificacion::de($u['demanda'], $fichas[$id] ?? [], $f['tema'], self::cuando($tarea['fecha'] ?? null, $tarea['cct_created'] ?? null)[0], $corte ?? $ahora,
+        ['contacto' => $u['contacto']['ref'] !== null, 'responsable' => $u['responsable'] !== null, 'proxima_accion' => $u['proxima_accion'] !== null, 'abierta' => $u['cierre'] === null]);
       $u['demanda']['atributos'] = $cal['atributos'];
       foreach (['habitaciones' => 'habitaciones', 'estratos' => 'estratos_aceptados', 'sector_economico' => 'sector_economico'] as $regla => $campo) if ($cal['atributos'][$regla]['aplica'] === false) $u['demanda'][$campo] = null;
       $u['calificacion'] = $t['grupo'] === 'excluida' ? null : $cal['calificacion'];
@@ -204,29 +205,14 @@ class DemandaArriendo
     $cambios = $corte !== null ? NecesidadesDemanda::cambios($especiales) : [];
     if ($corte !== null) $f['movidas'] = NecesidadesDemanda::movidas($cambios, $f['tema'], $corte);
     $universo = self::universo($db, $f);
-    $fichas = self::fichas($db, array_column($universo['filas'], '_ID'), $universo['busquedas'], $corte);
-    $ultimas = [];
-    foreach ($universo['filas'] as $t) {
-      $t['_creada'] = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
-      if ($t['_creada'] === null) continue;
-      $k = $universo['busquedas'][(int) $t['_ID']]['origen'] ?? (int) $t['_ID'];
-      if (!isset($ultimas[$k]) || [$t['_creada'], (int) $t['_ID']] > [$ultimas[$k]['_creada'], (int) $ultimas[$k]['_ID']]) $ultimas[$k] = $t;
-    }
-    $solicitudes = self::solicitudes($db, array_map(fn($t) => (int) $t['_ID'], array_values($ultimas)));
-    $catalogo = self::catalogoBarrios($db);
-    $zona = new DateTimeZone(self::ZONA);
     $busquedas = [];
     $conFicha = 0;
     $topes = [];
-    foreach ($ultimas as $t) {
-      $id = (int) $t['_ID'];
-      [$ticket, $llamada] = $solicitudes[$id] ?? [$t, null];
-      $ficha = $fichas[$id] ?? [];
-      $d = DemandaRequisitos::aplicar(self::demanda($ticket, $llamada, [], [], $catalogo, $t['_creada'], $f['tema']), $ficha, $t['_creada'], $f['tema']);
-      if (array_diff_key($ficha, array_flip(DemandaRequisitos::ESPECIALES))) $conFicha++;
-      $cal = Calificacion::de($d, $ficha, $f['tema'], $t['_creada'], $corte ?? $ahora);
-      if ($d['canon_tope'] !== null) $topes[] = $d['canon_tope'];
-      $busquedas[] = ['mes' => (new DateTimeImmutable('@' . $t['_creada']))->setTimezone($zona)->format('Y-m'), 'demanda' => $d, 'ficha' => $ficha] + $cal;
+    $zona = new DateTimeZone(self::ZONA);
+    foreach (self::calificadas($db, $universo, $f['tema'], $corte, $ahora) as $x) {
+      if (array_diff_key($x['ficha'], array_flip(DemandaRequisitos::ESPECIALES))) $conFicha++;
+      if ($x['demanda']['canon_tope'] !== null) $topes[] = $x['demanda']['canon_tope'];
+      $busquedas[] = ['mes' => (new DateTimeImmutable('@' . $x['creada']))->setTimezone($zona)->format('Y-m')] + $x;
     }
     $consolidado = null;
     // incluir_necesidades=1: también la otra operación, para contar una sola vez las necesidades que admiten las dos.
@@ -414,6 +400,105 @@ class DemandaArriendo
     }
     $vigentes = DemandaRequisitos::vigentes($filas, $corte);
     return array_filter(array_map(fn($c) => DemandaRequisitos::acumulada($c, $vigentes), $cadenas));
+  }
+
+  /** Tareas con algo por hacer con fecha de hoy en adelante, como proxima_accion del detalle: [_ID => true]. */
+  private static function conProximoPaso(mysqli $db, array $ids, int $ahora): array
+  {
+    $p = DB_PREFIX;
+    $hoy = strtotime('today', $ahora);
+    $cols = self::columnas($db, "{$p}jet_cct_tickets");
+    $out = [];
+    foreach (array_chunk($ids, 1000) as $lote) {
+      $n = implode(',', $lote);
+      $sel = implode(', ', array_filter(['_ID', isset($cols['fecha_retomar']) ? 'fecha_retomar' : null, isset($cols['fecha_recordatorio']) ? 'fecha_recordatorio' : null]));
+      foreach (self::q($db, "SELECT {$sel} FROM {$p}jet_cct_tickets WHERE _ID IN ({$n})") as $r) foreach (['fecha_retomar', 'fecha_recordatorio'] as $c) if ((self::ts($r[$c] ?? null) ?? 0) >= $hoy) $out[(int) $r['_ID']] = true;
+      if (self::existe($db, 'calendario_actividades')) foreach (self::q($db, "SELECT id_ticket, fecha_inicio, estado FROM calendario_actividades WHERE id_ticket IN ({$n}) AND fecha_inicio >= '" . date('Y-m-d H:i:s', $ahora) . "'") as $r) if (ReporteCitas::estado($r['estado']) === 'pendiente') $out[(int) $r['id_ticket']] = true;
+      if (self::existe($db, "{$p}jet_cct_log_llamadas")) foreach (self::q($db, "SELECT id_ticket, siguiente_contacto FROM {$p}jet_cct_log_llamadas WHERE TRIM(COALESCE(siguiente_contacto, '')) <> '' AND TRIM(id_ticket) IN ('" . implode("','", $lote) . "')") as $r) if ((self::ts($r['siguiente_contacto']) ?? 0) >= $hoy) $out[(int) $r['id_ticket']] = true;
+    }
+    return $out;
+  }
+
+  /**
+   * Cada búsqueda del universo por su última tarea, con lo que pide, su ficha y su calificación: [id_busqueda => ['creada' =>
+   * de esa tarea, 'demanda', 'ficha'] + Calificacion::de()].
+   */
+  private static function calificadas(mysqli $db, array $universo, string $tema, ?int $corte, int $ahora): array
+  {
+    $fichas = self::fichas($db, array_column($universo['filas'], '_ID'), $universo['busquedas'], $corte);
+    $ultimas = [];
+    foreach ($universo['filas'] as $t) {
+      $t['_creada'] = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
+      if ($t['_creada'] === null) continue;
+      $k = $universo['busquedas'][(int) $t['_ID']]['origen'] ?? (int) $t['_ID'];
+      if (!isset($ultimas[$k]) || [$t['_creada'], (int) $t['_ID']] > [$ultimas[$k]['_creada'], (int) $ultimas[$k]['_ID']]) $ultimas[$k] = $t;
+    }
+    $ids = array_map(fn($t) => (int) $t['_ID'], array_values($ultimas));
+    $solicitudes = self::solicitudes($db, $ids);
+    $siguen = self::conProximoPaso($db, $ids, $ahora);
+    $catalogo = self::catalogoBarrios($db);
+    $out = [];
+    foreach ($ultimas as $k => $t) {
+      $id = (int) $t['_ID'];
+      [$ticket, $llamada] = $solicitudes[$id] ?? [$t, null];
+      $ficha = $fichas[$id] ?? [];
+      $d = DemandaRequisitos::aplicar(self::demanda($ticket, $llamada, [], [], $catalogo, $t['_creada'], $tema), $ficha, $t['_creada'], $tema);
+      $out[$k] = ['creada' => $t['_creada'], 'demanda' => $d, 'ficha' => $ficha] + Calificacion::de($d, $ficha, $tema, $t['_creada'], $corte ?? $ahora,
+        ['contacto' => self::claveContacto($t) !== null, 'responsable' => !in_array(trim((string) $t['id_empleado']), ['', '0'], true), 'proxima_accion' => isset($siguen[$id]), 'abierta' => !self::estaCerrada((string) $t['estado'], (string) $t['estado_comercial'])]);
+    }
+    return $out;
+  }
+
+  /**
+   * Las necesidades que empezaron en el período, para los resultados de campañas: [raíz => ['lineas', 'busquedas', 'tareas' => la
+   * primera primero, 'creada', 'calificada', 'excepcion', 'calificada_ts']]. Una necesidad en arriendo y en compra es una. Una
+   * búsqueda que venía de antes del período no entra: ya se contó en el suyo.
+   */
+  public static function necesidadesDelPeriodo(mysqli $db, array $temas, string $desde, string $hasta, int $ahora): array
+  {
+    $raices = self::raicesNecesidad($db, self::filasEspeciales($db), null);
+    $ini = (new DateTimeImmutable($desde, new DateTimeZone(self::ZONA)))->getTimestamp();
+    $out = [];
+    foreach ($temas as $tema) {
+      $u = self::tareasDelPeriodo($db, $tema, $desde, $hasta);
+      $tareas = $creadas = [];
+      foreach ($u['filas'] as $t) {
+        $k = $u['busquedas'][(int) $t['_ID']]['origen'] ?? (int) $t['_ID'];
+        $ts = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
+        if ($ts !== null) $creadas[$k][(int) $t['_ID']] = $ts;
+      }
+      // La primera tarea puede ser de antes, o un duplicado que no está en el universo.
+      $faltan = array_values(array_filter(array_keys($creadas), fn($k) => !isset($creadas[$k][$k])));
+      foreach (array_chunk($faltan, 1000) as $lote) foreach (self::q($db, 'SELECT _ID, fecha, cct_created FROM ' . DB_PREFIX . 'jet_cct_tickets WHERE _ID IN (' . implode(',', $lote) . ')') as $t) {
+        $ts = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
+        if ($ts !== null) $creadas[(int) $t['_ID']][(int) $t['_ID']] = $ts;
+      }
+      foreach (self::calificadas($db, $u, $tema, null, $ahora) as $k => $x) {
+        $suyas = $creadas[$k] ?? [];
+        if (!$suyas || min($suyas) < $ini) continue;
+        asort($suyas);
+        $c = $x['calificacion'];
+        $primera = $x['ficha']['calificacion'] ?? null;
+        $si = $c['estado'] === 'calificada' || ($primera['valor']['estado'] ?? null) === 'calificada';
+        $raiz = $raices[$k] ?? $k;
+        $ts = $primera['ts'] ?? ($c['calificada_desde'] !== null ? strtotime($c['calificada_desde']) : min($suyas));
+        $o = $out[$raiz] ?? ['lineas' => [], 'busquedas' => [], '_tareas' => [], 'creada' => PHP_INT_MAX, 'calificada' => false, 'excepcion' => false, 'calificada_ts' => null];
+        $o['lineas'][] = $tema === 'Venta' ? 'venta' : 'arriendo';
+        $o['busquedas'][] = (int) $k;
+        $o['_tareas'] += $suyas;
+        $o['creada'] = min($o['creada'], min($suyas));
+        $o['excepcion'] = $o['excepcion'] || $c['estado'] === 'excepcion';
+        if ($si) $o['calificada_ts'] = min($ts, $o['calificada_ts'] ?? $ts);
+        $o['calificada'] = $o['calificada'] || $si;
+        $out[$raiz] = $o;
+      }
+    }
+    foreach ($out as &$o) {
+      asort($o['_tareas']);
+      $o = ['tareas' => array_keys($o['_tareas']), 'lineas' => array_values(array_unique($o['lineas']))] + array_diff_key($o, ['_tareas' => 1]);
+    }
+    unset($o);
+    return $out;
   }
 
   /** Las filas de la ficha que no son un dato de lo que busca: cambios de operación y necesidades unidas. */

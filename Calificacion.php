@@ -68,6 +68,7 @@ class Calificacion
   private static function aplica(array $regla, string $operacion, array $datos): ?bool
   {
     $c = [];
+    if (!empty($regla['abierta'])) $c[] = ($datos['abierta']['valor'] ?? true) === true;
     if (isset($regla['operacion'])) $c[] = $operacion === '' ? null : $operacion === $regla['operacion'];
     $tipo = self::valor('tipo_inmueble', $datos);
     if (isset($regla['tipos'])) $c[] = $tipo === null ? null : in_array($tipo, $regla['tipos'], true);
@@ -114,10 +115,15 @@ class Calificacion
     return $datos;
   }
 
-  /** La calificación de una búsqueda y, de cada dato, si aplica, qué tan importante es, si se confirmó, de dónde sale y cuándo. */
-  public static function de(array $d, array $ficha, string $tema, ?int $creada, int $corte): array
+  /** $gestion: ['contacto' => bool, 'responsable' => bool, 'proxima_accion' => bool, 'abierta' => bool]. La fecha en que el panel la vio calificada por
+   * primera vez (campo calificacion) se conserva aunque después cambie algo.
+   * La calificación de una búsqueda y, de cada dato, si aplica, qué tan importante es, si se confirmó, de dónde sale y cuándo.
+   */
+  public static function de(array $d, array $ficha, string $tema, ?int $creada, int $corte, array $gestion = []): array
   {
     $datos = self::conocidos($d, $ficha, $tema, $creada);
+    // Lo que no dice el cliente sino la tarea: si se le puede contactar, quién responde y si hay un próximo paso con fecha.
+    foreach ($gestion as $k => $si) if ($si || $k === 'abierta') $datos[$k] = ['estado' => 'confirmado', 'valor' => $si, 'ts' => $creada, 'de_tarea' => true];
     $version = self::version($corte);
     $ex = $ficha['excepcion'] ?? null;
     $r = self::evaluar($tema, $datos, is_array($ex['valor'] ?? null) ? (array) ($ex['valor']['campos'] ?? []) : [], $version);
@@ -146,7 +152,7 @@ class Calificacion
     }
     return ['atributos' => $atributos, 'calificacion' => [
       'estado' => $r['estado'], 'completa' => $r['completa'], 'version_reglas' => $version['version'], 'reglas_desde' => $version['desde'], 'campos_pendientes' => $r['pendientes'],
-      'pendiente_desde' => $pend ? $iso(min($pend)) : null, 'calificada_desde' => !$r['pendientes'] && $listos ? $iso(max($listos)) : null,
+      'pendiente_desde' => $pend ? $iso(min($pend)) : null, 'calificada_desde' => !$r['pendientes'] && $listos ? $iso(max($listos)) : null, 'calificada_en' => $iso($ficha['calificacion']['ts'] ?? null),
       'excepcion' => $r['estado'] === 'calificada_con_excepcion' ? ['fecha' => $iso($ex['ts'] ?? null), 'id_empleado' => ($ex['quien'] ?? '') !== '' ? (string) $ex['quien'] : null] : null,
     ]];
   }

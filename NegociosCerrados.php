@@ -316,6 +316,12 @@ class NegociosCerrados
     return CalidadAtencion::existe($db, $tabla) ? array_column(CalidadAtencion::q($db, "SHOW COLUMNS FROM `{$tabla}`"), 'Field') : [];
   }
 
+  /** Los mismos negocios para otros informes, sin su código. */
+  public static function delPeriodo(mysqli $db, int $ini, int $fin, array $lineas): array
+  {
+    return array_map(fn($f) => array_diff_key($f, ['_codigo' => 1]), self::cargar($db, $ini, $fin, $lineas, time()));
+  }
+
   private static function cargar(mysqli $db, int $ini, int $fin, array $lineas, int $ahora): array
   {
     $p = DB_PREFIX;

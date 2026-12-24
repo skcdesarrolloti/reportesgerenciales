@@ -268,7 +268,7 @@ class MediosOrigen
     if (!$ids || !self::existe($db, 'portal_origins')) return [];
     $out = [];
     foreach (array_chunk($ids, 1000) as $lote) {
-      foreach (self::q($db, 'SELECT ticket_id, first_channel, assisting, status FROM portal_origins WHERE ticket_id IN (' . implode(',', $lote) . ')') as $r) $out[(int) $r['ticket_id']] = $r;
+      foreach (self::q($db, 'SELECT ticket_id, first_channel, first_on, first_has_time, assisting, status FROM portal_origins WHERE ticket_id IN (' . implode(',', $lote) . ')') as $r) $out[(int) $r['ticket_id']] = $r;
     }
     return $out;
   }

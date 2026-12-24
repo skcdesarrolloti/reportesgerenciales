@@ -65,6 +65,8 @@ class ApiCatalogo
       'historial', 'reportes/estudios-aseguradoras',
       // Informe de promoción al propietario (OwnerReportSource).
       'reportes/demanda/territorio', 'reportes/oferta/cobertura',
+      // Promoción › Campañas y resultados (CampaignResults).
+      'reportes/mercadeo/campanas',
     ],
     // Panel inmobiliario (control-servicios-inmobiliarios, EmployeeBudgetReport): Métricas › presupuesto y su API.
     'panel inmobiliario' => [

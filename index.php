@@ -63,6 +63,7 @@ require_once __DIR__ . '/MotivosCierre.php';
 require_once __DIR__ . '/ControlCierres.php';
 require_once __DIR__ . '/NegociosCerrados.php';
 require_once __DIR__ . '/MercadeoOportunidades.php';
+require_once __DIR__ . '/CampanasMercadeo.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
@@ -511,6 +512,10 @@ switch ($route) {
   case 'reportes/mercadeo/origenes':
     if ($method !== 'GET') method_not_allowed('GET');
     MediosOrigen::origenes();
+    break;
+  case 'reportes/mercadeo/campanas':
+    if ($method !== 'GET') method_not_allowed('GET');
+    CampanasMercadeo::reporte();
     break;
   case 'reportes/mercadeo/oportunidades':
     if ($method !== 'GET') method_not_allowed('GET');

@@ -73,8 +73,9 @@ class MercadeoOportunidades
   }
 
   /**
-   * Calificación propuesta (criterio v1, pendiente de aprobación comercial): unidad identificable (ref, o tipo y barrio),
-   * modalidad conocida y próximo paso registrado (la tarea de captación lo es). Sin ninguno de los datos: desconocida.
+   * Calificación (criterio de gerencia, decisión 5, 2026-12-24): contacto, para qué lo ofrece (modalidad), inmueble identificable
+   * (ref, o tipo y barrio), responsable y, mientras siga abierta, un próximo paso con fecha. La autorización del propietario no se
+   * registra en la tarea: no se exige y el meta lo dice. Sin ninguno de los datos del inmueble: desconocida.
    * Las tareas repetidas o trasladadas quedan descartadas.
    */
   public static function calificacion(array $o): array
@@ -84,6 +85,8 @@ class MercadeoOportunidades
     if ($o['ref'] === null && ($o['necesidad']['tipo'] === null || $o['necesidad']['barrio'] === null)) $faltan[] = 'unidad_identificable';
     if ($o['modalidad'] === null) $faltan[] = 'modalidad';
     if (count($faltan) === 2 && $o['necesidad']['tipo'] === null && $o['necesidad']['barrio'] === null) return ['estado' => 'desconocida', 'faltan' => $faltan];
+    foreach (['contacto', 'responsable'] as $k) if (empty($o[$k])) $faltan[] = $k;
+    if (in_array($o['estado'], ['en_gestion', 'pausada'], true) && empty($o['proximo_paso'])) $faltan[] = 'proxima_accion';
     return ['estado' => $faltan ? 'incompleta' : 'calificada', 'faltan' => $faltan];
   }
 
@@ -241,7 +244,8 @@ class MercadeoOportunidades
       ],
       '_ts' => ['creada_en' => $creada, 'captada' => $captada, 'publicada' => $publicada, 'updated_at' => max($ultima ?? 0, $r['actualizado'] ?? 0) ?: null],
     ];
-    $o['calificacion'] = self::calificacion(['estado' => $estado, 'ref' => $o['ref'], 'modalidad' => $modalidad, 'necesidad' => $o['necesidad']]) + ['criterio' => 'propuesto_v1'];
+    $o['calificacion'] = self::calificacion(['estado' => $estado, 'ref' => $o['ref'], 'modalidad' => $modalidad, 'necesidad' => $o['necesidad'],
+      'contacto' => $o['id_propietario'] !== null, 'responsable' => !in_array($o['procedencia']['id_responsable'], [null, '0'], true), 'proximo_paso' => $o['gestion']['proxima_accion'] !== null && strtotime($o['gestion']['proxima_accion']['fecha']) >= strtotime('today')]) + ['criterio' => 'gerencia_v2'];
     if ($o['calificacion']['estado'] === 'calificada') {
       $o['gestion']['calificada_en'] = $o['gestion']['creada_en'];
       $o['_ts']['calificada_en'] = $creada;
@@ -516,7 +520,7 @@ class MercadeoOportunidades
     return [
       'universo' => 'Cada tarea comercial de tema Captación o Recaptación es una oportunidad de propietario, con o sin captación. Una tarea con varios inmuebles ligados da una por inmueble: la primera conserva OP-T<id> y las demás OP-T<id>-<ref>. Las precaptaciones sin tarea son contactos (reportes/precaptaciones/conversion).',
       'estado' => 'publicada y captada salen de los eventos del inmueble con fecha hasta el corte (o del estado Captado si la tarea no tiene ficha ligada: captada_sin_ficha); perdida = tarea cerrada sin captación; descartada = Duplicado o Trasladado; pausada = Postergado; en_gestion = abierta. El estado comercial es el de hoy.',
-      'calificacion' => 'Criterio propuesto v1, pendiente de aprobación comercial: unidad identificable (ref, o tipo y barrio), modalidad conocida y próximo paso registrado (la tarea de captación). calificada_en = creación de la tarea; el panel no guarda la historia de la calificación. Sin ningún dato: desconocida.',
+      'calificacion' => 'Criterio de gerencia (gerencia_v2, desde el 24 de diciembre de 2026): contacto, modalidad conocida, inmueble identificable (ref, o tipo y barrio), responsable y, si sigue abierta, próximo paso con fecha sin vencer. La autorización del propietario no se registra en la tarea y no se exige. calificada_en = creación de la tarea; el panel no guarda la historia de la calificación. Sin ningún dato: desconocida.',
       'meta' => 'La meta de captación cuenta solo las nuevas (decisión de Dirección, 22-dic-2026). resultado.tipo_captacion: nueva o recaptacion según el hecho de captación o la ficha del inmueble; null si no hay inmueble ligado. cuenta_para_la_meta es true solo para las nuevas. La cifra oficial de la meta sigue en ejecucion/mensual, que ya cuenta solo fichas nuevas por su publicación.',
       'conciliacion' => 'Lo que no cuadra entre la tarea y el inmueble: captada_sin_inmueble, fecha_de_captacion_no_coincide (el inmueble ligado se captó mucho antes de crear la tarea), publicada_y_la_tarea_dice_otra_cosa (el inmueble ya se publicó; si sigue por publicar no se marca), estados_que_no_coinciden y repetida_sin_la_otra_tarea. ref_sugerida es el inmueble que el panel le mencionó al propietario al publicar: es una pista. Se corrige en el panel comercial › Captaciones por revisar; esta ruta no cambia nada.',
       'proxima_accion' => 'Fecha para retomar (con el texto de lo que se va a hacer), próxima cita del calendario o recordatorio. null en una oportunidad abierta = nadie ha dejado un próximo paso. alertas: las que el panel tiene abiertas para esa tarea. traslado_por_aceptar_desde: quien la recibió todavía no la acepta y responde quien la entregó.',

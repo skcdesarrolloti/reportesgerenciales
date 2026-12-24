@@ -14,7 +14,7 @@ class DemandaRequisitos
 {
   const TABLA = 'scm_client_requirements';
   const CON_VALOR = ['obligatorio', 'deseable', 'confirmado'];
-  const ESPECIALES = ['operacion', 'necesidad', 'excepcion'];
+  const ESPECIALES = ['operacion', 'necesidad', 'excepcion', 'calificacion'];
   /** Plazo de compra => días. Copia de ClientRequirements::PURCHASE_TERMS: mantener ambas iguales. */
   const PLAZOS_COMPRA = ['Lo antes posible' => 0, 'En un mes' => 30, 'En tres meses' => 90, 'En seis meses' => 180, 'En un año o más' => 365];
 
@@ -55,6 +55,8 @@ class DemandaRequisitos
       if ($corte !== null && $ts > $corte) continue;
       // Al pasar de comprar a arrendar (o al revés) el presupuesto se pregunta otra vez: el de compra no es un canon.
       if ($f['campo'] === 'operacion') unset($out[(int) $f['id_ticket']]['presupuesto'], $out[(int) $f['id_ticket']]['flexibilidad_presupuesto']);
+      // De la calificación vale la primera vez.
+      if ($f['campo'] === 'calificacion' && isset($out[(int) $f['id_ticket']]['calificacion'])) continue;
       $valor = trim((string) $f['valor']) !== '' ? json_decode((string) $f['valor'], true) : null;
       $out[(int) $f['id_ticket']][(string) $f['campo']] = ['estado' => (string) $f['estado'], 'valor' => $valor, 'ts' => $ts] + (isset($f['id_empleado']) ? ['quien' => (string) $f['id_empleado']] : []);
     }

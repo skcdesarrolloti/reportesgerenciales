@@ -1,8 +1,21 @@
 {
-    "version": "1.35.0",
+    "version": "1.36.0",
     "fecha": "2026-12-24",
-    "huella": "f62abedc24d5",
+    "huella": "0a71a61e223c",
     "historial": [
+        {
+            "version": "1.36.0",
+            "fecha": "2026-12-24",
+            "huella": "0a71a61e223c",
+            "resumen": "Campañas y origen de negocios (decisiones de gerencia): oportunidades, calificadas, asistencias, negocios y gasto por campaña; calificación con la regla de gerencia (versión 2) y calificada_en",
+            "detalle": {
+                "agregadas": [
+                    "reportes/mercadeo/campanas"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.35.0",
             "fecha": "2026-12-24",
@@ -2201,6 +2214,20 @@
                 "GET"
             ],
             "parametros": [
+                "year"
+            ]
+        },
+        "reportes/mercadeo/campanas": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "campana",
+                "linea",
+                "medio",
+                "month_from",
+                "month_to",
+                "publico",
                 "year"
             ]
         },

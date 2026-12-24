@@ -55,7 +55,7 @@ Respuesta a «SKC · 2.1» (complemento de ficha y validación). Primero se busc
 - **`operacion`**: lo que pidió primero, lo vigente y sus cambios. Con `ficha_al`, cada tarea sale en la operación que buscaba ese día.
 - En `reportes/demanda/caracterizacion`: `calificacion` (total, por mes y qué falta más), `aplicables` por característica, `fiable_desde` y, con `incluir_necesidades=1`, `necesidades.unicas` entre las dos operaciones.
 - El motivo de una excepción es un texto interno: no se entrega.
-- Las reglas están en `calificacion_reglas.json`, copia igual del panel. Empezaron el 2026-12-23: antes, `pendiente` significa que no se preguntaba.
+- Las reglas están en `calificacion_reglas.json`, copia igual del panel. Empezaron el 2026-12-23: antes, `pendiente` significa que no se preguntaba. Desde el 2026-12-24 rige la versión 2, la de gerencia (contacto, zona o flexibilidad, presupuesto, plazo, responsable y próximo paso con fecha). `calificada_en` es la primera vez que el panel la vio calificada; `calificada_desde`, desde cuándo se sabe lo último que faltaba.
 
 ## Pendiente
 

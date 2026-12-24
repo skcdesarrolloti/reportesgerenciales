@@ -51,7 +51,7 @@ Control de sincronización: `control.total` y `control.huella` (igual = nada cam
 | Necesidad | id_solicitud_mercadeo | null | **Falta registrarlo** |
 | | barrio, tipo, estrato, canon o precio | `necesidad.*` con `barrio_ids` del directorio | Valores de **hoy** de la tarea (el panel no guarda historia); estrato de la ficha |
 | Gestión | creada_en | `gestion.creada_en` | Disponible |
-| | calificada_en | `gestion.calificada_en` = creación de la tarea si cumple el criterio propuesto | **Reconstruido** (sin historia de la calificación) |
+| | calificada_en | `gestion.calificada_en` = creación de la tarea si cumple el criterio | **Reconstruido** (sin historia de la calificación) |
 | | estado, motivo de pérdida | `gestion.estado`, `gestion.motivo_perdida{texto, codigo, categoria}` | Disponible (motivo con código fijo y las ocho categorías del panel) |
 | | última gestión, próxima acción, vencimiento | `gestion.ultima_gestion`, `gestion.proxima_accion{tipo, fecha, vencida}` | Fecha de retomar, próxima cita del calendario o recordatorio. `texto`: lo que se hará al retomarla, desde que el panel lo pide (1.23.0) |
 | Resultado | ref, id_captacion, id_ciclo, fechas | `resultado.*` desde la historia del inmueble; colocación con `id_colocacion` | Disponible |
@@ -62,7 +62,7 @@ La **fecha inicial fiable de cada campo** la calcula la ruta sobre el universo f
 
 ## Definiciones aplicadas
 
-- **Calificada (criterio propuesto v1, pendiente de aprobación comercial):** unidad identificable (ref, o tipo y barrio), modalidad conocida y próximo paso registrado (la tarea de captación lo es). Sin ningún dato: `desconocida`; con alguno: `incompleta`. Repetidas o trasladadas: `descartada`. Pendientes y descartadas se cuentan por separado.
+- **Calificada (criterio de gerencia, `gerencia_v2`, desde el 24/12/2026):** contacto, modalidad conocida, inmueble identificable (ref, o tipo y barrio), responsable y, si sigue abierta, próximo paso con fecha sin vencer. La autorización del propietario no se registra y no se exige. `calificacion.faltan` dice qué falta. Hasta la 1.35.0 no se pedían contacto, responsable ni próximo paso.
 - **Estado:** `publicada` y `captada` salen de los eventos del inmueble con fecha hasta el corte (o del estado Captado si no hay ficha ligada: `captada_sin_ficha`); `perdida` = cerrada sin captación; `pausada` = postergada; `en_gestion` = abierta.
 - **Atribución:** sin evidencia todo es `sin_atribuir`. Compatibilidad o tarea vinculada no prueban gestión de Mercadeo.
 - **Cohorte y ejecución:** `resumen.cohorte` va por el mes de la fecha base y `resumen.ejecucion` por el mes de la captación o publicación. No se suman.

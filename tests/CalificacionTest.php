@@ -20,16 +20,17 @@ $N = 'NecesidadesDemanda';
 $reglas = Calificacion::reglas();
 foreach ($reglas['casos'] as $c) {
   $datos = array_map(fn($x) => ['estado' => $x[0], 'valor' => $x[1]], $c['datos']);
-  $r = Calificacion::evaluar($c['operacion'], $datos, $c['excepcion'] ?? [], $reglas['versiones'][0]);
+  $r = Calificacion::evaluar($c['operacion'], $datos, $c['excepcion'] ?? [], $reglas['versiones'][($c['version'] ?? 1) - 1]);
   ok([$r['estado'], $r['pendientes'], $r['completa']] === [$c['estado'], $c['pendientes'], $c['completa']]
     && (!isset($c['no_aplican']) || $c['no_aplican'] === array_keys(array_filter($r['campos'], fn($x) => $x['aplica'] === false))), $c['caso']);
 }
 $panel = __DIR__ . '/../../../control-servicios-comerciales/resources/calificacion/reglas.json';
 if (is_file($panel)) ok(file_get_contents($panel) === file_get_contents(__DIR__ . '/../calificacion_reglas.json'), 'las reglas son las del panel');
-ok(!array_diff(array_keys($reglas['versiones'][0]['campos']), array_merge(['operacion', 'financiacion_preaprobada'], array_keys(Calificacion::MEDIDA))) && !array_diff(Calificacion::MEDIDA, array_keys($R::MEDIDAS)), 'cada dato de las reglas tiene su medida');
+ok(!array_diff(array_keys($reglas['versiones'][0]['campos']), array_merge(['operacion', 'financiacion_preaprobada', 'contacto', 'responsable', 'proxima_accion'], array_keys(Calificacion::MEDIDA))) && !array_diff(Calificacion::MEDIDA, array_keys($R::MEDIDAS)), 'cada dato de las reglas tiene su medida');
 
 $creada = $ts('2027-01-05 10:00:00');
-$corte = $ts('2027-02-01 10:00:00');
+// Los ejemplos de ficha se escribieron con la primera versión; la de gerencia va en los casos compartidos y al final.
+$corte = $ts('2026-12-23 20:00:00');
 $x = fn($estado, $valor = null, $fecha = '2027-01-06 10:00:00') => ['estado' => $estado, 'valor' => $valor, 'ts' => $ts($fecha)];
 
 // 1. Anuncio mixto, solo comprador
@@ -99,6 +100,16 @@ $cam = $N::cambios([$f(7, 'operacion', 'confirmado', ['de' => 'Venta', 'a' => 'A
 ok($N::operacionAl('Arriendo', $cam[7], $ts('2027-01-31 23:59:59')) === 'Venta' && $N::operacionAl('Arriendo', $cam[7], $ts('2027-02-28 23:59:59')) === 'Arriendo', 'el corte anterior conserva lo que buscaba');
 ok($N::movidas($cam, 'Venta', $ts('2027-01-31 23:59:59')) === ['entran' => [7], 'salen' => []] && $N::movidas($cam, 'Arriendo', $ts('2027-01-31 23:59:59')) === ['entran' => [], 'salen' => [7]] && $N::movidas($cam, 'Venta', $ts('2027-03-01 00:00:00')) === ['entran' => [], 'salen' => []], 'a ese corte sale en compra y no en arriendo');
 ok($N::operacion('Arriendo', $cam[7], null)['solicitada'] === 'Venta' && $N::operacion('Venta', [], null) === ['solicitada' => 'Venta', 'vigente' => 'Venta', 'al_corte' => 'Venta', 'cambios' => []], 'operación solicitada y vigente');
+
+// La regla de gerencia (versión 2) con lo que dice la tarea
+$g = ['contacto' => true, 'responsable' => true, 'proxima_accion' => true, 'abierta' => true];
+$t = ['_ID' => 9, 'barrio' => 'Manga', 'presupuesto' => '2000000'];
+$ficha = ['fecha_mudanza' => $x('deseable', '2027-03-01'), 'calificacion' => $x('confirmado', ['version' => 2], '2027-01-08 09:00:00')];
+$d = $R::aplicar(DemandaArriendo::demanda($t, null, [], [], [], $creada), $ficha, $creada, 'Arriendo');
+$c = Calificacion::de($d, $ficha, 'Arriendo', $creada, $ts('2027-02-01 10:00:00'), $g)['calificacion'];
+ok($c['version_reglas'] === 2 && $c['estado'] === 'calificada' && substr($c['calificada_en'], 0, 10) === '2027-01-08', 'con contacto, barrio, presupuesto, plazo, responsable y próximo paso está calificada, y conserva desde cuándo');
+$c = Calificacion::de($d, $ficha, 'Arriendo', $creada, $ts('2027-02-01 10:00:00'), ['proxima_accion' => false] + $g)['calificacion'];
+ok($c['estado'] === 'pendiente' && $c['campos_pendientes'] === ['proxima_accion'] && $c['calificada_en'] !== null, 'sin próximo paso vuelve a pendiente, pero la fecha en que se calificó no se pierde');
 
 echo $fallas ? "\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);
