@@ -4,7 +4,8 @@
 //
 // Fuente: wp_scm_client_requirements (SCM\Commercial\Requirements\ClientRequirements del panel comercial). Cada cambio es
 // una fila nueva: id_ticket, campo, estado, valor (JSON o vacío), id_empleado, fecha. La vigente es la última de cada campo.
-// Estados: obligatorio y deseable traen valor; sin_preferencia, no_aplica y por_confirmar no (nunca cero).
+// Estados: obligatorio, deseable y confirmado (un hecho, no una preferencia) traen valor; sin_preferencia, no_aplica y
+// por_confirmar no (nunca cero). ESPECIALES no son datos de lo que busca: ver NecesidadesDemanda y Calificacion.
 //
 // La ficha gana a lo que dicen la tarea y la llamada. En un traslado, lo que ya se confirmó en la tarea anterior de la misma
 // búsqueda se hereda, salvo lo que la nueva haya cambiado.
@@ -12,13 +13,15 @@
 class DemandaRequisitos
 {
   const TABLA = 'scm_client_requirements';
-  const CON_VALOR = ['obligatorio', 'deseable'];
+  const CON_VALOR = ['obligatorio', 'deseable', 'confirmado'];
+  const ESPECIALES = ['operacion', 'necesidad', 'excepcion'];
   /** Plazo de compra => días. Copia de ClientRequirements::PURCHASE_TERMS: mantener ambas iguales. */
   const PLAZOS_COMPRA = ['Lo antes posible' => 0, 'En un mes' => 30, 'En tres meses' => 90, 'En seis meses' => 180, 'En un año o más' => 365];
 
   /** Campos nuevos de demanda: null mientras el cliente no los haya confirmado. */
   const VACIOS = ['banos' => null, 'parqueaderos' => null, 'area_m2_minima' => null, 'area_m2_maxima' => null, 'amoblado' => null,
-    'caracteristicas_especiales' => null, 'urgencia_dias' => null, 'plazo_compra' => null, 'forma_pago' => null, 'financiacion_preaprobada' => null];
+    'caracteristicas_especiales' => null, 'urgencia_dias' => null, 'plazo_compra' => null, 'forma_pago' => null, 'financiacion_preaprobada' => null,
+    'flexibilidad_presupuesto' => null, 'tope_flexible_cop' => null, 'finalidad_compra' => null, 'finalidad_compra_detalle' => null, 'sector_economico' => null, 'area_clase' => null];
 
   /** Características que se miden: clave => [nombre, tema (vacío = los dos), campos de la ficha]. */
   const MEDIDAS = [
@@ -35,6 +38,9 @@ class DemandaRequisitos
     'amoblado' => ['Amoblado', '', ['amoblado']],
     'caracteristicas' => ['Características', '', ['caracteristicas']],
     'forma_pago' => ['Forma de pago', 'Venta', ['forma_pago']],
+    'finalidad' => ['Para qué compra', 'Venta', ['finalidad_compra']],
+    'flexibilidad' => ['Si puede ampliar el presupuesto', '', ['flexibilidad_presupuesto']],
+    'sector' => ['Sector económico', '', ['sector_economico']],
   ];
 
   /**
@@ -47,8 +53,10 @@ class DemandaRequisitos
     foreach ($filas as $f) {
       $ts = (int) $f['fecha'];
       if ($corte !== null && $ts > $corte) continue;
+      // Al pasar de comprar a arrendar (o al revés) el presupuesto se pregunta otra vez: el de compra no es un canon.
+      if ($f['campo'] === 'operacion') unset($out[(int) $f['id_ticket']]['presupuesto'], $out[(int) $f['id_ticket']]['flexibilidad_presupuesto']);
       $valor = trim((string) $f['valor']) !== '' ? json_decode((string) $f['valor'], true) : null;
-      $out[(int) $f['id_ticket']][(string) $f['campo']] = ['estado' => (string) $f['estado'], 'valor' => $valor, 'ts' => $ts];
+      $out[(int) $f['id_ticket']][(string) $f['campo']] = ['estado' => (string) $f['estado'], 'valor' => $valor, 'ts' => $ts] + (isset($f['id_empleado']) ? ['quien' => (string) $f['id_empleado']] : []);
     }
     return $out;
   }
@@ -90,10 +98,17 @@ class DemandaRequisitos
   {
     $d += self::VACIOS;
     if (($d['mudanza_inmediata'] ?? null) === true) $d['urgencia_dias'] = 0;
+    $ficha = array_diff_key($ficha, array_flip(self::ESPECIALES));
     if (!$ficha) return $d;
     $v = fn(string $c) => in_array($ficha[$c]['estado'] ?? '', self::CON_VALOR, true) ? $ficha[$c]['valor'] : null;
     $da = fn(string $c, string $estado) => ($ficha[$c]['estado'] ?? '') === $estado;
 
+    // Marcado «por confirmar» en la ficha: lo que dijera la tarea ya no se da por dicho.
+    if ($da('tipo_inmueble', 'por_confirmar')) $d['tipo_inmueble'] = null;
+    if ($da('destinacion', 'por_confirmar')) $d['destinacion'] = null;
+    if ($da('finalidad_compra', 'por_confirmar')) $d['finalidad_compra'] = 'por_confirmar';
+    if ($da('barrios', 'por_confirmar')) $d = ['barrios' => [], 'barrios_pedidos' => [], 'barrios_pedidos_claves' => [], 'preferencia_barrio' => 'no_registrada', 'barrio_principal' => null, 'barrios_alternativos' => []] + $d;
+    if ($da('presupuesto', 'por_confirmar')) $d = ['canon_tope' => null, 'canon_tope_fuente' => null, 'canon_minimo' => null, 'canon_incluye_administracion' => null, 'canon_incluye_administracion_estado' => null, 'precio_compra_maximo' => null, 'precio_compra_minimo' => null] + $d;
     if (is_string($v('tipo_inmueble'))) $d['tipo_inmueble'] = $v('tipo_inmueble');
     elseif ($da('tipo_inmueble', 'sin_preferencia')) $d['tipo_inmueble'] = null;
     if (is_string($v('destinacion'))) $d['destinacion'] = $v('destinacion');
@@ -111,6 +126,7 @@ class DemandaRequisitos
       $d['canon_tope_descartado'] = null;
       $d['canon_minimo'] = (int) ($p['min'] ?? 0) > 0 ? (int) $p['min'] : null;
       $d['canon_incluye_administracion'] = ['Si' => true, 'No' => false][$p['administracion'] ?? ''] ?? null;
+      $d['canon_incluye_administracion_estado'] = $tema === 'Venta' ? null : (['Si' => 'si', 'No' => 'no', 'No sabe' => 'no_sabe'][$p['administracion'] ?? ''] ?? null);
       if ($tema === 'Venta') { $d['precio_compra_maximo'] = $d['canon_tope']; $d['precio_compra_minimo'] = $d['canon_minimo']; }
     }
     foreach (['habitaciones', 'banos', 'parqueaderos'] as $c) if (is_int($v($c))) $d[$c] = $v($c);
@@ -119,6 +135,13 @@ class DemandaRequisitos
       $d['area_m2_maxima'] = isset($a['max']) ? (int) $a['max'] : null;
       $d['area_m2'] = $d['area_m2_minima'] !== null && $d['area_m2_minima'] === $d['area_m2_maxima'] ? $d['area_m2_minima'] : null;
     }
+    if (is_array($a)) $d['area_clase'] = isset($a['clase']) ? mb_strtolower((string) $a['clase'], 'UTF-8') : null;
+    if (is_array($x = $v('flexibilidad_presupuesto'))) {
+      $d['flexibilidad_presupuesto'] = ($x['respuesta'] ?? '') === 'Ampliable' ? 'ampliable' : 'fijo';
+      $d['tope_flexible_cop'] = $d['flexibilidad_presupuesto'] === 'ampliable' && (int) ($x['tope'] ?? 0) > 0 ? (int) $x['tope'] : null;
+    } elseif ($da('flexibilidad_presupuesto', 'por_confirmar')) $d['flexibilidad_presupuesto'] = 'por_confirmar';
+    if ($tema === 'Venta' && is_string($x = $v('finalidad_compra'))) $d = self::finalidad($x) + $d;
+    if (is_array($x = $v('sector_economico'))) $d['sector_economico'] = ['codigo' => $x['codigo'] ?? null, 'nombre' => (string) ($x['nombre'] ?? ''), 'detalle' => $x['detalle'] ?? null];
     if (is_array($v('estratos'))) $d['estratos_aceptados'] = array_values(array_map('intval', $v('estratos')));
     if ($v('amoblado') !== null) $d['amoblado'] = $v('amoblado') === 'Si';
     elseif ($da('amoblado', 'sin_preferencia')) $d['amoblado'] = 'indiferente';
@@ -153,6 +176,13 @@ class DemandaRequisitos
     return $d;
   }
 
+  /** Para qué compra, con su código. El detalle solo sale cuando no es una de las tres conocidas. */
+  public static function finalidad(string $texto): array
+  {
+    $codigo = Calificacion::finalidad($texto);
+    return ['finalidad_compra' => $codigo, 'finalidad_compra_detalle' => $codigo === 'otra' ? mb_substr($texto, 0, 80) : null];
+  }
+
   /**
    * De dónde se conoce una característica de una búsqueda y sus valores: declarado (lo dijo el cliente: ficha, tarea o
    * llamada), indicio (el texto de la solicitud), anuncio (el inmueble por el que preguntó) o sin_dato. Que le dé igual o que
@@ -164,6 +194,9 @@ class DemandaRequisitos
       if (($ficha[$campo]['estado'] ?? '') === 'sin_preferencia') return ['declarado', ['Le da igual']];
       if (($ficha[$campo]['estado'] ?? '') === 'no_aplica') return ['declarado', ['No aplica']];
     }
+    // Todo lo que la ficha dice de esa característica es que falta confirmarlo.
+    $dichos = array_filter(array_map(fn($c) => $ficha[$c]['estado'] ?? null, self::MEDIDAS[$medida][2]));
+    $porConfirmar = $dichos && !array_diff($dichos, ['por_confirmar']);
     $si = fn($x) => $x === null ? [] : [$x];
     $area = fn($x) => $x === null ? null : ($x < 50 ? 'Menos de 50 m²' : ($x < 80 ? '50 a 79 m²' : ($x < 120 ? '80 a 119 m²' : ($x < 200 ? '120 a 199 m²' : '200 m² o más'))));
     $u = $d['urgencia_dias'] ?? null;
@@ -182,7 +215,11 @@ class DemandaRequisitos
       'amoblado' => fn() => is_bool($d['amoblado'] ?? null) ? [$d['amoblado'] ? 'Amoblado' : 'Sin amoblar'] : [],
       'caracteristicas' => fn() => $d['caracteristicas_especiales'] ?? [],
       'forma_pago' => fn() => $si($d['forma_pago'] ?? null),
+      'finalidad' => fn() => $si(Calificacion::reglas()['finalidades_nombres'][$d['finalidad_compra'] ?? ''] ?? null),
+      'flexibilidad' => fn() => $si(['fijo' => 'No, es fijo', 'ampliable' => 'Sí, tiene un tope ampliado'][$d['flexibilidad_presupuesto'] ?? ''] ?? null),
+      'sector' => fn() => $si(isset($d['sector_economico']) ? $d['sector_economico']['nombre'] : null),
     ][$medida]();
+    if ($porConfirmar) $declarado = [];
     if ($declarado) return ['declarado', array_values(array_unique($declarado))];
     $indicio = [];
     foreach ($d['extraidos_de_texto'] ?? [] as $e) {
@@ -216,13 +253,19 @@ class DemandaRequisitos
   public static function caracterizar(array $busquedas, string $tema): array
   {
     $out = [];
+    $regla = array_flip(Calificacion::MEDIDA);
     foreach (self::MEDIDAS as $clave => [$nombre, $solo]) {
       if ($solo !== '' && $solo !== $tema) continue;
       $fuentes = ['declarado' => 0, 'indicio' => 0, 'anuncio' => 0, 'sin_dato' => 0];
       $meses = [];
       $valores = [];
+      $noAplican = $sinDefinir = 0;
       foreach ($busquedas as $b) {
         [$fuente, $lista] = self::medir($clave, $b['demanda'], $b['ficha'], $tema);
+        // Según las reglas de calificación: una bodega no tiene habitaciones y a una vivienda no se le pregunta el sector.
+        $aplica = array_key_exists($regla[$clave], $b['atributos'] ?? []) ? $b['atributos'][$regla[$clave]]['aplica'] : true;
+        if ($fuente !== 'declarado' && $aplica === false) $noAplican++;
+        if ($fuente !== 'declarado' && $aplica === null) $sinDefinir++;
         $fuentes[$fuente]++;
         $meses[$b['mes']] = $meses[$b['mes']] ?? ['busquedas' => 0, 'declarado' => 0];
         $meses[$b['mes']]['busquedas']++;
@@ -239,6 +282,8 @@ class DemandaRequisitos
       $total = count($busquedas);
       $out[] = ['clave' => $clave, 'nombre' => $nombre] + $fuentes + [
         'cobertura_pct' => $total ? round($fuentes['declarado'] / $total * 100, 1) : null,
+        'no_aplican' => $noAplican, 'sin_definir' => $sinDefinir, 'aplicables' => $total - $noAplican - $sinDefinir,
+        'cobertura_aplicables_pct' => $total - $noAplican - $sinDefinir > 0 ? round($fuentes['declarado'] / ($total - $noAplican - $sinDefinir) * 100, 1) : null,
         'por_mes' => array_map(fn($m, $x) => ['mes' => $m] + $x + ['cobertura_pct' => round($x['declarado'] / $x['busquedas'] * 100, 1)], array_keys($meses), $meses),
         'valores' => array_slice($filas, 0, 40), 'valores_total' => count($filas),
       ];

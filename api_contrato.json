@@ -1,8 +1,25 @@
 {
-    "version": "1.33.0",
+    "version": "1.34.0",
     "fecha": "2026-12-24",
-    "huella": "a52a8d4d5e30",
+    "huella": "0695ef36ca7c",
     "historial": [
+        {
+            "version": "1.34.0",
+            "fecha": "2026-12-24",
+            "huella": "0695ef36ca7c",
+            "resumen": "Ficha y calificación (2.1): tope ampliado, finalidad de compra, sector económico, calificación por búsqueda y por mes, y la misma necesidad en arriendo y compra",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/demanda/caracterizacion": {
+                        "parametros_nuevos": [
+                            "incluir_necesidades"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.33.0",
             "fecha": "2026-12-24",
@@ -2003,6 +2020,7 @@
                 "hasta",
                 "id_empleado",
                 "id_ticket",
+                "incluir_necesidades",
                 "limit",
                 "medio",
                 "month",

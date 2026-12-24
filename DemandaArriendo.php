@@ -27,6 +27,8 @@ require_once __DIR__ . '/MotivosEstudio.php';
 require_once __DIR__ . '/IntervencionesRecuperacion.php';
 require_once __DIR__ . '/OfertaCobertura.php';
 require_once __DIR__ . '/DemandaRequisitos.php';
+require_once __DIR__ . '/Calificacion.php';
+require_once __DIR__ . '/NecesidadesDemanda.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/ResultadoBusqueda.php';
 require_once __DIR__ . '/LlamadasVinculadas.php';
@@ -107,7 +109,12 @@ class DemandaArriendo
     $f = self::filtros($db, $alcance);
     $conLlamadas = self::siNo(param('incluir_llamadas', '0'));
     if ($conLlamadas && !LlamadasVinculadas::permitido((string) $f['rol'])) json(['success' => false, 'error' => true, 'message' => 'Las llamadas de cada tarea solo las consulta gerencia.'], 403);
+    $corte = self::corteFicha();
+    $especiales = self::filasEspeciales($db);
+    $cambios = NecesidadesDemanda::cambios($especiales);
+    if ($corte !== null) $f['movidas'] = NecesidadesDemanda::movidas($cambios, $f['tema'], $corte);
     $universo = self::universo($db, $f, true);
+    $raices = self::raicesNecesidad($db, $especiales, $corte);
     $repetidos = LlamadasVinculadas::repetidos($universo['filas'], $universo['busquedas']);
     // recurrentes=1: solo las tareas de contactos con dos o más búsquedas en el filtro.
     if (self::siNo(param('recurrentes', '0'))) {
@@ -121,7 +128,7 @@ class DemandaArriendo
     // incluir_oferta=1: oferta compatible al crear cada tarea (OfertaCobertura). Lee todo el inventario: pídalo solo si se usa.
     $indiceOferta = self::siNo(param('incluir_oferta', '0')) ? self::indiceOferta($db, $ahora) : null;
     $idsBarrios = OfertaCobertura::idsCatalogo($db);
-    $fichas = self::fichas($db, array_column($pagina['filas'], '_ID'), $universo['busquedas'], self::corteFicha());
+    $fichas = self::fichas($db, array_column($pagina['filas'], '_ID'), $universo['busquedas'], $corte);
     $inventario = OfertaCompatible::cargar($db, $ahora);
     $iniciales = self::fichas($db, array_column($pagina['filas'], '_ID'), $universo['busquedas'], null, true);
     $origenes = MediosOrigen::deTareas($db, MediosOrigen::cargar($db), $pagina['filas'], $universo['busquedas']);
@@ -136,7 +143,17 @@ class DemandaArriendo
       $tarea = $x['ticket'] ?? $t;
       $filas[count($filas) - 1]['oferta_al_solicitar'] = OfertaCompatible::evaluar(OfertaCompatible::requisitos($tarea, $x['llamadas'][(int) ($tarea['id_llamada'] ?? 0)] ?? null, $iniciales[$id] ?? [], $f['tema']),
         self::cuando($tarea['fecha'] ?? null, $tarea['cct_created'] ?? null)[0], $f['tema'], $inventario);
-      $filas[count($filas) - 1]['demanda']['barrios_aceptados'] = self::barriosAceptados($filas[count($filas) - 1]['demanda'], $idsBarrios);
+      $u = &$filas[count($filas) - 1];
+      $u['demanda']['barrios_aceptados'] = self::barriosAceptados($u['demanda'], $idsBarrios);
+      // Captaciones y duplicados no son una búsqueda: no se califican.
+      $cal = Calificacion::de($u['demanda'], $fichas[$id] ?? [], $f['tema'], self::cuando($tarea['fecha'] ?? null, $tarea['cct_created'] ?? null)[0], $corte ?? $ahora);
+      $u['demanda']['atributos'] = $cal['atributos'];
+      foreach (['habitaciones' => 'habitaciones', 'estratos' => 'estratos_aceptados', 'sector_economico' => 'sector_economico'] as $regla => $campo) if ($cal['atributos'][$regla]['aplica'] === false) $u['demanda'][$campo] = null;
+      $u['calificacion'] = $t['grupo'] === 'excluida' ? null : $cal['calificacion'];
+      $u['id_necesidad'] = NecesidadesDemanda::idNecesidad($raices[(int) $u['id_busqueda']] ?? (int) $u['id_busqueda']);
+      $u['necesidad_en_otra_operacion'] = isset($raices[(int) $u['id_busqueda']]);
+      $u['operacion'] = NecesidadesDemanda::operacion(trim((string) ($tarea['tema_ayuda'] ?? '')) ?: $f['tema'], $cambios[$id] ?? [], $corte);
+      unset($u);
     }
     $filas = ResultadoBusqueda::aplicar($db, $filas, $universo['busquedas'], $f['tema'], $ahora);
     if ($conLlamadas) $filas = LlamadasVinculadas::aplicar($db, $filas);
@@ -158,7 +175,7 @@ class DemandaArriendo
       'calidad_demanda' => self::siNo(param('incluir_calidad', '0')) ? self::calidadDemanda($db, $f) : null,
       'diccionario' => self::diccionario($universo['filas']),
       'filas' => $filas,
-      'fiable_desde' => ResultadoBusqueda::fiabilidad($db, $f['tema']),
+      'fiable_desde' => ResultadoBusqueda::fiabilidad($db, $f['tema']) + ['demanda' => Calificacion::FIABLE_DESDE],
       'meta' => self::meta() + ($conLlamadas ? LlamadasVinculadas::meta() : []),
     ]);
   }
@@ -173,8 +190,12 @@ class DemandaArriendo
     $db = db();
     $f = ['compradores' => true] + self::filtros($db, self::alcance());
     $ahora = time();
+    $corte = self::corteFicha();
+    $especiales = self::filasEspeciales($db);
+    $cambios = $corte !== null ? NecesidadesDemanda::cambios($especiales) : [];
+    if ($corte !== null) $f['movidas'] = NecesidadesDemanda::movidas($cambios, $f['tema'], $corte);
     $universo = self::universo($db, $f);
-    $fichas = self::fichas($db, array_column($universo['filas'], '_ID'), $universo['busquedas'], self::corteFicha());
+    $fichas = self::fichas($db, array_column($universo['filas'], '_ID'), $universo['busquedas'], $corte);
     $ultimas = [];
     foreach ($universo['filas'] as $t) {
       $t['_creada'] = self::cuando($t['fecha'] ?? null, $t['cct_created'] ?? null)[0];
@@ -193,9 +214,19 @@ class DemandaArriendo
       [$ticket, $llamada] = $solicitudes[$id] ?? [$t, null];
       $ficha = $fichas[$id] ?? [];
       $d = DemandaRequisitos::aplicar(self::demanda($ticket, $llamada, [], [], $catalogo, $t['_creada'], $f['tema']), $ficha, $t['_creada'], $f['tema']);
-      if ($ficha) $conFicha++;
+      if (array_diff_key($ficha, array_flip(DemandaRequisitos::ESPECIALES))) $conFicha++;
+      $cal = Calificacion::de($d, $ficha, $f['tema'], $t['_creada'], $corte ?? $ahora);
       if ($d['canon_tope'] !== null) $topes[] = $d['canon_tope'];
-      $busquedas[] = ['mes' => (new DateTimeImmutable('@' . $t['_creada']))->setTimezone($zona)->format('Y-m'), 'demanda' => $d, 'ficha' => $ficha];
+      $busquedas[] = ['mes' => (new DateTimeImmutable('@' . $t['_creada']))->setTimezone($zona)->format('Y-m'), 'demanda' => $d, 'ficha' => $ficha] + $cal;
+    }
+    $consolidado = null;
+    // incluir_necesidades=1: también la otra operación, para contar una sola vez las necesidades que admiten las dos.
+    if (self::siNo(param('incluir_necesidades', '0'))) {
+      $otra = ['tema' => $f['tema'] === 'Venta' ? 'Arriendo' : 'Venta'] + $f;
+      if ($corte !== null) $otra['movidas'] = NecesidadesDemanda::movidas($cambios, $otra['tema'], $corte);
+      $lineas = [];
+      foreach ([[$f['tema'], $universo], [$otra['tema'], self::universo($db, $otra)]] as [$linea, $u]) $lineas[$linea] = array_values(array_unique(array_map(fn($t) => (int) ($u['busquedas'][(int) $t['_ID']]['origen'] ?? $t['_ID']), $u['filas'])));
+      $consolidado = NecesidadesDemanda::consolidar($lineas, self::raicesNecesidad($db, $especiales, $corte));
     }
     json([
       'success' => true,
@@ -209,11 +240,17 @@ class DemandaArriendo
       'busquedas_con_ficha' => $conFicha,
       'presupuesto' => ['con_dato' => count($topes), 'percentil_25' => self::percentil($topes, 0.25), 'mediana' => self::percentil($topes, 0.5), 'percentil_75' => self::percentil($topes, 0.75), 'moneda' => 'COP'],
       'caracteristicas' => DemandaRequisitos::caracterizar($busquedas, $f['tema']),
+      'calificacion' => Calificacion::resumen($busquedas) + ['version_reglas' => Calificacion::version($corte ?? $ahora)['version'], 'reglas_desde' => Calificacion::version($corte ?? $ahora)['desde']],
+      'necesidades' => $consolidado,
+      'fiable_desde' => Calificacion::FIABLE_DESDE,
       'meta' => [
         'universo' => 'Búsquedas de ' . ($f['tema'] === 'Venta' ? 'compradores' : 'arrendatarios') . ' por fecha de creación de la tarea, sin captaciones, recaptaciones ni duplicados. Una tarea trasladada y su reemplazo son una búsqueda.',
         'fuentes' => 'declarado: lo dijo el cliente (ficha del cliente, tarea o llamada), también si dijo que le da igual. indicio: sale del texto de la solicitud y hay que confirmarlo. anuncio: es del inmueble por el que preguntó, no lo que pide. '
           . 'sin_dato: no se sabe. Las cuatro suman las búsquedas.',
         'valores' => 'Una búsqueda que acepta varios barrios, estratos o características suma en cada uno: los valores no se suman entre sí.',
+        'aplicables' => 'Por característica: aplicables = búsquedas - no_aplican - sin_definir. no_aplican: por el tipo o la destinación no se pregunta (una bodega no tiene habitaciones). sin_definir: todavía no se sabe si se pregunta. Use cobertura_aplicables_pct para el sector económico, la finalidad y lo que depende del tipo.',
+        'calificacion' => 'Calificada: se sabe lo necesario según la operación, el tipo y la destinación. Completa: además se sabe todo lo que se pregunta en ese caso. calificadas + con_excepcion + pendientes = busquedas. Las reglas empezaron el ' . Calificacion::reglas()['versiones'][0]['desde'] . ': lo anterior se mide igual, pero esos datos no se preguntaban, así que pendiente no significa mala atención.',
+        'necesidades' => 'Solo con incluir_necesidades=1. en_ambas: necesidades que el equipo marcó en arriendo y en compra; unicas las cuenta una sola vez.',
         'ficha' => 'La ficha del cliente existe en el panel comercial desde el 22 de diciembre de 2026 (en prueba). Lo anterior no se completa: habitaciones, baños, parqueaderos, área, estrato, amoblado y características solo salen de ella.',
       ],
     ]);
@@ -310,7 +347,7 @@ class DemandaArriendo
     foreach ($ids as $id) foreach ($cadenas[(int) $id] = DemandaRequisitos::cadena((int) $id, $busquedas) as $x) $todas[$x] = true;
     $filas = [];
     foreach (array_chunk(array_keys($todas), 1000) as $lote) {
-      foreach (self::q($db, "SELECT id_ticket, campo, estado, valor, fecha FROM {$tabla} WHERE id_ticket IN (" . implode(',', $lote) . ') ORDER BY id') as $r) $filas[] = $r;
+      foreach (self::q($db, "SELECT id_ticket, campo, estado, valor, id_empleado, fecha FROM {$tabla} WHERE id_ticket IN (" . implode(',', $lote) . ') ORDER BY id') as $r) $filas[] = $r;
     }
     if (!$filas) return [];
     if ($iniciales) {
@@ -320,6 +357,25 @@ class DemandaArriendo
     }
     $vigentes = DemandaRequisitos::vigentes($filas, $corte);
     return array_filter(array_map(fn($c) => DemandaRequisitos::acumulada($c, $vigentes), $cadenas));
+  }
+
+  /** Las filas de la ficha que no son un dato de lo que busca: cambios de operación y necesidades unidas. */
+  private static function filasEspeciales(mysqli $db): array
+  {
+    $tabla = DB_PREFIX . DemandaRequisitos::TABLA;
+    return self::existe($db, $tabla) ? self::q($db, "SELECT id_ticket, campo, estado, valor, fecha FROM {$tabla} WHERE campo IN ('operacion', 'necesidad') ORDER BY id") : [];
+  }
+
+  /** [id_busqueda => raíz] de las búsquedas unidas con otra de la otra operación. */
+  private static function raicesNecesidad(mysqli $db, array $especiales, ?int $corte): array
+  {
+    $vinculos = NecesidadesDemanda::vinculos($especiales, $corte);
+    if (!$vinculos) return [];
+    $ids = implode(',', array_unique(array_merge(...$vinculos)));
+    $porTema = $origen = [];
+    foreach (self::q($db, 'SELECT _ID, fecha, cct_created, cct_modified, estado, estado_comercial, celular_solicitante, celular_wsp, id_cliente, correo_solicitante, tema_ayuda FROM ' . DB_PREFIX . "jet_cct_tickets WHERE _ID IN ({$ids})") as $t) $porTema[self::clave((string) $t['tema_ayuda'])][] = $t;
+    foreach ($porTema as $tema => $tareas) $origen += self::origenes($db, ucfirst($tema), $tareas);
+    return NecesidadesDemanda::raices($vinculos, $origen);
   }
 
   /** ficha_al=AAAA-MM-DD: la ficha como estaba al final de ese día. Sin él, la de hoy. */
@@ -338,7 +394,7 @@ class DemandaArriendo
     $out = $de = [];
     foreach (array_chunk($ids, 1000) as $lote) {
       foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.id_inmueble, t.id_llamada,
-          {$to('barrios_pedidos')}, {$to('presupuesto_minimo')}, {$to('incluye_administracion')},
+          {$to('barrios_pedidos')}, {$to('presupuesto_minimo')}, {$to('incluye_administracion')}, {$to('proposito')},
           LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto
         FROM {$p}jet_cct_tickets t WHERE t._ID IN (" . implode(',', $lote) . ')') as $r) {
         $out[(int) $r['_ID']] = [$r, null];
@@ -352,7 +408,7 @@ class DemandaArriendo
     $lo = fn(string $c) => isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`";
     foreach (array_chunk(array_keys($de), 1000) as $lote) {
       foreach (self::q($db, "SELECT l._ID, l.fecha, l.cct_created, {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
-          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')},
+          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')},
           LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
         FROM {$ll} l WHERE l._ID IN (" . implode(',', $lote) . ')') as $r) $out[$de[(int) $r['_ID']]][1] = $r;
     }
@@ -561,7 +617,7 @@ class DemandaArriendo
   {
     $out = $f;
     $out['id_empleado'] = $f['ids'] ? implode(',', $f['ids']) : null;
-    unset($out['ids']);
+    unset($out['ids'], $out['movidas']);
     return $out;
   }
 
@@ -581,6 +637,9 @@ class DemandaArriendo
     $c = [];
     $c[] = "UPPER(TRIM(COALESCE(t.tema_ayuda, ''))) COLLATE utf8mb4_unicode_520_ci = '" .
       $db->real_escape_string(mb_strtoupper($f['tema'], 'UTF-8')) . "' COLLATE utf8mb4_unicode_520_ci";
+    // A un corte anterior, cada tarea en la operación que buscaba entonces (NecesidadesDemanda::movidas).
+    if (!empty($f['movidas']['salen'])) $c[0] = '(' . $c[0] . ' AND t._ID NOT IN (' . implode(',', $f['movidas']['salen']) . '))';
+    if (!empty($f['movidas']['entran'])) $c[0] = '(' . $c[0] . ' OR t._ID IN (' . implode(',', $f['movidas']['entran']) . '))';
     $c[] = $fecha . ' IS NOT NULL';
     if ($f['desde'] || $f['hasta']) {
       if ($f['desde']) $c[] = $fecha . " >= '" . $f['desde'] . " 00:00:00'";
@@ -809,7 +868,7 @@ class DemandaArriendo
     foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.cct_modified, t.fecha_actualizacion, t.tema_ayuda, t.medio, t.sucursal,
         t.estado, t.estado_comercial, t.estado_administrativo, t.id_empleado, t.nombre_empleado, t.id_creador, t.creador_por, t.id_llamada,
         t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.fecha_cita, t.fecha_recordatorio,
-        {$opc('barrios_pedidos')}, {$opc('presupuesto_minimo')}, {$opc('incluye_administracion')},
+        {$opc('barrios_pedidos')}, {$opc('presupuesto_minimo')}, {$opc('incluye_administracion')}, {$opc('proposito')},
         t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante, t.id_inmueble,
         LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto,
         {$opc('fecha_retomar')}, {$opc('motivo_cierre')}, {$opc('fecha_cierre')}, {$opc('motivo_postergacion')}
@@ -830,7 +889,7 @@ class DemandaArriendo
       $lo = function (string $c) use ($lc) { return isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`"; };
       foreach (self::q($db, "SELECT l._ID, l.id_ticket, l.fecha, l.cct_created, l.medio, l.id_empleado, l.merece_ticket,
           {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
-          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')},
+          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')},
           LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
         FROM {$llamadas} l WHERE {$donde}") as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
@@ -2494,6 +2553,8 @@ class DemandaArriendo
       // para quien ya los lee, pero ahí no son un canon.
       'precio_compra_maximo' => $tema === 'Venta' ? $tope : null,
       'precio_compra_minimo' => $tema === 'Venta' ? $minimo : null,
+      // «No sabe» es una respuesta; null es que no hay dato.
+      'canon_incluye_administracion_estado' => $tema === 'Venta' ? null : (['si' => 'si', 'no' => 'no', 'no sabe' => 'no_sabe'][self::clave((string) (($t['incluye_administracion'] ?? '') ?: ($llamada['incluye_administracion'] ?? '')))] ?? null),
       'moneda' => 'COP',
       'estratos_aceptados' => null,
       // El principal es el barrio de la solicitud, si el cliente lo pidió (el de un anuncio no cuenta).
@@ -2511,7 +2572,7 @@ class DemandaArriendo
       'precio_minimo_disponible' => null,
       'alternativas_presentadas' => array_map('strval', array_keys($cotizados)),
       'extraidos_de_texto' => $extraidos,
-    ];
+    ] + ($tema !== 'Venta' ? ['finalidad_compra' => 'no_aplica'] : (($para = trim((string) (($t['proposito'] ?? '') ?: ($llamada['proposito'] ?? '')))) !== '' ? DemandaRequisitos::finalidad($para) : []));
   }
 
   // Valores del campo barrio que dicen que el cliente no tiene preferencia (no son un barrio).
@@ -2904,6 +2965,8 @@ class DemandaArriendo
         'causa' => 'declarada = motivo_cierre elegido en el panel o campo del estudio (faltante, razon_desistido); inferida = palabras del último mensaje o aplazamiento, requiere revisión; desconocida = sin respaldo.',
         'intervencion_sin_respuesta' => IntervencionesRecuperacion::meta()['definicion'] . ' ' . IntervencionesRecuperacion::meta()['verificacion'] . ' Para un resultado, busque después la entrega (Arriendo) o la venta_confirmada (Venta) en la misma id_busqueda.',
       ],
+      'cambios_1_34_0' => 'Nuevos: id_necesidad, operacion y calificacion en cada fila; demanda.atributos, flexibilidad_presupuesto, tope_flexible_cop, finalidad_compra, sector_economico, area_clase y canon_incluye_administracion_estado. Con ficha_al, cada tarea sale en la operación que buscaba ese día. '
+        . 'Un dato marcado por confirmar en la ficha ya no toma lo que decía la tarea. Nada de lo anterior cambia de nombre.',
       'cambios_1_21_0' => 'Nuevo oferta_al_solicitar en cada fila: inmuebles compatibles al crear la tarea, con lo que pidió el cliente entonces (llamada, primera respuesta de la ficha o tarea) y los precios de ese día; verificada = false y compatibles = null si falta un dato. '
         . 'La cronología trae las gestiones registradas en el panel (detalle.gestion): llamadas como llamada_saliente; WhatsApp, correo y presencial como intento_humano con su canal; si el cliente respondió, también respuesta_efectiva. Hora = la del registro. '
         . 'Las citas traen detalle.inmuebles e inmuebles_fuente (reporte_de_la_visita o agendados). En Venta, evento oferta_compra e hito oferta. '

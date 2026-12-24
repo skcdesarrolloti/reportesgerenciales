@@ -35,6 +35,28 @@ la usan los cargos que se marquen en Permisos. Cada cambio queda guardado, así 
 Agregado por característica y por mes. Cada búsqueda cuenta una vez y `declarado + indicio + anuncio + sin_dato` suma las
 búsquedas. Mismo universo que el detalle con `compradores=1`. Es lo que muestra Reportes en Gestión comercial › Demanda.
 
+## Calificación, tope ampliado, finalidad y sector (API 1.34.0)
+
+Respuesta a «SKC · 2.1» (complemento de ficha y validación). Primero se buscó si ya había un campo equivalente:
+
+| Lo pedido | Cómo sale |
+| --- | --- |
+| `flexibilidad_presupuesto`, `tope_flexible_cop` | Nuevos. `fijo`, `ampliable` o `por_confirmar`; `null` = sin dato. El tope es el **total**, con la misma administración, moneda y periodo |
+| `finalidad_compra` | Ya existía como `proposito` en la llamada y la tarea: se devuelve con código. `no_aplica` en arriendo |
+| `sector_economico` | Nuevo: `codigo` (división CIIU Rev. 4 A.C.), `nombre` y `detalle` |
+| Mudanza y urgencia | Ya estaban. `mudanza_inmediata_origen` distingue lo declarado del valor que ponía el formulario |
+| Administración sí, no y desconocido | `canon_incluye_administracion_estado`: `si`, `no`, `no_sabe`; `null` = sin dato |
+| Prioridad | `demanda.atributos.*.prioridad`: `obligatorio` = indispensable, `deseable` = negociable |
+| Forma de pago | Ya estaba. «Varias formas» es la mixta. Aparte de la finalidad |
+
+- **`demanda.atributos`**: de cada dato, si aplica, si es necesario, su estado, prioridad, fuente y fecha.
+- **`calificacion`**: estado, versión de las reglas, qué falta y desde cuándo. Quién responde va en `responsable`.
+- **`id_necesidad`**: el mismo en las búsquedas de arriendo y de compra que el equipo marcó como una sola. Si se marca después, la búsqueda más nueva toma el identificador de la más antigua. `id_busqueda` no cambia.
+- **`operacion`**: lo que pidió primero, lo vigente y sus cambios. Con `ficha_al`, cada tarea sale en la operación que buscaba ese día.
+- En `reportes/demanda/caracterizacion`: `calificacion` (total, por mes y qué falta más), `aplicables` por característica, `fiable_desde` y, con `incluir_necesidades=1`, `necesidades.unicas` entre las dos operaciones.
+- El motivo de una excepción es un texto interno: no se entrega.
+- Las reglas están en `calificacion_reglas.json`, copia igual del panel. Empezaron el 2026-12-23: antes, `pendiente` significa que no se preguntaba.
+
 ## Pendiente
 
 Municipio de cada barrio aceptado, versión de la ficha del inmueble al momento de la consulta y fecha de cada consulta.
