@@ -1,8 +1,22 @@
 {
-    "version": "1.38.0",
+    "version": "1.39.0",
     "fecha": "2026-12-26",
-    "huella": "22c2f91811d0",
+    "huella": "b49b9a22189c",
     "historial": [
+        {
+            "version": "1.39.0",
+            "fecha": "2026-12-26",
+            "huella": "b49b9a22189c",
+            "resumen": "API 1.39.0 — ingreso de los negocios recuperados por Mercadeo en control-cierres (recuperacion_mercadeo), qué negocios conciliar (reportes/negocios/recaudos) y la entrega de sus cobros (reportes/negocios/recaudos/registrar)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/negocios/recaudos",
+                    "reportes/negocios/recaudos/registrar"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.38.0",
             "fecha": "2026-12-26",
@@ -2335,6 +2349,22 @@
                 "month_to",
                 "tipo",
                 "year"
+            ]
+        },
+        "reportes/negocios/recaudos": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "linea"
+            ]
+        },
+        "reportes/negocios/recaudos/registrar": {
+            "metodos": [
+                "POST"
+            ],
+            "parametros": [
+                "movimientos"
             ]
         },
         "reportes/oferta": {

@@ -21,6 +21,7 @@ require_once __DIR__ . '/MotivosCatalogo.php';
 require_once __DIR__ . '/CalidadAtencion.php';
 require_once __DIR__ . '/DemandaArriendo.php';
 require_once __DIR__ . '/VentasConciliadas.php';
+require_once __DIR__ . '/RecuperacionMercadeo.php';
 
 class ControlCierres
 {
@@ -368,6 +369,8 @@ class ControlCierres
     }
     $desenlaces = array_values(array_filter($d['desenlaces'], fn($x) => $x['fecha_ts'] >= $ini && $x['fecha_ts'] <= $fin && in_array($x['linea'], $lineas, true) && $suyo($x['id_empleado'])));
 
+    // Dinero y negocios recuperados por Mercadeo: solo gerencia (RecuperacionMercadeo).
+    $recuperado = RecuperacionMercadeo::paraControl($db, $lineas, ($alcance['rol'] ?? '') === 'gerencia', $ids, $ini, $fin, $ahora);
     $salida = [];
     foreach ($lineas as $l) {
       $ev = array_values(array_filter($eventos, fn($e) => $e['linea'] === $l));
@@ -391,7 +394,7 @@ class ControlCierres
       $salida[] = ['linea' => $l, 'nombre' => self::LINEAS[$l],
         'fiable_desde' => ['motivo_de_cierre' => $motivoDesde !== null ? DemandaArriendo::iso($motivoDesde) : null, 'eventos' => $registro[$l] !== null ? DemandaArriendo::iso($registro[$l]) : null,
           'fuente_del_motivo' => $iso($fuente), 'acuerdo_de_la_pausa' => $iso($acuerdo)],
-        'total' => ['perdidas' => self::perdidasDelTotal($de, $fuente)] + self::resumen($ev, $de), 'por_mes' => $meses, 'hoy' => $ids ? null : $d['abiertas'][$l]];
+        'total' => ['perdidas' => self::perdidasDelTotal($de, $fuente)] + self::resumen($ev, $de) + ['recuperacion_mercadeo' => $recuperado[$l]], 'por_mes' => $meses, 'hoy' => $ids ? null : $d['abiertas'][$l]];
     }
     $limpio = fn($e) => array_diff_key($e, ['_m' => 1]);
     $verDesenlace = fn($x) => ['fecha_desenlace' => DemandaArriendo::iso($x['fecha_ts'])] + array_diff_key($x, ['fecha_ts' => 1]);
@@ -420,6 +423,7 @@ class ControlCierres
       'perdidas' => 'Búsquedas únicas cuyo último desenlace es una pérdida (id_busqueda = la primera tarea de la cadena de traslados), por la fecha de ese desenlace y con el estado de hoy. Causa sustentada: motivo concreto que dijo el cliente, con un mensaje, una gestión o un archivo que lo muestre, que confirmó en la encuesta o que dio la aseguradora. No lo es lo que cree el equipo, un motivo genérico, uno por confirmar ni uno que el cliente contradijo. Si se cerró sin preguntar quién lo dijo o con qué se sabe queda por_comprobar. motivo_secundario va aparte y no cambia la causa principal. Una tarea Vendido sin venta nuestra registrada no es un éxito: es pérdida si compró por fuera, o por_aclarar. El total va desde fiable_desde.fuente_del_motivo.',
       'aparte_de_las_perdidas' => 'exitos, silencios (no contestó o los datos estaban mal) y por_aclarar no entran en el denominador. hoy = búsquedas que siguen abiertas, postergadas y reabiertas en este momento.',
       'arriendo_o_venta' => 'Las tareas de «Arriendo o venta» van en arriendo, como en el cierre del panel.',
+      'recuperacion_mercadeo' => 'Solo en el total y solo para gerencia. ' . RecuperacionMercadeo::meta()['recuperado'] . ' ' . RecuperacionMercadeo::meta()['ingreso'] . ' ' . RecuperacionMercadeo::meta()['estado'],
       'privacidad' => 'Sin nombres, teléfonos ni textos escritos al cliente.',
     ];
   }

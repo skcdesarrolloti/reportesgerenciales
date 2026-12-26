@@ -534,6 +534,14 @@ switch ($route) {
     if ($method !== 'GET') method_not_allowed('GET');
     NegociosCerrados::reporte();
     break;
+  case 'reportes/negocios/recaudos':
+    if ($method !== 'GET') method_not_allowed('GET');
+    RecuperacionMercadeo::listar();
+    break;
+  case 'reportes/negocios/recaudos/registrar':
+    if ($method !== 'POST') method_not_allowed('POST');
+    RecuperacionMercadeo::registrar();
+    break;
   case 'reportes/tickets/control-cierres':
     if ($method !== 'GET') method_not_allowed('GET');
     ControlCierres::reporte();

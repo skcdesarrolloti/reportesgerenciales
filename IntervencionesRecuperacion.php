@@ -512,7 +512,7 @@ class IntervencionesRecuperacion
   }
 
   /** El registro de la evidencia: ['id_tarea', 'ts', 'actor'] o null. */
-  private static function evidencia(mysqli $db, string $tipo, string $id): ?array
+  public static function evidencia(mysqli $db, string $tipo, string $id): ?array
   {
     [$tabla, $colId, $colTarea, $fechas, $colActor] = self::EVIDENCIAS[$tipo];
     if ($tabla !== 'calendario_actividades') $tabla = DB_PREFIX . $tabla;
