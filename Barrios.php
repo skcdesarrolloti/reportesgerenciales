@@ -17,6 +17,7 @@ header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/OfertaCobertura.php';
+require_once __DIR__ . '/AvisosFachada.php';
 
 class Barrios
 {
@@ -39,18 +40,24 @@ class Barrios
         $rows[] = ['id' => (int) $r['_ID'], 'barrio' => $r['barrio'], 'clave' => $clave,
           'ciudad' => $r['ciudad'] !== '' ? $r['ciudad'] : null, 'departamento' => $r['departamento'] !== '' ? $r['departamento'] : null];
       }
-      foreach ($rows as &$r) $r['repetido'] = $claves[$r['clave']] > 1;
+      // Su ruta, su punto y su polígono, y las rutas aunque no tengan barrios (SKC 2.4.1).
+      $dir = AvisosFachada::delDirectorio($db);
+      foreach ($rows as &$r) $r = $r + ['repetido' => $claves[$r['clave']] > 1, 'sector' => null] + ($dir['barrios'][$r['id']] ?? []);
       unset($r);
       json([
         'success' => true,
         'items' => $rows,
         'total' => count($rows),
         'claves_distintas' => count($claves),
+        'con_ruta' => count(array_filter($rows, fn($r) => ($r['ruta_maestra_id'] ?? null) !== null)),
+        'rutas' => $dir['rutas'],
+        'version_catalogo' => $dir['version'],
+        'historial_de_rutas_desde' => $dir['historial_desde'],
         'pendiente' => [
           'tipo' => 'El catálogo no distingue barrio oficial, sector ni urbanización.',
           'poligono' => 'El polígono de cada barrio y su correspondencia están en barrios/poligonos (barrio_ids = el id de esta lista).',
         ],
-        'nota' => 'clave: minúsculas, sin tildes ni espacios de más (castillo grande = castillogrande). Es la clave de por_barrio en reportes/oferta/cobertura.',
+        'nota' => 'clave: minúsculas, sin tildes ni espacios de más (castillo grande = castillogrande). Es la clave de por_barrio en reportes/oferta/cobertura. ruta_desde null: la ruta es de antes del historial y no se sabe desde cuándo.',
       ]);
     }
     if ($hasCol && $hasCol->num_rows > 0) {

@@ -80,7 +80,7 @@ class ApiCatalogo
   const CONSUMIDORES_PREVISTOS = [
     // Propuesta «Oportunidades de Mercadeo y resultados comerciales» (fase 1.1, solo lectura): cuando Gestión Financiera la
     // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
-    'cartera' => ['reportes/mercadeo/medios'],
+    'cartera' => ['reportes/mercadeo/medios', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento'],
     'panel comercial' => [
       'reportes/tickets/conversion', 'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
       'ejecucion/mensual', 'reportes/colocaciones/indicadores',

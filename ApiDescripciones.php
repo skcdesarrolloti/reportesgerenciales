@@ -798,9 +798,17 @@ return [
     'respuesta' => 'success, tipo_inmueble[], destinacion[], ruta[]',
   ],
   'reportes/avisos-en-fachada/listar' => [
-    'descripcion' => 'Listado de inmuebles del informe de avisos en fachada con su estado y días.',
-    'parametros' => ['tipo_aviso' => 'retoque o nuevo (vacío = ambos)', 'ruta' => 'Ruta de recorrido'],
-    'respuesta' => 'success, data[] (codigo, tipo_inmueble, tipo_negocio, funcionario, barrio, direccion, ruta, destinacion, es_retoque, es_nuevo, estado, dias, max)',
+    'descripcion' => 'Listado de inmuebles del informe de avisos en fachada con su estado y días. Con detalle=1, cada aviso al corte con sus identificadores, su ruta operativa y la maestra de su barrio, quién responde, sus fechas y qué le falta; pide token o sesión (un consultor solo ve los suyos) y no trae direcciones.',
+    'parametros' => ['tipo_aviso' => 'retoque o nuevo (vacío = ambos)', 'ruta' => 'Ruta de recorrido', 'detalle' => '1 para la versión con identificadores; los demás parámetros son de esa versión', 'linea' => 'arriendo o venta; un inmueble de arriendo o venta entra en las dos',
+      'ruta_id' => 'Ruta operativa (id de barrios/listar?detalle=1)', 'barrio_id' => 'Barrio del catálogo', 'estado' => 'al_dia, retoque_por_vencer, retoque_vencido, sin_fecha, por_instalar, instalacion_atrasada o sin_definir',
+      'sin_definir' => '1 para incluir los inmuebles que no dicen si el propietario quiere aviso', 'limit' => 'Tamaño de página (500, máximo 1000)', 'offset' => 'Desplazamiento', 'rol' => 'Con token: gerencia, equipo o consultor', 'id_empleado' => 'Con rol equipo o consultor: de quién'],
+    'respuesta' => 'success, data[] (codigo, tipo_inmueble, tipo_negocio, funcionario, barrio, direccion, ruta, destinacion, es_retoque, es_nuevo, estado, dias, max). Con detalle=1: corte, version_catalogo, total, codigos_unicos, siguiente, por_estado, excluidos, data[] {aviso_id, tramo_id, codigo, modalidad, barrio_id, id_poligono, ruta_operativa_id, ruta_maestra_id, responsable_id, consultor_id, estado, dias, plazo, vence, fechas, pendientes[], motivo_excepcion}, meta',
+  ],
+  'reportes/avisos-en-fachada/rendimiento' => [
+    'descripcion' => 'Qué dieron los avisos en fachada: llamadas, búsquedas, negocios, días puestos y cumplimiento de instalaciones y retoques, por mes, línea, ruta, barrio y origen. Los totales se cuentan otra vez, no se suman las filas. Lo que falta es null con su motivo. Solo gerencia. Ver docs/avisos-en-fachada.md.',
+    'parametros' => ['desde' => 'AAAA-MM-DD (1 de enero de este año)', 'hasta' => 'AAAA-MM-DD (hoy)', 'operacion' => 'arriendo o venta (vacío = las dos)', 'ruta_id' => 'Ruta que tenía el aviso', 'barrio_id' => 'Barrio del aviso',
+      'incluir_ceros' => '1 para traer también las rutas y los barrios sin actividad', 'detalle' => '1 para el cruce de mes, línea, ruta y barrio', 'rol' => 'Con token: gerencia'],
+    'respuesta' => 'success, generado, zona, fecha_corte, version_catalogo, filters, meses_completos[], total{}, por_mes[], por_linea[], por_ruta[], por_barrio[], por_origen[], cruce[], por_mes_cierre[], ventas_sin_vinculo, cobertura{}, fiable_desde{}, avisos[], meta{}',
   ],
   'reportes/pendientes-actualizacion' => [
     'descripcion' => 'Inmuebles pendientes de actualizar (en alerta o vencidos según días desde la última actualización y el tipo de negocio), con resumen por funcionario y tipo.',
@@ -1130,7 +1138,7 @@ return [
   ],
   'barrios/listar' => [
     'descripcion' => 'Lista de barrios distintos (tabla jet_cct_barrios) para filtros. Con detalle=1, una fila por registro con su identificador y la clave normalizada con que se cruzan tickets y oferta (castillo grande = castillogrande).',
-    'parametros' => ['detalle' => '1 para id, clave, ciudad y departamento de cada registro'],
-    'respuesta' => 'success, items[] (barrio), total. Con detalle=1: items[] {id (_ID del catálogo), barrio, clave, ciudad, departamento, repetido (otra fila con la misma clave)}, total, claves_distintas, pendiente{tipo, poligono}, nota',
+    'parametros' => ['detalle' => '1 para id, clave, ciudad, departamento, ruta y ubicación de cada registro, y las rutas'],
+    'respuesta' => 'success, items[] (barrio), total. Con detalle=1: items[] {id (_ID del catálogo), barrio, clave, ciudad, departamento, repetido (otra fila con la misma clave), sector (null: no se registra), municipio_id, id_poligono, correspondencia_poligono, coordenadas{lat, lng, fuente}, ruta_maestra_id, ruta_maestra, ruta_desde, fuera_de_cobertura}, total, claves_distintas, con_ruta, rutas[] {ruta_id, nombre, estado, barrios, responsable_id, responsable, responsable_desde, responsable_activo}, version_catalogo{id, fecha}, historial_de_rutas_desde, pendiente{tipo, poligono}, nota',
   ],
 ];

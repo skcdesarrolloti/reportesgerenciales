@@ -65,6 +65,7 @@ require_once __DIR__ . '/NegociosCerrados.php';
 require_once __DIR__ . '/MercadeoOportunidades.php';
 require_once __DIR__ . '/CampanasMercadeo.php';
 require_once __DIR__ . '/MediosOrigen.php';
+require_once __DIR__ . '/AvisosFachada.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
 require_once __DIR__ . '/ReporteClubPPH.php';
@@ -695,16 +696,27 @@ switch ($route) {
     break;
   case 'reportes/avisos-en-fachada':
   case 'reportes/avisos-en-fachada/filtros':
-  case 'reportes/avisos-en-fachada/listar':
     if ($method !== 'GET') method_not_allowed('GET');
     // Extract the sub-route
     $_GET['action'] = 'estadisticas'; // default
-    if (strpos($route, '/filtros') !== false) {
-      $_GET['action'] = 'filtros';
-    } elseif (strpos($route, '/listar') !== false) {
-      $_GET['action'] = 'listar';
-    }
+    if (strpos($route, '/filtros') !== false) $_GET['action'] = 'filtros';
     include __DIR__ . '/ReporteAvisosEnFachada.php';
+    break;
+
+  case 'reportes/avisos-en-fachada/listar':
+    if ($method !== 'GET') method_not_allowed('GET');
+    // Con detalle=1: identificadores, fechas, ruta maestra y ejecutada, qué falta y paginación (AvisosFachada).
+    if ((string) param('detalle', '0') === '1') {
+      AvisosFachada::listar();
+      break;
+    }
+    $_GET['action'] = 'listar';
+    include __DIR__ . '/ReporteAvisosEnFachada.php';
+    break;
+
+  case 'reportes/avisos-en-fachada/rendimiento':
+    if ($method !== 'GET') method_not_allowed('GET');
+    AvisosFachada::rendimiento();
     break;
 
   case 'reportes/pendientes-actualizacion':

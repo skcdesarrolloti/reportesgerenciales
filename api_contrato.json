@@ -1,8 +1,34 @@
 {
-    "version": "1.36.0",
-    "fecha": "2026-12-24",
-    "huella": "0a71a61e223c",
+    "version": "1.37.0",
+    "fecha": "2026-12-26",
+    "huella": "22c2f91811d0",
     "historial": [
+        {
+            "version": "1.37.0",
+            "fecha": "2026-12-26",
+            "huella": "22c2f91811d0",
+            "resumen": "Avisos en fachada (fase 24): rendimiento por mes, línea, ruta, barrio y origen; listado con detalle=1; barrios/listar?detalle=1 con rutas, ubicación y responsables",
+            "detalle": {
+                "agregadas": [
+                    "reportes/avisos-en-fachada/rendimiento"
+                ],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/avisos-en-fachada/listar": {
+                        "parametros_nuevos": [
+                            "barrio_id",
+                            "detalle",
+                            "estado",
+                            "limit",
+                            "linea",
+                            "offset",
+                            "ruta_id",
+                            "sin_definir"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.36.0",
             "fecha": "2026-12-24",
@@ -1856,12 +1882,34 @@
                 "GET"
             ],
             "parametros": [
+                "barrio_id",
                 "destinacion",
+                "detalle",
+                "estado",
                 "id_empleado",
+                "limit",
+                "linea",
+                "offset",
                 "ruta",
+                "ruta_id",
+                "sin_definir",
                 "tipo_aviso",
                 "tipo_inmueble",
                 "tipo_negocio"
+            ]
+        },
+        "reportes/avisos-en-fachada/rendimiento": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "barrio_id",
+                "desde",
+                "detalle",
+                "hasta",
+                "incluir_ceros",
+                "operacion",
+                "ruta_id"
             ]
         },
         "reportes/captaciones": {
