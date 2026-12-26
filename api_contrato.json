@@ -1,8 +1,19 @@
 {
-    "version": "1.37.0",
+    "version": "1.38.0",
     "fecha": "2026-12-26",
     "huella": "22c2f91811d0",
     "historial": [
+        {
+            "version": "1.38.0",
+            "fecha": "2026-12-26",
+            "huella": "22c2f91811d0",
+            "resumen": "Rendimiento de avisos: exposicion.avisos_por_confirmar dice cuántos avisos podían estar puestos sin que conste desde cuándo; dos registros del mismo día son una visita",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.37.0",
             "fecha": "2026-12-26",

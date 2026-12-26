@@ -35,6 +35,21 @@ Sin `detalle=1`, los dos listados responden exactamente lo mismo que antes.
 - `funcionario` del listado anterior es el consultor/a del inmueble, no quien responde por la ruta. Con `detalle=1` van separados: `consultor_id` y `responsable_id`.
 - `fecha_asignacion` y `fecha_retiro` van en `null`: no se registran. `fecha_solicitud` es la captación. `sector` va en `null`: el catálogo no lo tiene.
 
+## Contraste con las cifras de gerencia (producción, 26-dic-2026)
+
+| Dato | Gerencia (23-dic) | Reportes | Por qué |
+|---|---|---|---|
+| Avisos, vencidos, sin colocar | 243, 65, 3 | 243, 65, 3 | Igual |
+| Códigos de arriendo y de venta, con los mixtos | 164 y 118 | 164 y 118 | Igual |
+| Barrios, con ruta y sin ruta | 248, 180, 68 | 248, 180, 68 | Igual |
+| Casos de ruta | 6 | 6 | 5 sin ruta en su barrio y 1 con otra ruta |
+| Llamadas del 1-ene al 23-dic | 476, 47 y 1 mixta | 477, 47 y 1 de avisos en fachada | Aparte van 11 de aviso señuelo y 6 de captación |
+| Primer contacto, enero a noviembre | 362 y 38 | 364 y 38 | Tareas actualizadas después |
+| Última tarea, enero a noviembre | 401 y 44 | 404 y 44 | Lo mismo |
+| Cierres de arriendo con primer contacto | 22 | 21 | La tarea 9083 terminó desistida: su contrato no está entre los negocios vigentes de esa tarea |
+
+`exposicion.avisos_por_confirmar`: el historial de unos 33 avisos empieza el 26 de diciembre porque nadie anotó cuándo se pusieron. En un corte anterior no se cuentan como instalados y se avisa cuántos son.
+
 ## Ejemplo (datos ficticios)
 
 Un cliente llama por el aviso de la ruta 4, después escribe por Finca Raíz y firma un contrato en otro barrio. Otro hace lo mismo al revés.

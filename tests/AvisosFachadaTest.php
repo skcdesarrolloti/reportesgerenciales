@@ -103,6 +103,8 @@ $h = [['m' => 'llamadas', 'id' => 1], ['m' => 'puestos_fin_de_mes', 'id' => '700
 $n = AvisosFachada::delMes($h, '2026-06', $t('2026-07-12 09:00'));
 ok('mes anterior al historial', [$n['llamadas'], $n['avisos_instalados_al_corte'], $n['dias_expuestos'], $n['productividad']], [1, null, null, ['valor' => null, 'motivo' => 'El historial de los avisos empieza el 2026-07-12']]);
 $n = AvisosFachada::delMes($h, '2026-08', $t('2026-07-12 09:00'));
+$p = AvisosFachada::delMes(array_merge($h, [['m' => 'por_confirmar', 'id' => '7002'], ['m' => 'por_confirmar_fin_de_mes', 'id' => '7002'], ['m' => 'por_confirmar_fin_de_mes', 'id' => '7003']]), '2026-08', $t('2026-07-12 09:00'));
+ok('avisos que ya podían estar puestos', [$p['avisos_instalados_al_corte'], $p['exposicion']], [1, ['cobertura' => 'parcial', 'tramos_sin_fecha' => 0, 'avisos_por_confirmar' => 2]]);
 ok('mes con historial', [$n['avisos_instalados_al_corte'], $n['dias_expuestos'], isset($n['pendientes_mapa'])], [1, 0, false]);
 
 // ---- Barrio de un inmueble

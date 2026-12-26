@@ -34,7 +34,7 @@ class AvisosFachada
   const COBERTURA_MINIMA = 80;
   const AVISO_DESDE = '2026-12-26';
   /** Lo que sale del historial de los avisos (scm_sign_periods). */
-  const DEL_HISTORIAL = ['avisos_instalados_al_corte', 'dias_expuestos', 'retoques_exigibles', 'retoques_a_tiempo', 'instalaciones_exigibles', 'instalaciones_a_tiempo', 'pendientes_mapa', 'tramos_sin_fecha', 'p_llamadas', 'p_busquedas', 'p_cierres'];
+  const DEL_HISTORIAL = ['avisos_instalados_al_corte', 'dias_expuestos', 'retoques_exigibles', 'retoques_a_tiempo', 'instalaciones_exigibles', 'instalaciones_a_tiempo', 'pendientes_mapa', 'tramos_sin_fecha', 'por_confirmar', 'p_llamadas', 'p_busquedas', 'p_cierres'];
 
   // ======================================================================
   //  Reglas (sin base de datos; tests/AvisosFachadaTest.php)
@@ -213,7 +213,8 @@ class AvisosFachada
     foreach (['llamadas', 'llamadas_sin_codigo', 'busquedas_primer_contacto', 'busquedas_provisionales', 'busquedas_ultima_tarea', 'busquedas_con_cierre', 'negocios_unicos_atribuidos', 'avisos_instalados_al_corte', 'dias_expuestos',
       'instalaciones_exigibles', 'instalaciones_a_tiempo', 'retoques_exigibles', 'retoques_a_tiempo', 'pendientes_mapa'] as $m) $x[$m] = $suma($m);
     $sinFecha = $suma('tramos_sin_fecha');
-    $x['exposicion'] = $x['dias_expuestos'] === null ? ['cobertura' => 'sin_fuente', 'tramos_sin_fecha' => null] : ['cobertura' => $sinFecha > 0 ? 'parcial' : 'completa', 'tramos_sin_fecha' => $sinFecha];
+    $porConfirmar = $suma('por_confirmar');
+    $x['exposicion'] = $x['dias_expuestos'] === null ? ['cobertura' => 'sin_fuente', 'tramos_sin_fecha' => null, 'avisos_por_confirmar' => null] : ['cobertura' => $sinFecha + $porConfirmar > 0 ? 'parcial' : 'completa', 'tramos_sin_fecha' => $sinFecha, 'avisos_por_confirmar' => $porConfirmar];
     $motivo = $falta['dias_expuestos'] ?? $sinProductividad;
     $x['productividad'] = $motivo !== null || !$x['dias_expuestos'] ? ['valor' => null, 'motivo' => $motivo ?? 'No hay días de aviso puesto'] : ['valor' => round($x['busquedas_primer_contacto'] * 100 / $x['dias_expuestos'], 2), 'motivo' => null];
     $x['puntualidad_instalacion'] = $pct($x['instalaciones_a_tiempo'], $x['instalaciones_exigibles'], $falta['instalaciones_exigibles'] ?? 'Ninguna vencía en el período');
@@ -230,6 +231,8 @@ class AvisosFachada
   {
     $empieza = $primero !== null ? (string) self::fecha($primero) : null;
     if (!$falta && $empieza !== null && $mes < substr($empieza, 0, 7)) $falta = array_fill_keys(self::DEL_HISTORIAL, 'El historial de los avisos empieza el ' . $empieza);
+    // Al terminar el mes, no al corte.
+    $hechos = array_merge(array_filter($hechos, fn($h) => $h['m'] !== 'por_confirmar'), array_map(fn($h) => ['m' => 'por_confirmar'] + $h, array_filter($hechos, fn($h) => $h['m'] === 'por_confirmar_fin_de_mes')));
     $x = self::medir($hechos, $falta, $sinProductividad ?? ($empieza !== null && $mes === substr($empieza, 0, 7) ? 'El historial de los avisos empieza ese mes, el ' . $empieza : null));
     $x['avisos_instalados_al_corte'] = isset($falta['avisos_instalados_al_corte']) ? null : count(array_unique(array_column(array_filter($hechos, fn($h) => $h['m'] === 'puestos_fin_de_mes'), 'id')));
     return array_diff_key($x, ['pendientes_mapa' => 1]);
@@ -412,6 +415,7 @@ class AvisosFachada
     $avisos = [];
     if ($cobertura === null || $cobertura < self::COBERTURA_MINIMA) $avisos[] = 'Todavía no se puede comparar cuántos clientes trae cada ruta: ' . lcfirst($corto) . '. Se anota en la llamada desde el 26 de diciembre de 2026.';
     if ($falta) $avisos[] = 'El panel comercial todavía no ha armado el historial de los avisos: por eso faltan los días y los plazos.';
+    if ($total['exposicion']['avisos_por_confirmar'] > 0) $avisos[] = $total['exposicion']['avisos_por_confirmar'] . ' avisos podían estar puestos en esa fecha, pero no consta desde cuándo: no están entre los ' . $total['avisos_instalados_al_corte'] . ' instalados.';
     if ($antes !== null) $avisos[] = $antes . ': los días puestos y los plazos solo cuentan desde entonces.';
     if ($extra['ventas_sin_vinculo'] > 0) $avisos[] = 'Hay ventas sin su búsqueda: no se puede decir por dónde llegó el comprador.';
     json([
@@ -434,7 +438,7 @@ class AvisosFachada
       'busquedas' => 'Búsquedas únicas con tareas en el período, por la fecha de la primera. busquedas_primer_contacto: el aviso fue el primer contacto comprobado, o se corrigió con soporte. busquedas_provisionales: solo lo dice el medio de su primera tarea. busquedas_ultima_tarea: el medio de la última. Son tres lecturas independientes: no se suman.',
       'cierres' => 'busquedas_con_cierre: de las de primer contacto, las que ya tienen un negocio, aunque sea en otro inmueble. negocios_unicos_atribuidos: esos negocios, una vez cada uno. por_mes_cierre: negocios ejecutados en cada mes, vengan de cuando vengan.',
       'provisional' => 'Sin aviso anotado, pero el inmueble por el que preguntó tenía aviso puesto ese día. No prueba que sea el que vio: ya está contado en sin_codigo y no se suma.',
-      'dias_expuestos' => 'Días con el aviso puesto, uno por código y día, repartidos por la ruta, el barrio y el negocio que tenía entonces. El día del retiro no cuenta. exposicion.cobertura parcial: hay tramos que ya estaban puestos o se quitaron sin que conste el día.',
+      'dias_expuestos' => 'Días con el aviso puesto, uno por código y día, repartidos por la ruta, el barrio y el negocio que tenía entonces. El día del retiro no cuenta. exposicion.cobertura parcial: hay tramos que ya estaban puestos o se quitaron sin que conste el día. exposicion.avisos_por_confirmar: avisos que se vieron puestos después de ese corte sin que conste desde cuándo; podían estar puestos y no están contados.',
       'plazos' => 'Retoques e instalaciones que vencían en el período, incluidos los que siguen vencidos. A tiempo: hechos el día del plazo o antes. Un retoque no se exige si el aviso se quitó antes. Los plazos son los de hoy.',
       'productividad' => 'Búsquedas de primer contacto por cada 100 días puestos. valor null = no se puede calcular; motivo dice por qué.',
       'avisos_instalados_al_corte' => 'Códigos con aviso puesto en fecha_corte. En por_mes y en cruce, al terminar el mes.',
@@ -486,6 +490,12 @@ class AvisosFachada
     for ($d = (new DateTimeImmutable('@' . $ini))->setTimezone(new DateTimeZone(CalidadAtencion::ZONA))->modify('first day of this month')->setTime(0, 0); $d->getTimestamp() <= $corte; $d = $d->modify('+1 month')) $finDeMes[$d->format('Y-m')] = min($corte, $d->modify('+1 month')->getTimestamp() - 1);
     [$visitas, $nuevos] = $tramos['primero'] !== null ? self::visitas($db, $ahora) : [[], []];
     foreach ($tramos['por'] as $codigo => $suyos) {
+      // Lo primero que consta no es cuándo se puso: antes de eso podía estar puesto y no se sabe.
+      if ((int) $suyos[0]['desde_fiable'] === 0 && $entra($negocio($suyos[0]))) {
+        $x = ['id' => $codigo, 'linea' => $negocio($suyos[0])] + $lugar($suyos[0]['ruta'], $suyos[0]['barrio']);
+        foreach ($finDeMes as $m => $en) if ((int) $suyos[0]['desde'] > $en) $h[] = ['m' => 'por_confirmar_fin_de_mes', 'mes' => $m] + $x;
+        if ((int) $suyos[0]['desde'] > $corte) $h[] = ['m' => 'por_confirmar', 'mes' => $mes($corte)] + $x;
+      }
       foreach ($suyos as $t) {
         $l = $negocio($t);
         if (!$entra($l)) continue;
@@ -686,7 +696,8 @@ class AvisosFachada
       $ts = DemandaArriendo::ts($r['fecha']);
       if ($ts === null || $ts > $ahora || trim((string) $r['pego_aviso']) === 'No') continue;
       $c = trim((string) $r['id_inmueble']);
-      $visitas[$c][] = $ts;
+      // Dos registros del mismo día son una sola visita.
+      if (!isset($visitas[$c]) || self::dia(end($visitas[$c])) !== self::dia($ts)) $visitas[$c][] = $ts;
       if (trim((string) $r['tipo_aviso']) === 'Nuevo') $nuevos[$c] = $nuevos[$c] ?? $ts;
     }
     return [$visitas, $nuevos];
