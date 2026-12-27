@@ -4,7 +4,7 @@
 //
 // Los guarda el panel comercial (src/Commercial/PropertyData/PropertyTypeData.php) en wp_scm_property_land y
 // wp_scm_property_type_data: solo agregan filas y vale la última. Un cambio de columnas o de valores va en los dos. El piso está en
-// la ficha web y el ascensor marcado en las características también cuenta. Lo que no se sabe sale null: nunca «no» ni cero.
+// la ficha web; el ascensor y la entrada de camiones marcados en las características también cuentan. Lo que no se sabe sale null: nunca «no» ni cero.
 // docs/lotes-y-datos-por-tipo.md
 
 require_once __DIR__ . '/TerrenoOfrecido.php';
@@ -79,7 +79,7 @@ class DatosPorTipo
     foreach (self::SI_NO as $c) {
       $v = (string) ($datos[$c]['valor'] ?? '');
       if ($v === 'no_aplica') $na[$c] = (string) $datos[$c]['motivo'];
-      if ($v === '' && $c === 'ascensor' && !empty($i['ascensor_ficha'])) $v = 'Si';
+      if ($v === '' && !empty($i[['ascensor' => 'ascensor_ficha', 'acceso_carga' => 'carga_ficha'][$c] ?? ''])) $v = 'Si';
       $out[$c] = ['Si' => true, 'No' => false][$v] ?? null;
     }
     return $out + ['no_aplica' => $na ?: new stdClass()];

@@ -108,13 +108,13 @@ class OfertaCobertura
     $inm = "{$p}jet_cct_inmuebles";
     $cols = self::columnas($db, $inm);
     $o = fn(string $c) => isset($cols[$c]) ? "`{$c}`" : "NULL AS `{$c}`";
-    // El ascensor marcado en las características es un sí; no marcarlo no es un no.
+    // El ascensor o la entrada de camiones marcados en las características son un sí; no marcarlos no es un no.
     $marcas = array_filter(['interiores', 'exteriores', 'zonas_sociales'], fn($c) => isset($cols[$c]));
-    $ascensor = $marcas ? '(CONCAT(' . implode(', ', array_map(fn($c) => "COALESCE(`{$c}`, '')", $marcas)) . ") LIKE '%scensor%')" : '0';
+    $marca = fn(string $texto) => $marcas ? '(CONCAT(' . implode(', ', array_map(fn($c) => "COALESCE(`{$c}`, '')", $marcas)) . ") LIKE '%{$texto}%')" : '0';
     $filas = self::q($db, "SELECT _ID, TRIM(CAST(codigo AS CHAR)) AS codigo, estado, fecha_publicacion, tipo_inmueble, tipo_negocio, barrio,
         precio_arriendo, precio_venta, precio_admin, {$o('area_construida')}, {$o('area_privada')}, {$o('habitaciones')}, {$o('estrato')}, {$o('ruta')},
         {$o('fecha_actualizacion')}, {$o('cct_modified')}, {$o('cct_created')}, {$o('banos')}, {$o('parqueadero')}, {$o('parqueaderos')},
-        {$o('amoblado')}, {$o('destinacion')}, {$o('id_funcionario')}, {$o('area_terreno')}, {$ascensor} AS ascensor_ficha, " . implode(', ', array_map($o, self::DESTACADOS)) . "
+        {$o('amoblado')}, {$o('destinacion')}, {$o('id_funcionario')}, {$o('area_terreno')}, {$marca('scensor')} AS ascensor_ficha, {$marca('cceso para ')} AS carga_ficha, " . implode(', ', array_map($o, self::DESTACADOS)) . "
       FROM {$inm} WHERE TRIM(COALESCE(codigo, '')) <> '' AND TRIM(COALESCE(tipo_negocio, '')) <> ''");
     $filas = self::fichaVigente($filas);
     $plazos = PlazosActualizacion::leer($db);
@@ -197,6 +197,7 @@ class OfertaCobertura
         'destinacion' => trim((string) ($r['destinacion'] ?? '')) ?: null,
         'area_terreno' => $r['area_terreno'] ?? null,
         'ascensor_ficha' => (int) ($r['ascensor_ficha'] ?? 0) === 1,
+        'carga_ficha' => (int) ($r['carga_ficha'] ?? 0) === 1,
         'validacion' => self::esPublico((string) $r['estado']) ? PlazosActualizacion::estado($r['tipo_negocio'], $fechas, $plazos, $ahora) : null,
         'id_funcionario' => trim((string) ($r['id_funcionario'] ?? '')),
         'destacados' => count(array_filter(self::DESTACADOS, fn($c) => self::siNo($r[$c] ?? null) === 'Si')),
@@ -577,7 +578,7 @@ class OfertaCobertura
       'terreno' => 'Solo lotes, casas lote y fincas. area_terreno_ofrecida_m2 es la porción que corresponde al precio y terreno_validado es true solo si alguien autorizado la comprobó con su documento (fuente_terreno) y desde entonces no cambiaron ni el precio ni el área. '
         . 'terreno.superficie_ficha_m2 es la de la ficha: sirve de pista, nunca activa la validación. alcance_oferta: total, fraccion, conjunto o por_confirmar. base_precio: total_ofrecido, por_m2 (el precio ya es por m²: no dividir otra vez) o por_confirmar. '
         . 'Si arriendo y venta ofrecen porciones distintas, lo común queda sin validar y cada una va en terreno.por_operacion. En un conjunto el total va solo en el lote que lleva el precio; en los demás, conjunto_de. Todo es de hoy, no del corte.',
-      'datos_por_tipo' => 'piso, frente_m, altura_m, acceso_carga, ascensor y administracion_incluida: null = no se sabe; false es una respuesta. no_aplica trae el motivo. ascensor es true también si está marcado en las características.',
+      'datos_por_tipo' => 'piso, frente_m, altura_m, acceso_carga, ascensor y administracion_incluida: null = no se sabe; false es una respuesta. no_aplica trae el motivo. ascensor y acceso_carga son true también si están marcados en las características.',
       'pendiente' => [
         'impresiones y campaña por inmueble (los portales no las guardan en esta base)',
         'código del polígono del mapa y tipo de territorio (barrio oficial, sector, urbanización) en el catálogo de barrios',

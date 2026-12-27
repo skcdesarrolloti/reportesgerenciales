@@ -48,6 +48,9 @@ ok($apto['piso'] === 4 && $apto['ascensor'] === true && $apto['administracion_in
 $no = DatosPorTipo::deInmueble(['tipo' => 'Apartamento', 'ascensor_ficha' => true] + $base, [], ['ascensor' => ['valor' => 'No', 'motivo' => '']], '0', '');
 ok($no['ascensor'] === false && $no['piso'] === 0, 'lo que se respondió manda sobre las características');
 
+$bodega = DatosPorTipo::deInmueble(['tipo' => 'Bodega', 'carga_ficha' => true] + $base, [], [], null, '');
+ok($bodega['acceso_carga'] === true && $bodega['ascensor'] === null, 'la entrada de camiones marcada en las características cuenta');
+
 $r = DatosPorTipo::resumen([['datos_tipo' => $con] + $base, ['datos_tipo' => $dos, 'modalidad' => 'mixta', 'area' => null] + $base, ['datos_tipo' => $sin, 'situacion' => 'no'] + $base, ['datos_tipo' => $apto, 'tipo' => 'Apartamento'] + $base]);
 ok($r['lotes']['total'] === 2 && $r['lotes']['venta']['total'] === 2 && $r['lotes']['arriendo']['total'] === 1 && $r['lotes']['validados'] === 1, 'un mixto está en las dos líneas y una vez en el total');
 
