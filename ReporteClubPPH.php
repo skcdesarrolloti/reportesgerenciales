@@ -17,6 +17,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/ClubPphFicha.php';
 
 class ReporteClubPPH
 {
@@ -87,6 +88,11 @@ class ReporteClubPPH
     $addEq('barrio_residencia', $barrio);
     $addEq('tiene_tarjeta', $tieneTarjeta);
 
+    // Buscar por nombre, teléfono o correo permitiría saber si alguien está en el Club.
+    $conSesion = AccesoReportes::perfilDelPedido() !== null;
+    if ($search !== null && $search !== '' && !$conSesion) {
+      json(['success' => false, 'error' => true, 'message' => 'search busca datos personales: pide una sesión de Reportes gerenciales. Para buscar un conjunto o un barrio use texto.'], 403);
+    }
     if ($search !== null && $search !== '') {
       $esc = $db->real_escape_string($search);
       $filters[] = "(p.`nombre` LIKE '%{$esc}%' OR p.`telefono` LIKE '%{$esc}%' OR p.`correo` LIKE '%{$esc}%')";
@@ -258,7 +264,8 @@ class ReporteClubPPH
       ORDER BY total DESC
     ");
 
-    $recientes = $q("
+    // Miembros con nombre y teléfono: solo a un funcionario con sesión de Reportes. A los otros sistemas, solo totales.
+    $recientes = !$conSesion ? [] : $q("
       SELECT 
         p._ID,
         p.nombre,
@@ -283,6 +290,9 @@ class ReporteClubPPH
     ");
 
     json([
+      // Gestión Financiera solo acepta respuestas con success (ReportesApi::valid).
+      "success"          => true,
+      "error"            => false,
       "year"             => $year,
       "filters"          => [
         "id_empleado"   => $idEmp,
@@ -300,10 +310,14 @@ class ReporteClubPPH
       "por_sexo"         => $porSexo,
       "por_activo"       => $porActivo,
       "por_funcionario"  => $porFuncionario,
-      "por_barrio"       => $porBarrio,
-      "por_copropiedad"  => $porCopropiedad,
+      "por_barrio"       => $conSesion ? $porBarrio : ClubPphFicha::juntarPequenos($porBarrio, 'barrio'),
+      "por_copropiedad"  => $conSesion ? $porCopropiedad : ClubPphFicha::juntarPequenos($porCopropiedad, 'copropiedad'),
       "recientes"        => $recientes,
+      "recientes_nota"   => $conSesion ? null : 'Los miembros con nombre solo salen con una sesión de Reportes gerenciales.',
       "captaciones_pph"  => $captacionesPph,
-    ]);
+    ] + ClubPphFicha::deLaRuta($db, [
+      'texto' => param('texto', ''), 'barrio_id' => param('barrio_id', ''), 'territorio' => param('territorio', ''),
+      'cargo' => param('cargo', ''), 'activo' => param('padron_activo', ''), 'alta_hasta' => param('alta_hasta', ''),
+    ]));
   }
 }

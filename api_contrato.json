@@ -1,8 +1,30 @@
 {
-    "version": "1.39.0",
-    "fecha": "2026-12-26",
-    "huella": "b49b9a22189c",
+    "version": "1.40.0",
+    "fecha": "2026-12-27",
+    "huella": "3f0ed02a6351",
     "historial": [
+        {
+            "version": "1.40.0",
+            "fecha": "2026-12-27",
+            "huella": "3f0ed02a6351",
+            "resumen": "Club PPH: success en la respuesta, padrón vigente y calidad de las fichas en totales (padron, calidad), con búsqueda por conjunto o por barrio; los miembros con nombre solo salen con sesión",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/club-pph": {
+                        "parametros_nuevos": [
+                            "alta_hasta",
+                            "barrio_id",
+                            "cargo",
+                            "padron_activo",
+                            "territorio",
+                            "texto"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.39.0",
             "fecha": "2026-12-26",
@@ -1995,15 +2017,21 @@
             ],
             "parametros": [
                 "activo",
+                "alta_hasta",
                 "barrio",
+                "barrio_id",
+                "cargo",
                 "id_empleado",
                 "membresia",
                 "month",
                 "month_from",
                 "month_to",
+                "padron_activo",
                 "q",
                 "search",
                 "sexo",
+                "territorio",
+                "texto",
                 "tiene_tarjeta",
                 "year"
             ]

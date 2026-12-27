@@ -80,7 +80,8 @@ class ApiCatalogo
   const CONSUMIDORES_PREVISTOS = [
     // Propuesta «Oportunidades de Mercadeo y resultados comerciales» (fase 1.1, solo lectura): cuando Gestión Financiera la
     // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
-    'cartera' => ['reportes/mercadeo/medios', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento',
+    // reportes/club-pph ya la llama (Red de relaciones); pasa a la lista de arriba al actualizar la copia local de cartera.
+    'cartera' => ['reportes/club-pph', 'reportes/mercadeo/medios', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento',
       // Ingreso recuperado por Mercadeo (SKC 2.3B): qué negocios conciliar. Los cobros los entrega en reportes/negocios/recaudos/registrar.
       'reportes/negocios/recaudos'],
     'panel comercial' => [

@@ -788,9 +788,10 @@ return [
     'respuesta' => 'success, year, month, total_year, total_activos, al_dia, porcentaje_al_dia, porcentaje_vencido, serie_mensual, serie_anual, por_estado_com, por_estado_adm, por_funcionario, por_seguimiento, por_encargado, resumen_empleados, resumen_departamentos, dropdown_departamento',
   ],
   'reportes/club-pph' => [
-    'descripcion' => 'Informe de afiliados del Club PPH: series, membresía, activos, funcionario, barrio, copropiedad, recientes y captaciones con procedencia Club PPH.',
-    'parametros' => ['search' => 'Texto a buscar (también q)', 'tiene_tarjeta' => 'Si o No'],
-    'respuesta' => 'year, filters, serie_mensual, serie_anual, por_membresia, por_activo, por_funcionario, por_barrio, por_copropiedad, recientes, captaciones_pph',
+    'descripcion' => 'Informe de afiliados del Club PPH. Del período (por fecha de alta): series, membresía, activos, funcionario, barrio donde viven, copropiedad y captaciones con procedencia Club PPH. Hoy, con todas las altas: padron (por cargo, barrio oficial de trabajo y de residencia, conjunto e identidad) y calidad (qué dato falta en las fichas, con la versión de la regla). Los miembros con nombre solo salen con sesión de Reportes; a los demás sistemas, totales.',
+    'parametros' => ['search' => 'Nombre, teléfono o correo (también q). Pide sesión de Reportes', 'tiene_tarjeta' => 'Si o No', 'texto' => 'Padrón: texto del conjunto o de su barrio, como en el listado del panel', 'barrio_id' => 'Padrón: id de barrios/listar',
+      'territorio' => 'Con barrio_id: trabajo (por defecto) o residencia', 'cargo' => 'Padrón: cargo del aliado', 'padron_activo' => 'Padrón: Si o No', 'alta_hasta' => 'Padrón: AAAA-MM-DD, deja fuera a quienes entraron después'],
+    'respuesta' => 'success, year, filters, totales, serie_mensual, serie_anual, por_membresia, por_activo, por_funcionario, por_barrio, por_copropiedad, recientes, recientes_nota, captaciones_pph, padron, calidad, notas_del_padron',
   ],
   'reportes/fondo-club-pph' => [
     'descripcion' => 'Informe del fondo del Club PPH: miembros, puntos, movimientos del fondo, aportes de la empresa e historial.',
