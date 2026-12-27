@@ -738,9 +738,9 @@ return [
     'respuesta' => 'success, resumen{total_items, actualizados, sin_cambios, errores}, detalle[]',
   ],
   'reportes/cotizaciones' => [
-    'descripcion' => 'Informe de cotizaciones enviadas a clientes: totales, tickets únicos, series, por funcionario, sucursal, destinatario y ticket, e inmuebles y estudios por consultor.',
+    'descripcion' => 'Informe de cotizaciones enviadas a clientes: totales, tickets únicos, series, por funcionario, sucursal, destinatario y ticket, e inmuebles y estudios por consultor. Los destinatarios (por_destinatario y recientes) solo salen con sesión de Reportes.',
     'parametros' => ['all_years' => '1 para todos los años', 'tipo' => 'Tipo de cotización', 'id_ticket' => 'Un ticket'],
-    'respuesta' => 'success, year, total_year, tickets_unicos_year, total_cotizaciones, serie_mensual, serie_anual, por_funcionario, por_sucursal, por_destinatario, por_ticket, recientes, inmuebles_stats, inmuebles_por_consultor, estudios_por_consultor, estudios_stats',
+    'respuesta' => 'success, year, total_year, tickets_unicos_year, total_cotizaciones, serie_mensual, serie_anual, por_funcionario, por_sucursal, por_destinatario, por_ticket, recientes, personas_nota, inmuebles_stats, inmuebles_por_consultor, estudios_por_consultor, estudios_stats',
   ],
   'reportes/mantenimiento' => [
     'descripcion' => 'Informe de revisiones de mantenimiento preventivas o correctivas: totales, serie mensual, estados, cotizaciones, envío, casos y calidad.',

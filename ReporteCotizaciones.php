@@ -114,7 +114,9 @@ class ReporteCotizaciones
       ORDER BY total DESC
     ");
 
-    $porDestinatario = $q("
+    // A quién se le cotizó, con su nombre, correo y celular: solo con una sesión de Reportes gerenciales. A los demás, totales.
+    $conSesion = AccesoReportes::perfilDelPedido() !== null;
+    $porDestinatario = !$conSesion ? [] : $q("
       SELECT 
         COALESCE(p.destinatario, 'Sin destinatario') AS destinatario,
         COUNT(*) AS total
@@ -135,7 +137,7 @@ class ReporteCotizaciones
       ORDER BY total DESC
     ");
 
-    $recientes = $q("
+    $recientes = !$conSesion ? [] : $q("
       SELECT 
         p.id_ticket,
         p.fecha,
@@ -443,6 +445,7 @@ class ReporteCotizaciones
       "por_destinatario" => $porDestinatario,
       "por_ticket"       => $porTicket,
       "recientes"        => $recientes,
+      "personas_nota" => $conSesion ? null : 'Los destinatarios solo salen con una sesión de Reportes gerenciales.',
       "inmuebles_stats"   => [
         "total_inmuebles_refs" => $totalInmueblesRefs,
         "avg_inmuebles_por_cotizacion" => $avgInmueblesGlobal,
