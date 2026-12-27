@@ -65,7 +65,7 @@ class CifrasPropietario
         $k = $t['id'] . '|' . DemandaArriendo::clave((string) $e['canal']) . '|' . date('Y-m-d', $e['ts']);
         $sesiones[$k] = min($sesiones[$k] ?? $e['ts'], $e['ts']);
       } elseif ($e['tipo'] === 'visita_realizada' || $e['tipo'] === 'cita_incumplida') {
-        $visitas[] = ['ts' => $e['ts'], 'id' => 'cal:' . ($d['cita'] ?? $e['id']), 'hecha' => $e['tipo'] === 'visita_realizada',
+        $visitas[] = ['ts' => $e['ts'], 'id' => 'cal:' . ($d['cita'] ?? $e['id']), 'tarea' => $t['id'], 'hecha' => $e['tipo'] === 'visita_realizada',
           'mostrados' => ($d['inmuebles_fuente'] ?? null) === 'reporte_de_la_visita' ? $d['inmuebles'] : [], 'candidatos' => ($d['inmuebles'] ?? []) ?: $cotizadosA($e['ts'])];
       }
     }
@@ -89,9 +89,9 @@ class CifrasPropietario
     foreach ($visitas as $v) {
       $dice = array_map('strval', array_values(array_unique($v['mostrados'])));
       $quienes = $dice ?: array_map('strval', array_values(array_unique($v['candidatos'])));
-      foreach ($quienes as $c) $out[$c]['visitas'][] = ['ts' => $v['ts'], 'id' => $v['id'], 'hecha' => $v['hecha'], 'seguro' => $dice || count($quienes) === 1];
+      foreach ($quienes as $c) $out[$c]['visitas'][] = ['ts' => $v['ts'], 'id' => $v['id'], 'tarea' => $v['tarea'], 'hecha' => $v['hecha'], 'seguro' => $dice || count($quienes) === 1];
     }
-    foreach ($sueltas as $r) $out[$r['codigo']]['visitas'][] = ['ts' => $r['ts'], 'id' => 'his:' . $t['id'] . '|' . date('Y-m-d', $r['ts']), 'hecha' => true, 'seguro' => true];
+    foreach ($sueltas as $r) $out[$r['codigo']]['visitas'][] = ['ts' => $r['ts'], 'id' => 'his:' . $t['id'] . '|' . date('Y-m-d', $r['ts']), 'tarea' => $t['id'], 'hecha' => true, 'seguro' => true];
     return $out;
   }
 
@@ -214,9 +214,10 @@ class CifrasPropietario
 
   /**
    * Hechos de cada inmueble con actividad entre $desde y $hasta, y desde cuándo se mide cada cifra.
+   * @param array|null $codigos Solo esos inmuebles: lee únicamente las tareas que los tocaron (null = todos)
    * @return array{inmuebles:array<string,array>,fiable:array<string,?int>}
    */
-  public static function cargar(mysqli $db, int $desde, int $hasta): array
+  public static function cargar(mysqli $db, int $desde, int $hasta, ?array $codigos = null): array
   {
     $p = DB_PREFIX;
     $ts = fn($r) => DemandaArriendo::ts($r['fecha'] ?? null) ?? DemandaArriendo::ts($r['cct_created'] ?? null);
@@ -225,6 +226,9 @@ class CifrasPropietario
     $d2 = date('Y-m-d H:i:s', $hasta + 2 * 86400);
     $propios = self::telefonosPropios($db);
     $out = [];
+    $solo = $codigos !== null ? array_fill_keys(array_map('strval', $codigos), true) : null;
+    $en = $solo !== null ? "('" . implode("','", array_map([$db, 'real_escape_string'], array_map('strval', array_keys($solo)))) . "')" : '';
+    if ($solo === []) return ['inmuebles' => [], 'fiable' => self::fiableDesde($db)];
 
     // Visitas que dicen su inmueble: el reporte con que se cerraron. También anotan así el trayecto y la visita de captación.
     $reportadas = [];
@@ -232,6 +236,7 @@ class CifrasPropietario
       FROM {$p}jet_cct_historial_del_inmueble WHERE tipo_reporte = 'Visita' AND cct_created BETWEEN '{$d1}' AND '{$d2}'") as $r) {
       $t = $ts($r);
       if ($t === null || !ctype_digit($r['codigo']) || (int) $r['codigo'] === 0 || preg_match('/transporte|captaci[oó]n/iu', $r['obs'])) continue;
+      if ($solo !== null && !isset($solo[$r['codigo']])) continue;
       if (ctype_digit($r['tarea']) && (int) $r['tarea'] > 0) $reportadas[(int) $r['tarea']][] = ['ts' => $t, 'codigo' => $r['codigo']];
       else $out[$r['codigo']]['visitas'][] = ['ts' => $t, 'id' => 'his:' . date('Y-m-d', $t), 'hecha' => true, 'seguro' => true];
     }
@@ -239,9 +244,10 @@ class CifrasPropietario
     // Tareas de clientes con algo en el período: creadas, movidas, cotizadas o con cita.
     $ids = [];
     $num = fn($v) => ctype_digit(trim((string) $v)) && (int) $v > 0;
-    foreach (self::q($db, "SELECT _ID AS id FROM {$p}jet_cct_tickets WHERE UPPER(TRIM(COALESCE(tema_ayuda, ''))) IN " . self::TEMAS . " AND (cct_created BETWEEN '{$d1}' AND '{$d2}' OR cct_modified >= '{$d1}')") as $r) $ids[(int) $r['id']] = true;
-    foreach (self::q($db, "SELECT DISTINCT TRIM(id_ticket) AS id FROM {$p}jet_cct_cotizacion_inmuebles WHERE cct_created BETWEEN '{$d1}' AND '{$d2}'") as $r) if ($num($r['id'])) $ids[(int) $r['id']] = true;
-    if (self::existe($db, 'calendario_actividades')) {
+    if ($solo !== null) $ids = self::tareasDe($db, $solo, $en, $d1, $d2);
+    else foreach (self::q($db, "SELECT _ID AS id FROM {$p}jet_cct_tickets WHERE UPPER(TRIM(COALESCE(tema_ayuda, ''))) IN " . self::TEMAS . " AND (cct_created BETWEEN '{$d1}' AND '{$d2}' OR cct_modified >= '{$d1}')") as $r) $ids[(int) $r['id']] = true;
+    if ($solo === null) foreach (self::q($db, "SELECT DISTINCT TRIM(id_ticket) AS id FROM {$p}jet_cct_cotizacion_inmuebles WHERE cct_created BETWEEN '{$d1}' AND '{$d2}'") as $r) if ($num($r['id'])) $ids[(int) $r['id']] = true;
+    if ($solo === null && self::existe($db, 'calendario_actividades')) {
       foreach (self::q($db, "SELECT DISTINCT id_ticket AS id FROM calendario_actividades WHERE id_ticket > 0 AND fecha_inicio BETWEEN '{$d1}' AND '{$d2}'") as $r) $ids[(int) $r['id']] = true;
     }
     $ids += $reportadas;
@@ -257,17 +263,34 @@ class CifrasPropietario
       $eventos = array_filter($x['eventos'], fn($e) => !isset($x['trayectos'][(int) (((array) $e['detalle'])['cita'] ?? 0)]));
       $hechos = self::deTarea(['id' => $id, 'codigo' => $codigo, 'ts' => $ts($t), 'claves' => $claves, 'postergada' => $com === 'postergado',
         'interesado' => !in_array($com, self::NO_SON_CLIENTES, true) && !array_intersect($claves, $propios)], $eventos, $mensajes, $reportadas[$id] ?? []);
-      foreach ($hechos as $c => $listas) foreach ($listas as $k => $filas) foreach ($filas as $f) $out[(string) $c][$k][] = $f;
+      foreach ($hechos as $c => $listas) foreach ($listas as $k => $filas) foreach ($filas as $f) if ($solo === null || isset($solo[(string) $c])) $out[(string) $c][$k][] = $f;
     }
 
     // Registros de llamada de clientes. Uno que viene de un portal o de WhatsApp también queda aquí.
     foreach (self::q($db, "SELECT TRIM(CAST(id_inmueble AS CHAR)) AS codigo, TRIM(COALESCE(id_ticket, '')) AS tarea, fecha, cct_created, celular, celular_wsp, id_cliente, email
-      FROM {$p}jet_cct_cct_llamadas WHERE UPPER(TRIM(COALESCE(tema_ayuda, ''))) IN " . self::TEMAS . " AND TRIM(COALESCE(id_inmueble, '')) NOT IN ('', '0') AND cct_created BETWEEN '{$d1}' AND '{$d2}'") as $r) {
+      FROM {$p}jet_cct_cct_llamadas WHERE UPPER(TRIM(COALESCE(tema_ayuda, ''))) IN " . self::TEMAS . " AND TRIM(COALESCE(id_inmueble, '')) NOT IN ('', '0')" . ($solo !== null ? " AND TRIM(CAST(id_inmueble AS CHAR)) IN {$en}" : '') . " AND cct_created BETWEEN '{$d1}' AND '{$d2}'") as $r) {
       $claves = self::claves($r['celular'], $r['celular_wsp'], $r['id_cliente'], $r['email']);
       if (array_intersect($claves, $propios)) continue;
       $out[$r['codigo']]['llamadas'][] = ['ts' => $ts($r), 'claves' => $claves, 'tarea' => $num($r['tarea']) ? (int) $r['tarea'] : null];
     }
     return ['inmuebles' => $out, 'fiable' => self::fiableDesde($db)];
+  }
+
+  /** Tareas que consultaron, cotizaron o agendaron alguno de esos inmuebles. */
+  private static function tareasDe(mysqli $db, array $solo, string $en, string $d1, string $d2): array
+  {
+    $p = DB_PREFIX;
+    $ids = [];
+    foreach (self::q($db, "SELECT _ID AS id FROM {$p}jet_cct_tickets WHERE TRIM(CAST(id_inmueble AS CHAR)) IN {$en}") as $r) $ids[(int) $r['id']] = true;
+    foreach (self::q($db, "SELECT id_ticket AS id, inmuebles FROM {$p}jet_cct_cotizacion_inmuebles WHERE cct_created BETWEEN '{$d1}' AND '{$d2}'") as $r) {
+      if ((int) $r['id'] > 0) foreach (DemandaArriendo::inmueblesCotizacion($r['inmuebles']) as $c) if (isset($solo[$c])) $ids[(int) $r['id']] = true;
+    }
+    if (self::existe($db, 'calendario_actividades')) {
+      foreach (self::q($db, "SELECT id_ticket AS id, meta_json FROM calendario_actividades WHERE id_ticket > 0 AND meta_json LIKE '%inmueble%' AND fecha_inicio BETWEEN '{$d1}' AND '{$d2}'") as $r) {
+        if (preg_match_all('/\d{3,}/', (string) $r['meta_json'], $m)) foreach ($m[0] as $c) if (isset($solo[$c])) $ids[(int) $r['id']] = true;
+      }
+    }
+    return $ids;
   }
 
   /** Desde cuándo hay registro de cada cifra. */

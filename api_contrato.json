@@ -1,8 +1,21 @@
 {
-    "version": "1.49.0",
+    "version": "1.50.0",
     "fecha": "2026-12-27",
-    "huella": "d65a06f6129d",
+    "huella": "e75ef0d5e2e3",
     "historial": [
+        {
+            "version": "1.50.0",
+            "fecha": "2026-12-27",
+            "huella": "e75ef0d5e2e3",
+            "resumen": "qué se hizo con cada inmueble de venta antes del retiro: publicación completa, quién lo tuvo, dónde se vio y de la cotización a la visita (reportes/ventas/historia)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/ventas/historia"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.49.0",
             "fecha": "2026-12-27",
@@ -2973,6 +2986,19 @@
                 "GET"
             ],
             "parametros": [
+                "year"
+            ]
+        },
+        "reportes/ventas/historia": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "cursor",
+                "incluir_eventos",
+                "limit",
+                "month_from",
+                "month_to",
                 "year"
             ]
         },
