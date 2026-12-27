@@ -1,5 +1,8 @@
 RewriteEngine On
 
+# Documentos internos, pruebas y herramientas: están en el servidor por git, pero nadie los abre desde internet
+RewriteRule ^(docs|tests|tools)(/|$) - [F,L,NC]
+
 # Si el archivo físico existe, NO pasar por index.php
 RewriteCond %{REQUEST_FILENAME} -f
 RewriteRule ^ - [L]
