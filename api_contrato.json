@@ -1,8 +1,19 @@
 {
-    "version": "1.50.0",
+    "version": "1.51.0",
     "fecha": "2026-12-27",
     "huella": "e75ef0d5e2e3",
     "historial": [
+        {
+            "version": "1.51.0",
+            "fecha": "2026-12-27",
+            "huella": "e75ef0d5e2e3",
+            "resumen": "con un solo mes del rango (month_from o month_to) la demanda ya no suma el año completo",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.50.0",
             "fecha": "2026-12-27",

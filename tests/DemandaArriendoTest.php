@@ -324,5 +324,17 @@ $s = DemandaArriendo::validarAlcance('sesion', '', ['99'], ['perfil' => ['id_emp
 ok($s['ids'] === ['7'] && $s['forzado'] === true, 'sesión de consultor: solo sus tareas aunque pida otro');
 ok(DemandaArriendo::validarAlcance('sesion', '', [], null)['http'] === 401, 'sesión vencida: 401');
 
+require_once __DIR__ . '/../helpers.php';
+// --- Un solo extremo del rango de meses: el corte y el total hablan de lo mismo
+$rango = function (array $q) {
+  $_GET = $q + ['year' => '2026'];
+  $m = new ReflectionMethod('DemandaArriendo', 'filtros');
+  $m->setAccessible(true);
+  $f = $m->invoke(null, mysqli_init(), ['ids' => [], 'rol' => 'gerencia']);
+  $_GET = [];
+  return [$f['month'], $f['month_from'], $f['month_to']];
+};
+ok($rango(['month_to' => '11']) === [null, 1, 11] && $rango(['month_from' => '3']) === [null, 3, 12] && $rango(['month' => '5', 'month_to' => '11']) === [5, null, 11] && $rango([]) === [null, null, null], 'con un solo mes del rango, el otro es el del año');
+
 echo $fallas ? "\n{$fallas} fallas\n" : "\nTodo bien\n";
 exit($fallas ? 1 : 0);

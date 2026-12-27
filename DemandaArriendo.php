@@ -727,6 +727,8 @@ class DemandaArriendo
     $from = $mes(param('month_from', null));
     $to = $mes(param('month_to', null));
     if ($from !== null && $to !== null && $from > $to) [$from, $to] = [$to, $from];
+    // Con un solo extremo, el otro es el del año: antes se ignoraba y el total sumaba meses que el corte decía no incluir.
+    if ($month === null && ($from === null) !== ($to === null)) { $from = $from ?? 1; $to = $to ?? 12; }
     if ($from !== null && $to !== null) $month = null;
     $desde = self::fechaParam(param('desde', ''));
     $hasta = self::fechaParam(param('hasta', ''));
