@@ -9,6 +9,7 @@
 //   incremento anual, así que solo se usa si aún no ha cumplido un año.
 // - Área: la construida del mandato firmado. En venta, la de la ficha en la fecha de la venta, si el historial de cambios del
 //   panel (scm_property_changes) permite saberla.
+// - Amoblado: lo que dice el inventario de entrega de ese contrato (jet_cct_inventario), nunca la ficha de hoy, el precio ni las fotos.
 // - Lo que no se sabe al cierre va en null. La ficha de hoy se entrega aparte (…_ficha_hoy) y nunca entra en el valor por m².
 
 require_once __DIR__ . '/BarriosMapa.php';
@@ -115,10 +116,41 @@ class NegociosCerrados
       $nombres = array_count_values(array_filter(array_column($x, 'barrio')));
       arsort($nombres);
       $nombre = array_key_first($nombres);
-      $out[] = ['barrio' => $nombre !== null ? (string) $nombre : null, 'clave_barrio' => $nombre !== null ? OfertaCobertura::claveBarrio((string) $nombre) : null, 'id_poligono' => $x[0]['id_poligono']] + self::medir($x);
+      $out[] = ['barrio' => $nombre !== null ? (string) $nombre : null, 'clave_barrio' => $nombre !== null ? OfertaCobertura::claveBarrio((string) $nombre) : null, 'id_poligono' => $x[0]['id_poligono']] + self::medir($x) + ['amoblamiento' => self::gruposAmoblado($x)];
     }
     usort($out, fn($a, $b) => [$b['observaciones'], $b['negocios'], (string) $a['barrio']] <=> [$a['observaciones'], $a['negocios'], (string) $b['barrio']]);
     return $out;
+  }
+
+  /**
+   * Si se entregó amoblado: true, false, 'parcial' o null, con qué se sabe. En arriendo manda el inventario de entrega del mismo
+   * contrato; si dice amoblado y no lista ni un mueble, o al revés, se contradice y queda por confirmar. Sin inventario, o en venta,
+   * solo sirve la ficha de ese día si el historial de cambios la prueba.
+   * @param string|null $ficha Si | No | null: la ficha en la fecha del negocio, si se puede comprobar
+   */
+  public static function amoblamiento(array $x, bool $venta, ?string $ficha): array
+  {
+    $dar = fn($v, ?string $fuente, ?int $fecha, ?string $motivo, ?string $id = null) => ['amoblado' => $v, 'amoblamiento_estado' => $v === null ? 'por_confirmar' : 'confirmado', 'amoblamiento_fuente' => $fuente,
+      'amoblamiento_fecha' => $fecha ? DemandaArriendo::iso($fecha) : null, 'amoblamiento_evidencia' => $id, 'motivo_pendiente' => $motivo];
+    $deFicha = fn(string $motivo) => $ficha !== null ? $dar($ficha === 'Si', 'ficha_al_cierre', (int) $x['ejecucion'], null) : $dar(null, null, null, $motivo);
+    if ($venta) return $deFicha('venta_sin_comprobar');
+    $id = (int) ($x['inventario'] ?? 0);
+    if ($id <= 0) return $deFicha('sin_inventario_de_entrega');
+    $fecha = DemandaArriendo::ts($x['inventario_fecha'] ?? null);
+    $no = fn(string $motivo) => $dar(null, 'inventario_de_entrega', $fecha, $motivo, 'inventario:' . $id);
+    if ((int) ($x['inventario_contrato'] ?? 0) !== (int) $x['id']) return $no('inventario_de_otro_contrato');
+    $v = ['amoblado' => true, 'no amoblado' => false, 'sin amoblar' => false, 'semiamoblado' => 'parcial', 'parcial' => 'parcial'][DemandaArriendo::clave((string) ($x['inventario_categoria'] ?? ''))] ?? null;
+    if ($v === null) return $no('inventario_sin_categoria');
+    if (isset($x['inventario_muebles']) && ($v === false) === ((int) $x['inventario_muebles'] > 0)) return $no('inventario_contradictorio');
+    return $dar($v, 'inventario_de_entrega', $fecha, null, 'inventario:' . $id);
+  }
+
+  /** Cada negocio en un solo grupo. */
+  public static function gruposAmoblado(array $filas): array
+  {
+    $g = ['amoblado' => 0, 'sin_amoblar' => 0, 'parcial' => 0, 'sin_confirmar' => 0];
+    foreach ($filas as $f) $g[($f['amoblado'] ?? null) === true ? 'amoblado' : (($f['amoblado'] ?? null) === false ? 'sin_amoblar' : (($f['amoblado'] ?? null) === 'parcial' ? 'parcial' : 'sin_confirmar'))]++;
+    return $g;
   }
 
   /** Cuántos negocios tienen cada dato al cierre, por mes. */
@@ -127,7 +159,7 @@ class NegociosCerrados
     $con = fn($c) => count(array_filter($filas, fn($f) => $f[$c] !== null));
     $fuentes = array_count_values(array_filter(array_column($filas, 'area_fuente')));
     return ['negocios' => count($filas), 'con_valor' => count(array_filter($filas, fn($f) => $f['canon_mensual'] !== null || $f['precio_venta'] !== null)), 'con_area' => $con('area_m2'), 'con_valor_m2' => $con('valor_m2'),
-      'con_estrato' => $con('estrato'), 'con_amoblado' => $con('amoblado'), 'con_barrio' => $con('barrio'), 'con_busqueda' => $con('id_busqueda'), 'area_por_fuente' => $fuentes ?: new stdClass()];
+      'con_estrato' => $con('estrato'), 'con_amoblado' => $con('amoblado'), 'amoblamiento' => self::gruposAmoblado($filas), 'con_barrio' => $con('barrio'), 'con_busqueda' => $con('id_busqueda'), 'area_por_fuente' => $fuentes ?: new stdClass()];
   }
 
   private static function texto($v): ?string
@@ -174,13 +206,13 @@ class NegociosCerrados
       'barrio' => $barrio, 'clave_barrio' => $barrio !== null ? OfertaCobertura::claveBarrio($barrio) : null, 'id_poligono' => $poligono[0] ?? null,
       'tipo' => self::texto($x['tipo'] ?? null), 'destinacion' => self::texto($x['destinacion'] ?? null),
       'estrato' => self::texto($x['mandato_estrato'] ?? null) ?? self::texto($x['contrato_estrato'] ?? null) ?? self::texto($al('estrato', $x['ficha_estrato'] ?? null)),
-      'amoblado' => OfertaCobertura::siNo($al('amoblado', $x['ficha_amoblado'] ?? null)), 'amoblado_ficha_hoy' => OfertaCobertura::siNo($x['ficha_amoblado'] ?? null),
+      'amoblado_ficha_hoy' => OfertaCobertura::siNo($x['ficha_amoblado'] ?? null),
       'area_m2' => $area, 'area_definicion' => $area !== null ? self::AREA_DEFINICION : null, 'area_fuente' => $area === null ? null : ($areaMandato !== null ? 'mandato_firmado' : 'ficha_al_cierre'), 'area_ficha_hoy' => self::area($x['ficha_area'] ?? null),
       'canon_mensual' => $canon, 'administracion' => $admin, 'canon_fuente' => $fuente, 'cobra_iva' => $venta ? null : (DemandaArriendo::clave((string) ($x['iva'] ?? '')) === 'si' ? true : (trim((string) ($x['iva'] ?? '')) !== '' ? false : null)),
       'precio_venta' => $precio, 'valor_m2' => $area !== null && $valor !== null ? (int) round($valor / $area) : null,
       'dias_desde_solicitud' => self::dias(isset($x['tarea_fecha']) ? DemandaArriendo::ts($x['tarea_fecha']) : null, $ts),
       'dias_desde_publicacion' => self::dias(isset($x['publicacion']) ? DemandaArriendo::ts($x['publicacion']) : null, $ts),
-    ];
+    ] + self::amoblamiento($x, $venta, OfertaCobertura::siNo($al('amoblado', $x['ficha_amoblado'] ?? null)));
   }
 
   /** Lo que no se pudo saber de un negocio, para que ninguno desaparezca de los totales sin explicación. */
@@ -192,6 +224,7 @@ class NegociosCerrados
     if ($f['id_tarea'] === null) $out[] = 'sin_tarea';
     if ($f['barrio'] === null) $out[] = 'sin_barrio';
     elseif ($f['id_poligono'] === null) $out[] = 'barrio_fuera_del_mapa';
+    if ($f['amoblado'] === null) $out[] = 'amoblado_sin_confirmar';
     if ($f['linea'] === 'venta') {
       if (!($f['confirmada'] ?? false)) $out[] = 'sin_soporte';
       if (($f['atribucion']['origen']['codigo'] ?? null) === null) $out[] = 'sin_origen';
@@ -299,7 +332,7 @@ class NegociosCerrados
       'canon' => 'canon_mensual es el pactado, sin administración y sin IVA: el de la hoja de cierre o el del mandato. No es el del contrato de hoy, que cambia con cada incremento anual. canon_fuente dice de dónde salió.',
       'administracion' => '0 = el negocio no la tiene; null = no se escribió.',
       'area' => 'Área construida en m². Arriendo: la del mandato firmado. Venta: la de la ficha en la fecha de la venta, solo si se puede comprobar. area_ficha_hoy es la de hoy y no entra en valor_m2.',
-      'amoblado' => 'Al cierre, si se puede comprobar con el historial del inmueble (desde el 21-dic-2026). Antes es null; amoblado_ficha_hoy es el de hoy.',
+      'amoblado' => 'true, false, parcial o null, como se entregó. En arriendo sale del inventario de entrega de ese contrato (amoblamiento_evidencia); si el inventario se contradice o no está, null con motivo_pendiente. En venta, solo si el historial de la ficha lo prueba (desde el 21-dic-2026). amoblado_ficha_hoy es la de hoy y nunca lo reemplaza. false es «sin amoblar»; null es «no se sabe».',
       'medianas' => 'Se comparan por mediana dentro del período pedido. observaciones = negocios con área y valor válidos. muestra_suficiente = 5 o más.',
       'dias' => 'dias_desde_solicitud: de la creación de la tarea del cliente al cierre. dias_desde_publicacion: de la última publicación del inmueble al cierre. null si falta la fecha o pasan de dos años.',
       'mapa' => 'id_poligono es el de barrios/poligonos.',
@@ -325,7 +358,7 @@ class NegociosCerrados
   private static function cargar(mysqli $db, int $ini, int $fin, array $lineas, int $ahora): array
   {
     $p = DB_PREFIX;
-    [$ti, $tc, $th, $tm, $tv, $tk] = array_map(fn($t) => $p . 'jet_cct_' . $t, ['inmuebles', 'contratos_arrendamiento', 'cierres', 'contrato_mandato', 'inmuebles_vendidos', 'tickets']);
+    [$ti, $tc, $th, $tm, $tv, $tk, $te] = array_map(fn($t) => $p . 'jet_cct_' . $t, ['inmuebles', 'contratos_arrendamiento', 'cierres', 'contrato_mandato', 'inmuebles_vendidos', 'tickets', 'inventario']);
     $de = fn(string $alias, array $cols, string $c, string $como) => (in_array($c, $cols, true) ? "{$alias}.`{$c}`" : 'NULL') . " AS `{$como}`";
     $ci = self::columnas($db, $ti);
     $ficha = implode(', ', [$de('i', $ci, 'area_construida', 'ficha_area'), $de('i', $ci, 'estrato', 'ficha_estrato'), $de('i', $ci, 'amoblado', 'ficha_amoblado'), $de('i', $ci, 'barrio', 'ficha_barrio'), $de('i', $ci, 'fecha_publicacion', 'publicacion'), $de('i', $ci, 'cct_modified', 'ficha_modificada')]);
@@ -334,14 +367,20 @@ class NegociosCerrados
       $cc = self::columnas($db, $tc);
       $ch = self::columnas($db, $th);
       $cm = self::columnas($db, $tm);
+      $ce = in_array('id_inventario', $cc, true) ? self::columnas($db, $te) : [];
+      // Cuántos espacios del inventario listan muebles: para saber si la categoría se contradice.
+      $muebles = array_filter($ce, fn($c) => substr($c, -8) === '_muebles');
+      $cuantos = $muebles ? '(' . implode(' + ', array_map(fn($c) => "(TRIM(COALESCE(e.`{$c}`, '')) NOT IN ('', 'a:0:{}'))", $muebles)) . ')' : 'NULL';
       $sinEfecto = "'" . implode("','", OfertaCobertura::CONTRATO_SIN_EFECTO) . "'";
       foreach (CalidadAtencion::q($db, "SELECT c._ID AS id, c.fecha_entrega + 0 AS ejecucion, c.estado, TRIM(CAST(c.id_inmueble AS CHAR)) AS codigo, TRIM(CAST(c.id_empleado AS CHAR)) AS id_empleado,
           {$de('c', $cc, 'id_ticket_cliente', 'id_tarea')}, {$de('c', $cc, 'barrio', 'barrio')}, {$de('c', $cc, 'tipo_inmueble', 'tipo')}, {$de('c', $cc, 'destinacion_inmueble', 'destinacion')}, {$de('c', $cc, 'estrato', 'contrato_estrato')},
           c.valor_canon AS contrato_canon, {$de('c', $cc, 'valor_administracion', 'contrato_admin')}, {$de('c', $cc, 'fecha_incremento_canon', 'incremento')},
           {$de('h', $ch, 'valor_canon', 'hoja_canon')}, {$de('h', $ch, 'valor_administracion', 'hoja_admin')}, {$de('h', $ch, 'incluye_iva', 'iva')},
+          {$de('e', $ce, '_ID', 'inventario')}, {$de('e', $ce, 'categoria_inventario', 'inventario_categoria')}, {$de('e', $ce, 'id_contrato', 'inventario_contrato')}, {$de('e', $ce, 'fecha', 'inventario_fecha')}, {$cuantos} AS inventario_muebles,
           {$de('m', $cm, 'precio', 'mandato_canon')}, {$de('m', $cm, 'administracion', 'mandato_admin')}, {$de('m', $cm, 'area_construida', 'mandato_area')}, {$de('m', $cm, 'estrato', 'mandato_estrato')}, {$ficha}
         FROM `{$tc}` c" . ($ch && in_array('id_cierre', $cc, true) ? " LEFT JOIN `{$th}` h ON h._ID = CAST(c.id_cierre AS UNSIGNED) AND CAST(c.id_cierre AS UNSIGNED) > 0" : " LEFT JOIN (SELECT NULL AS _ID) h ON 1 = 0")
         . ($cm && in_array('id_contrato_mandato', $cc, true) ? " LEFT JOIN `{$tm}` m ON m._ID = CAST(c.id_contrato_mandato AS UNSIGNED) AND CAST(c.id_contrato_mandato AS UNSIGNED) > 0" : " LEFT JOIN (SELECT NULL AS _ID) m ON 1 = 0")
+        . ($ce ? " LEFT JOIN `{$te}` e ON e._ID = CAST(c.id_inventario AS UNSIGNED) AND CAST(c.id_inventario AS UNSIGNED) > 0" : '')
         . " LEFT JOIN `{$ti}` i ON i._ID = CAST(c.id_inmueble_data AS UNSIGNED) AND CAST(c.id_inmueble_data AS UNSIGNED) > 0
         WHERE c.fecha_entrega + 0 BETWEEN {$ini} AND {$fin} AND LOWER(TRIM(COALESCE(c.estado, ''))) NOT IN ({$sinEfecto}) ORDER BY ejecucion, id") as $r) $crudos[] = ['arriendo', $r];
     }

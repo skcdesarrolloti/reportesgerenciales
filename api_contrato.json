@@ -1,8 +1,19 @@
 {
-    "version": "1.47.0",
+    "version": "1.48.0",
     "fecha": "2026-12-27",
     "huella": "39f8fae7a98c",
     "historial": [
+        {
+            "version": "1.48.0",
+            "fecha": "2026-12-27",
+            "huella": "39f8fae7a98c",
+            "resumen": "amoblado al cierre sale del inventario de entrega de cada contrato, con su fuente, fecha, evidencia y motivo pendiente (reportes/negocios/cerrados)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.47.0",
             "fecha": "2026-12-27",

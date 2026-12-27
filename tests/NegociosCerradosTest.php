@@ -38,7 +38,21 @@ ok($N::administracion('') === null && $N::administracion('No aplica') === 0, 'si
 $venta = ['id' => 3, 'ejecucion' => $ts('2027-01-15 12:00'), 'valor' => '320000000', 'ficha_area' => '90', 'ficha_modificada' => '2027-01-28 10:00:00', 'barrio' => null] + $contrato;
 $v = $N::negocio($venta, 'venta', ['area_construida' => [['ts' => $ts('2027-01-28'), 'anterior' => '80']]], $historial, $ahora);
 ok($v['area_m2'] === 80.0 && $v['valor_m2'] === 4000000 && $v['precio_venta'] === 320000000 && $v['canon_mensual'] === null, 'en venta, el precio total y el área de la fecha de la venta');
-ok($v['amoblado'] === 'Si' && $v['barrio'] === 'Manga', 'con historial se sabe cómo estaba');
+ok($v['amoblado'] === true && $v['amoblamiento_fuente'] === 'ficha_al_cierre' && $v['barrio'] === 'Manga', 'con historial se sabe cómo estaba');
+
+// --- Amoblado: lo que dice el inventario de entrega de ese contrato
+$inv = ['inventario' => 300, 'inventario_contrato' => '9', 'inventario_fecha' => (string) $ts('2026-08-09'), 'inventario_categoria' => 'No amoblado', 'inventario_muebles' => '0'];
+$am = fn(array $x = []) => $N::negocio($x + $inv + $contrato, 'arriendo', [], $historial, $ahora);
+$a = $am();
+ok($a['amoblado'] === false && $a['amoblamiento_estado'] === 'confirmado' && $a['amoblamiento_evidencia'] === 'inventario:300' && $a['amoblado_ficha_hoy'] === 'Si', 'sin amoblar es false aunque la ficha de hoy diga que sí');
+ok(!in_array('amoblado_sin_confirmar', $N::faltantes($a), true), 'false no es un dato que falte');
+ok($am(['inventario_categoria' => 'Amoblado', 'inventario_muebles' => '4'])['amoblado'] === true && $am(['inventario_categoria' => 'Semiamoblado', 'inventario_muebles' => '1'])['amoblado'] === 'parcial', 'amoblado y parcial');
+foreach (['inventario_contradictorio' => ['inventario_categoria' => 'Amoblado'], 'inventario_de_otro_contrato' => ['inventario_contrato' => '8'], 'inventario_sin_categoria' => ['inventario_categoria' => ''], 'sin_inventario_de_entrega' => ['inventario' => null]] as $motivo => $x) {
+  $n = $am($x);
+  ok($n['amoblado'] === null && $n['amoblamiento_estado'] === 'por_confirmar' && $n['motivo_pendiente'] === $motivo && in_array('amoblado_sin_confirmar', $N::faltantes($n), true), 'por confirmar: ' . $motivo);
+}
+ok($N::gruposAmoblado([$a, $am(['inventario' => null]), $am(['inventario_categoria' => 'Amoblado', 'inventario_muebles' => '4'])]) === ['amoblado' => 1, 'sin_amoblar' => 1, 'parcial' => 0, 'sin_confirmar' => 1], 'cada negocio en un solo grupo');
+ok($N::negocio(['ejecucion' => $ts('2026-08-31')] + $venta + $inv, 'venta', [], $historial, $ahora)['motivo_pendiente'] === 'venta_sin_comprobar', 'una venta no usa el inventario de un arriendo');
 ok($N::negocio(['ejecucion' => $ts('2026-08-31')] + $venta, 'venta', [], $historial, $ahora)['area_m2'] === null, 'una venta de antes del historial no tiene área al cierre');
 
 // --- Medianas
