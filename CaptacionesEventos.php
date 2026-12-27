@@ -46,11 +46,12 @@ class CaptacionesEventos
       foreach (self::deInmueble($i) as $e) $todos[] = $e + ['_inmueble' => $i];
     }
     if ((string) param('ejemplos', '0') === '1') {
-      json(['success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso(time()), 'ejemplos' => self::ejemplos($todos, $ids), 'meta' => self::meta()]);
+      json(['success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso(time()), 'ejemplos' => self::ejemplos($todos, $ids, CaptacionCalidad::paraEventos($db, $todos)), 'meta' => self::meta()]);
     }
     $sel = array_values(array_filter($todos, fn($e) => self::pasa($e, $f)));
     usort($sel, fn($a, $b) => [$a['ts'] ?? 0, $a['id_evento']] <=> [$b['ts'] ?? 0, $b['id_evento']]);
     $pag = self::pagina($sel, $f['cursor'], $f['limit']);
+    $calidad = CaptacionCalidad::paraEventos($db, $pag['filas']);
     json([
       'success' => true,
       'version' => self::VERSION,
@@ -60,7 +61,7 @@ class CaptacionesEventos
         'tipo_negocio' => $f['modos'] ?: null, 'rol' => $alcance['rol']],
       'control' => self::control($sel),
       'paginacion' => $pag['paginacion'],
-      'eventos' => array_map(fn($e) => self::salida($e, $ids), $pag['filas']),
+      'eventos' => array_map(fn($e) => self::salida($e, $ids, $calidad[$e['id_evento']] ?? null), $pag['filas']),
       'meta' => self::meta(),
     ]);
   }
@@ -226,7 +227,8 @@ class CaptacionesEventos
     return $f['actualizado'] === null || ($e['actualizado'] ?? 0) >= $f['actualizado'];
   }
 
-  public static function salida(array $e, array $idsCatalogo): array
+  /** $calidad: CaptacionCalidad::paraEventos, solo en captada. */
+  public static function salida(array $e, array $idsCatalogo, ?array $calidad = null): array
   {
     $i = $e['_inmueble'];
     $iso = fn(?int $t) => $t !== null ? DemandaArriendo::iso($t) : null;
@@ -241,7 +243,8 @@ class CaptacionesEventos
       'al_evento' => ['canon' => $e['canon'], 'precio_venta' => $e['precio_venta'], 'moneda' => 'COP',
         'publicado' => $e['ts'] !== null ? ['disponible' => true, 'no' => false, 'incierto' => null][OfertaCobertura::alCorte($i['intervalos'], $e['ts'])] : null,
         'ocupado' => $e['ts'] !== null ? OfertaCobertura::contratoAlCorte($i['contratos'], $e['ts']) !== null : null,
-        'ficha_modificada_despues' => $e['ts'] !== null && $ahora['modificada'] !== null ? $ahora['modificada'] > $e['ts'] + self::MISMO_HECHO : null],
+        'ficha_modificada_despues' => $e['ts'] !== null && $ahora['modificada'] !== null ? $ahora['modificada'] > $e['ts'] + self::MISMO_HECHO : null,
+        'calidad_inicial' => $calidad],
       'actual' => ['modalidad' => $i['modalidad'], 'barrio' => $ahora['barrio'], 'clave_barrio' => $ahora['clave'], 'barrio_ids' => $idsCatalogo[$ahora['clave']] ?? [],
         'tipo' => $ahora['tipo'], 'estrato' => $ahora['estrato'], 'canon' => $ahora['canon'], 'precio_venta' => $ahora['precio_venta'], 'administracion' => $ahora['administracion'],
         'moneda' => 'COP', 'estado' => $ahora['estado'], 'publicado' => $ahora['publico'], 'ocupado' => $ahora['ocupado'], 'ficha_actualizada' => $iso($ahora['modificada'])],
@@ -249,7 +252,7 @@ class CaptacionesEventos
   }
 
   /** Un caso completo, una reactivación y una anulación, con todos sus eventos (los más recientes). */
-  public static function ejemplos(array $todos, array $ids): array
+  public static function ejemplos(array $todos, array $ids, array $calidad = []): array
   {
     $por = [];
     foreach ($todos as $e) $por[$e['ref']][] = $e;
@@ -261,7 +264,7 @@ class CaptacionesEventos
       elseif (!$casos['reactivacion'] && $t[0] === 'captada' && in_array('retirada', $t, true) && in_array('reactivada', $t, true)) $casos['reactivacion'] = $l;
       elseif (!$casos['anulacion'] && in_array('anulada', $t, true)) $casos['anulacion'] = $l;
     }
-    return array_map(fn($l) => $l ? array_map(fn($e) => self::salida($e, $ids), $l) : null, $casos);
+    return array_map(fn($l) => $l ? array_map(fn($e) => self::salida($e, $ids, $calidad[$e['id_evento']] ?? null), $l) : null, $casos);
   }
 
   public static function meta(): array
@@ -281,6 +284,7 @@ class CaptacionesEventos
         . 'Cruce por ref, no por hora: si un inmueble se republica sin retirarlo, cobertura conserva el inicio del anuncio y ejecución toma la fecha nueva. Dos fichas pueden tener el mismo código: son una sola ref.',
       'fechas' => 'ISO 8601 con zona de Bogotá. precision = dia si el registro solo guardó la fecha.',
       'al_evento' => 'canon y precio_venta solo si el hecho los registró (contrato o venta). El panel no guarda la ficha de cada fecha: actual trae los valores de hoy y ficha_modificada_despues avisa si pudieron cambiar.',
+      'calidad_inicial' => 'Solo en captada: los cinco criterios por operación con lo que había al publicarla por primera vez. aplica = false si no es una captación nueva publicada (motivo). registro = sin_registro si el panel no guardó cómo entró. El indicador del mes está en reportes/captaciones/calidad.',
       'atribucion' => 'Siempre pendiente: el panel comercial aún no guarda la solicitud de Mercadeo, la campaña ni el gestor. Compatibilidad y tarea vinculada no prueban gestión de Mercadeo.',
       'pendiente' => ['origen.solicitud_mercadeo', 'origen.id_campana', 'origen.gestor_mercadeo', 'valores históricos de la ficha'],
       'privacidad' => 'Sin código comercial, dirección, propietario, arrendatario ni contacto.',

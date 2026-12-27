@@ -1,8 +1,21 @@
 {
-    "version": "1.46.0",
+    "version": "1.47.0",
     "fecha": "2026-12-27",
-    "huella": "0b8df5707026",
+    "huella": "39f8fae7a98c",
     "historial": [
+        {
+            "version": "1.47.0",
+            "fecha": "2026-12-27",
+            "huella": "39f8fae7a98c",
+            "resumen": "calidad con la que entran las captaciones nuevas y sus validaciones antes de publicar (reportes/captaciones/calidad y al_evento.calidad_inicial)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/captaciones/calidad"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.46.0",
             "fecha": "2026-12-27",
@@ -2048,6 +2061,15 @@
                 "tipo_inmueble",
                 "tipo_negocio",
                 "year"
+            ]
+        },
+        "reportes/captaciones/calidad": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "cursor",
+                "limit"
             ]
         },
         "reportes/captaciones/eventos": {
