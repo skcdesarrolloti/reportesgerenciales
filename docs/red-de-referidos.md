@@ -38,6 +38,26 @@ El 3 son los suscriptores con tipo «Usuario voluntario», suscritos y con la po
 
 `habilitados_unicos`: autorización con prueba para esa `finalidad` (`referidos`, `ofertas` o `esencia`) y ese medio, sin bajas ni pausas y con un dato que no comparte otra persona. Un contrato no autoriza, tampoco a un codeudor. No incluye el Registro de Números Excluidos: se consulta antes de enviar. Responder lo que la persona pidió no es publicidad y no necesita estar aquí.
 
+## Segmentos con más condiciones (API 1.45.0, fase 31)
+
+- `GET …/red-referidos/segmentos/catalogo`: qué se puede pedir, con `version_catalogo`.
+- `GET …/red-referidos/segmentos/consulta`: cuántas personas cumplen una regla. No guarda nada.
+
+Reglas en `RedSegmentos.php`:
+
+- `segmentos` se unen; las demás condiciones se cumplen todas.
+- Barrio, ruta, conjunto, relación, negocio, tipo, uso, estrato, área y valor los cumple **un mismo vínculo**: no se junta el barrio de un inmueble con el canon de otro.
+- El inmueble de un interesado es el del anuncio por el que preguntó. Su `presupuesto` es otro valor: no es el canon ni el precio.
+- El rango incluye el mínimo y no el máximo.
+- «Ex» se mira en toda la empresa; en `resumen` con `barrios`, solo en esos barrios.
+- `recencia`, `historial` y `canal` son de la persona, no del vínculo.
+- `sin_dato`: cumplen lo demás, pero su registro no dice esa condición. No entran.
+- `version_catalogo` distinta: 409, para que la regla se revise.
+
+Las reglas las guarda el panel comercial en Promoción › Segmentos (`wp_scm_segments`). Gestión Financiera puede consultar con las mismas rutas; sus criterios guardados en el navegador no se traen solos.
+
+No se puede pedir todavía: representantes de copropiedades, porque ninguna fuente los guarda.
+
 ## Conciliación con la copia del 9-dic-2026
 
 - **Inmuebles:** 2.918 (el 26 eran 2.923). Manga 385, Castillogrande 34 y Parque Heredia 1: 420, como en la revisión. En esos tres barrios, 108 públicos, 199 arrendados, 81 vendidos y 32 en otros estados (el 26: 107, 201, 80 y 32).

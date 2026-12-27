@@ -66,6 +66,7 @@ require_once __DIR__ . '/MercadeoOportunidades.php';
 require_once __DIR__ . '/CampanasMercadeo.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/RedReferidos.php';
+require_once __DIR__ . '/RedSegmentos.php';
 require_once __DIR__ . '/AvisosFachada.php';
 require_once __DIR__ . '/ReporteCompetencias.php';
 require_once __DIR__ . '/ReporteActualizacionesTickets.php';
@@ -522,6 +523,14 @@ switch ($route) {
   case 'reportes/mercadeo/red-referidos/resumen':
     if ($method !== 'GET') method_not_allowed('GET');
     RedReferidos::reporte();
+    break;
+  case 'reportes/mercadeo/red-referidos/segmentos/catalogo':
+    if ($method !== 'GET') method_not_allowed('GET');
+    RedSegmentos::catalogo();
+    break;
+  case 'reportes/mercadeo/red-referidos/segmentos/consulta':
+    if ($method !== 'GET') method_not_allowed('GET');
+    RedSegmentos::consulta();
     break;
   case 'reportes/mercadeo/oportunidades':
     if ($method !== 'GET') method_not_allowed('GET');

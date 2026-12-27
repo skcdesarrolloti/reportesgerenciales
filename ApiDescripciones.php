@@ -654,6 +654,22 @@ return [
     ],
     'respuesta' => 'success, version, empresa, generado_en, corte, parcial, filtros, inventario {inmuebles_unicos, inmuebles_con_vinculo, inmuebles_sin_vinculo, por_estado}, red_inmobiliaria y union {identidades, personas_resueltas, organizaciones, por_verificar, con_celular, con_correo, con_ambos, con_algun_canal, sin_canal, posibles_repetidos, destinos, habilitados_por_canal, habilitados_unicos, permisos_desconocidos, excluidos, motivos}, universos[], intersecciones[], por_rol[], segmentos[] (17; estado calculado, parcial o pendiente), por_barrio[], sin_ubicar, llamadas, control, cobertura_por_fuente[], notas[]. null = menos de 5 (sin sesión) o no se puede saber',
   ],
+  'reportes/mercadeo/red-referidos/segmentos/catalogo' => [
+    'descripcion' => 'Qué se puede pedir en la regla de un segmento (SKC Red 03, punto 2): los 17 grupos con su definición y estado, y las opciones de cada condición, con la versión del catálogo.',
+    'parametros' => ['rol' => 'Con token: gerencia'],
+    'respuesta' => 'success, version_catalogo, segmentos[] {numero, nombre, regla, estado, falta}, opciones {barrios, rutas, relacion, linea, tipos, destinaciones, estratos, valor_de, recencia, historial, periodo, finalidad, canal}: listas de {valor, nombre}',
+  ],
+  'reportes/mercadeo/red-referidos/segmentos/consulta' => [
+    'descripcion' => 'Cuántas personas cumplen la regla de un segmento, calculado en el momento y sin guardar nada. Los grupos se unen; las demás condiciones se cumplen todas, y las del inmueble, el barrio, el negocio y el valor en un mismo vínculo. A quien le falta un dato no entra y sale en sin_dato. Solo totales y solo gerencia (el panel comercial, con su token). No es una lista de envío.',
+    'parametros' => [
+      'segmentos' => 'Obligatorio: números del 1 al 17 separados por comas', 'barrios' => 'id de barrios/listar, separados por comas', 'rutas' => 'id de ruta, por el barrio', 'edificio' => 'Texto del conjunto o edificio (4 letras o más)',
+      'relacion' => 'inmueble, anuncio o copropiedad', 'linea' => 'arriendo, venta o mixta', 'tipos' => 'Tipos de inmueble separados por comas', 'destinaciones' => 'vivienda, comercio, mixto', 'estratos' => '1 a 6, comercial, rural, suburbano',
+      'area_min' => 'm², incluido', 'area_max' => 'm², sin incluir', 'valor_de' => 'canon, venta o presupuesto: son valores distintos', 'valor_min' => 'COP, incluido', 'valor_max' => 'COP, sin incluir',
+      'recencia' => 'Con una llamada o tarea en los últimos 30, 90, 180 o 365 días', 'historial' => 'refirio, con_negocio o sin_negocio', 'periodo' => 'Para los grupos nuevos: anio (por defecto), dias_30, dias_90 o dias_365',
+      'finalidad' => 'De los habilitados: referidos (por defecto), ofertas o esencia', 'canal' => 'Que tenga ese medio: whatsapp, email, sms o llamada', 'version_catalogo' => 'La que tenía la regla al guardarse: si cambió, responde 409', 'rol' => 'Con token: gerencia',
+    ],
+    'respuesta' => 'success, version_catalogo, corte, generado_en, nuevos_desde, regla, estado (calculado, parcial o pendiente), seleccion (lo mismo que union en reportes/mercadeo/red-referidos/resumen; null si está pendiente), por_segmento[], sin_dato[], cobertura_por_fuente[], notas[]. null = menos de 5 o no se puede saber',
+  ],
   'reportes/mercadeo/oportunidades' => [
     'descripcion' => 'Oportunidades de propietarios para la propuesta «Oportunidades de Mercadeo y resultados comerciales» (fase 1.1): cada tarea de Captación o Recaptación es una oportunidad, llegue o no a captación, con su origen (canal de la tarea; Mercadeo sin atribuir porque el panel no guarda campaña ni solicitud), su necesidad, su gestión (estado, motivo de pérdida con código y categoría, próxima acción), la calificación propuesta (pendiente de aprobación comercial) y su resultado con la misma ref, id_ciclo e id_captacion de reportes/captaciones/eventos. La meta cuenta solo las captaciones nuevas: cada una dice si es nueva o recaptación, y lo que no cuadra entre la tarea y el inmueble sale en conciliacion. Trae el cuadro por mes y canal (cohorte y ejecución aparte, conversión a 30 y 60 días solo con plazo cumplido), la cobertura fiable de cada campo y el catálogo de canales. Pide token o sesión. Solo lectura, seudonimizada.',
     'parametros' => [

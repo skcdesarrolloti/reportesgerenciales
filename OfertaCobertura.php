@@ -648,7 +648,7 @@ class OfertaCobertura
     return self::siNo($tiene) === 'No' ? 0 : null;
   }
 
-  private static function area($raw): ?float
+  public static function area($raw): ?float
   {
     $s = str_replace(',', '.', trim((string) $raw));
     if (!is_numeric($s) || (float) $s <= 0) return null;

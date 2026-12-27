@@ -1,8 +1,22 @@
 {
-    "version": "1.44.0",
+    "version": "1.45.0",
     "fecha": "2026-12-27",
-    "huella": "175c60890473",
+    "huella": "0b8df5707026",
     "historial": [
+        {
+            "version": "1.45.0",
+            "fecha": "2026-12-27",
+            "huella": "0b8df5707026",
+            "resumen": "reportes/mercadeo/red-referidos/segmentos: catálogo de condiciones y consulta de una regla, solo totales; en la red de referidos, el negocio del propietario sale de su inmueble (fase 31)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/mercadeo/red-referidos/segmentos/catalogo",
+                    "reportes/mercadeo/red-referidos/segmentos/consulta"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.44.0",
             "fecha": "2026-12-27",
@@ -2417,6 +2431,20 @@
             ],
             "parametros": [
                 "barrios"
+            ]
+        },
+        "reportes/mercadeo/red-referidos/segmentos/catalogo": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": []
+        },
+        "reportes/mercadeo/red-referidos/segmentos/consulta": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "version_catalogo"
             ]
         },
         "reportes/negocios/cerrados": {

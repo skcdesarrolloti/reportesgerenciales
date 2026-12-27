@@ -87,6 +87,8 @@ class ApiCatalogo
       // Ingreso recuperado por Mercadeo (SKC 2.3B): qué negocios conciliar. Los cobros los entrega en reportes/negocios/recaudos/registrar.
       'reportes/negocios/recaudos'],
     'panel comercial' => [
+      // Promoción › Segmentos: la regla se guarda en el panel y se calcula aquí cada vez.
+      'reportes/mercadeo/red-referidos/segmentos/catalogo', 'reportes/mercadeo/red-referidos/segmentos/consulta',
       'reportes/tickets/conversion', 'reportes/tickets', 'llamadas/estadisticas', 'reportes/cotizaciones',
       'ejecucion/mensual', 'reportes/colocaciones/indicadores',
       'reportes/tickets/conversion/detalle', 'reportes/tickets/conversion/eventos', 'reportes/tickets/conversion/tiempos',

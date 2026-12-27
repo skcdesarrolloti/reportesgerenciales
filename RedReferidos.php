@@ -75,6 +75,16 @@ class RedReferidos
     return null;
   }
 
+  /** Lo que se puede pedir de un inmueble en un segmento (RedSegmentos). Lo que no está anotado queda null. */
+  private static function ficha(array $f): array
+  {
+    $negocio = OfertaCobertura::modalidad($f['tipo_negocio'] ?? '');
+    $estrato = BarriosMapa::normalizar((string) ($f['estrato'] ?? ''));
+    return ['tipo' => trim((string) ($f['tipo_inmueble'] ?? '')) ?: null, 'destinacion' => BarriosMapa::normalizar((string) ($f['destinacion'] ?? '')) ?: null, 'estrato' => preg_match('/^([1-6]|comercial|rural|suburbano)$/D', $estrato) ? $estrato : null,
+      'area' => OfertaCobertura::area($f['area_privada'] ?? null) ?? OfertaCobertura::area($f['area_construida'] ?? null), 'linea' => $negocio ?? '', 'conjunto' => BarriosMapa::normalizar((string) ($f['copropiedad'] ?? '')),
+      'canon' => $negocio !== 'venta' ? OfertaCobertura::numero($f['precio_arriendo'] ?? null) : null, 'venta' => $negocio !== 'arriendo' ? OfertaCobertura::numero($f['precio_venta'] ?? null) : null];
+  }
+
   private static function entero($v): int
   {
     $v = trim((string) $v);
@@ -126,8 +136,8 @@ class RedReferidos
       foreach (['cel' => $cel, 'mail' => $mail, 'doc' => $doc, 'tel' => array_merge($cel, $tel)] as $c => $vs) foreach ($vs as $v) if ($c === 'doc' ? $v !== '' : !$propio($v)) $personas[$k][$c][$v] = (string) $v;
       return $k;
     };
-    $une = function (string $k, string $universo, string $rol, ?string $vigencia, ?string $motivo, ?int $desde, ?int $hasta, ?int $barrio, string $relacion, string $linea, string $fuente, ?int $inmueble = null, string $cargo = '') use (&$vinculos): void {
-      $vinculos[] = compact('k', 'universo', 'rol', 'vigencia', 'motivo', 'desde', 'hasta', 'barrio', 'relacion', 'linea', 'fuente', 'inmueble', 'cargo');
+    $une = function (string $k, string $universo, string $rol, ?string $vigencia, ?string $motivo, ?int $desde, ?int $hasta, ?int $barrio, string $relacion, string $linea, string $fuente, ?int $inmueble = null, string $cargo = '', string $conjunto = '', ?int $presupuesto = null) use (&$vinculos): void {
+      $vinculos[] = compact('k', 'universo', 'rol', 'vigencia', 'motivo', 'desde', 'hasta', 'barrio', 'relacion', 'linea', 'fuente', 'inmueble', 'cargo', 'conjunto', 'presupuesto');
     };
 
     // ---- Fichas maestras
@@ -158,7 +168,7 @@ class RedReferidos
     $inm = $porCodigo = [];
     foreach ($t['inmuebles'] as $f) {
       $id = (int) $f['_ID'];
-      $inm[$id] = ['codigo' => trim((string) $f['codigo']), 'estado' => trim((string) $f['estado']) ?: 'Sin estado', 'barrio' => $barrioDe($f['barrio']), 'propietario' => $clave['p'][self::entero($f['id_propietario'])] ?? null, 'captado' => self::fecha($f['fecha_captacion']), 'tarea' => self::entero($f['id_ticket']), 'administrado' => false, 'vinculo' => false];
+      $inm[$id] = ['codigo' => trim((string) $f['codigo']), 'estado' => trim((string) $f['estado']) ?: 'Sin estado', 'barrio' => $barrioDe($f['barrio']), 'propietario' => $clave['p'][self::entero($f['id_propietario'])] ?? null, 'captado' => self::fecha($f['fecha_captacion']), 'tarea' => self::entero($f['id_ticket']), 'administrado' => false, 'vinculo' => false] + self::ficha($f);
       if ($inm[$id]['codigo'] !== '') $porCodigo[$inm[$id]['codigo']] = $id;
     }
     $duenos = $inquilinos = [];
@@ -211,7 +221,7 @@ class RedReferidos
       if ($i['propietario'] === null || ($i['captado'] !== null && $i['captado'] > $corte)) continue;
       [$vigencia, $motivo, $hasta] = $deFicha($id);
       $inm[$id]['vinculo'] = true;
-      $une($i['propietario'], 'inmuebles', 'propietario', $vigencia, $motivo, $i['captado'], $hasta, $i['barrio'], 'inmueble', '', 'inmuebles', $id);
+      $une($i['propietario'], 'inmuebles', 'propietario', $vigencia, $motivo, $i['captado'], $hasta, $i['barrio'], 'inmueble', $i['linea'], 'inmuebles', $id);
       if ($i['tarea'] > 0) $duenos[$i['tarea']][$i['propietario']] = true;
     }
     foreach ($t['mandatos'] as $m) {
@@ -228,7 +238,7 @@ class RedReferidos
         if ($d === '') continue;
         $k = $datos(($nit !== '' ? 'n:' : 'd:') . $d, $nit !== '' ? 'organizacion' : 'persona', true, [self::celular($m["celular_{$n}"] ?? '')], [PermisosContacto::correo($m["correo_{$n}"] ?? '')], [$d]);
         $inm[$id]['vinculo'] = true;
-        $une($k, 'inmuebles', 'propietario', $vigencia, $motivo, $desde, $hasta, $inm[$id]['barrio'], 'inmueble', '', 'mandatos', $id);
+        $une($k, 'inmuebles', 'propietario', $vigencia, $motivo, $desde, $hasta, $inm[$id]['barrio'], 'inmueble', $inm[$id]['linea'], 'mandatos', $id);
       }
     }
 
@@ -253,7 +263,7 @@ class RedReferidos
       if ($k === null) continue;
       // Un vínculo por ID y, además, el mismo celular o correo: es la misma persona.
       foreach (array_keys(($inquilinos[$id] ?? []) + ($duenos[$id] ?? [])) as $p) if (array_intersect_key($personas[$k]['tel'], $personas[$p]['tel']) || array_intersect_key($personas[$k]['mail'], $personas[$p]['mail'])) $quien[$k][$p] = true;
-      $crudos[] = [$k, self::linea($f['tema_ayuda']), $ts, $porCodigo[trim((string) $f['id_inmueble'])] ?? null, 'tareas'];
+      $crudos[] = [$k, self::linea($f['tema_ayuda']), $ts, $porCodigo[trim((string) $f['id_inmueble'])] ?? null, 'tareas', null, OfertaCobertura::numero($f['presupuesto'])];
     }
     $n = ['unicas' => 0, 'con_tarea' => 0, 'sin_tarea' => 0, 'sin_destino' => 0, 'referidas_por_un_aliado' => 0, 'por_tema' => [], 'desde' => null, 'por_anio' => []];
     foreach ($t['llamadas'] as $f) {
@@ -268,7 +278,7 @@ class RedReferidos
       if ($ts !== null) { $n['desde'] = min($n['desde'] ?? $ts, $ts); $a = date('Y', $ts); $n['por_anio'][$a] = ($n['por_anio'][$a] ?? 0) + 1; }
       $k = $contacto($numero($f, ['celular', 'celular_wsp']), PermisosContacto::correo($f['email']));
       if ($k === null) { $n['sin_destino']++; continue; }
-      $crudos[] = [$k, $linea, $ts, $porCodigo[trim((string) $f['id_inmueble'])] ?? null, 'llamadas'];
+      $crudos[] = [$k, $linea, $ts, $porCodigo[trim((string) $f['id_inmueble'])] ?? null, 'llamadas', null, OfertaCobertura::numero($f['presupuesto'])];
     }
     foreach ($t['precaptaciones'] as $f) {
       $ts = self::fecha($f['fecha'], $f['cct_created']);
@@ -281,7 +291,7 @@ class RedReferidos
       // Con dos fichas distintas posibles queda por verificar.
       if (isset($quien[$k])) { if (count($quien[$k]) === 1) $k = (string) array_key_first($quien[$k]); }
       $rol = $linea === 'captacion' ? 'propietario_potencial' : ($linea === '' ? 'sin_clasificar' : 'interesado');
-      $une($k, 'llamadas', $rol, null, null, $ts, null, $id !== null ? $inm[$id]['barrio'] : ($x[5] ?? null), $fuente === 'precaptaciones' ? 'inmueble' : 'anuncio', $linea, $fuente, null);
+      $une($k, 'llamadas', $rol, null, null, $ts, null, $id !== null ? $inm[$id]['barrio'] : ($x[5] ?? null), $fuente === 'precaptaciones' ? 'inmueble' : 'anuncio', $linea, $fuente, $id, '', '', $x[6] ?? null);
     }
     foreach ($quien as $ps) if (count($ps) > 1) $control['contactos_en_conflicto']++;
     ksort($n['por_anio']);
@@ -291,7 +301,7 @@ class RedReferidos
     $ubicados = ClubPphFicha::vigentes($t['decisiones']);
     $igual = [];
     foreach (ClubPphPiloto::revisiones($t['revisiones']) as $r) { unset($igual[(int) $r['id_aliado']]); if ($r['resultado'] === 'repetida') $igual[(int) $r['id_aliado']] = (int) $r['repetida_de']; }
-    $claveAliado = [];
+    $claveAliado = $refirio = [];
     foreach ($t['aliados'] as $f) $claveAliado[(int) $f['_ID']] = self::cedula($f['documento']) !== '' ? 'd:' . self::cedula($f['documento']) : 'l:' . (int) $f['_ID'];
     foreach ($t['aliados'] as $f) {
       $ts = self::fecha($f['fecha']);
@@ -301,7 +311,8 @@ class RedReferidos
       $datos($k, 'persona', $k[0] === 'd', [self::celular($f['telefono'], $f['indicativo'])], [PermisosContacto::correo($f['correo'])], [self::cedula($f['documento'])], [PermisosContacto::telefono($f['telefono'])]);
       $trabaja = !in_array(trim((string) $f['cargo']), ClubPphFicha::vigente()['sin_copropiedad'], true);
       $barrio = $trabaja ? ($ubicados[BarriosMapa::normalizar((string) $f['nombre_copropiedad'])] ?? $barrioDe($f['barrio_copropiedad'])) : null;
-      $une($k, 'aliados', 'aliado', BarriosMapa::normalizar((string) $f['activo']) === 'si' ? 'vigente' : 'anterior', null, $ts, null, $barrio, 'copropiedad', '', 'club_pph', null, BarriosMapa::normalizar((string) $f['cargo']));
+      $une($k, 'aliados', 'aliado', BarriosMapa::normalizar((string) $f['activo']) === 'si' ? 'vigente' : 'anterior', null, $ts, null, $barrio, 'copropiedad', '', 'club_pph', null, BarriosMapa::normalizar((string) $f['cargo']), $trabaja ? BarriosMapa::normalizar((string) $f['nombre_copropiedad']) : '');
+      if ((int) ($f['total_referidos'] ?? 0) > 0) $refirio[$k] = true;
     }
 
     // ---- Usuarios voluntarios: se inscribieron y aceptaron la política
@@ -318,7 +329,7 @@ class RedReferidos
     // Un contacto que ya se sabe de quién es no es otra persona: si se dejara, su propio celular parecería compartido.
     $n['contactos'] = count(array_filter(array_keys($personas), fn($k) => in_array(((string) $k)[0], ['c', 'e'], true)));
     $personas = array_intersect_key($personas, $enUso);
-    return ['personas' => $personas, 'vinculos' => $vinculos, 'inmuebles' => $inm, 'llamadas' => $n, 'barrios' => array_column($dir, 'barrio', 'id'), 'control' => $control, 'duenos' => array_flip(self::claves(array_filter($vinculos, fn($a) => $a['rol'] === 'propietario'))),
+    return ['personas' => $personas, 'vinculos' => $vinculos, 'inmuebles' => $inm, 'llamadas' => $n, 'barrios' => array_column($dir, 'barrio', 'id'), 'control' => $control, 'refirio' => $refirio, 'duenos' => array_flip(self::claves(array_filter($vinculos, fn($a) => $a['rol'] === 'propietario'))),
       'representantes' => array_sum(array_map('count', $representantes)), 'copropiedades' => array_map('count', $copropiedades)];
   }
 
@@ -415,22 +426,23 @@ class RedReferidos
     };
   }
 
-  private static function claves(array $vinculos): array
+  public static function claves(array $vinculos): array
   {
     return array_map('strval', array_keys(array_column($vinculos, null, 'k')));
   }
 
   /**
    * Los 17 segmentos. Los nuevos son los que tienen su primera alta observada dentro del período; si ya la tenían, es un retorno.
-   * @param array $v vínculos ya filtrados
+   * @param array $v vínculos ya filtrados @param array|null $crudos queda con los vínculos de cada segmento (null si está pendiente)
    */
-  public static function segmentos(array $v, int $desde, int $hasta, array $x, callable $mide): array
+  public static function segmentos(array $v, int $desde, int $hasta, array $x, callable $mide, ?array &$crudos = null): array
   {
     $de = fn(callable $f) => array_values(array_filter($v, $f));
     $rol = fn(string $r, ?string $vig = null) => $de(fn($a) => $a['rol'] === $r && ($vig === null || $a['vigencia'] === $vig));
     $enPeriodo = fn(array $a) => $a['desde'] !== null && $a['desde'] >= $desde && $a['desde'] <= $hasta;
     $out = [];
-    $pon = function (int $n, string $clave, string $nombre, string $regla, ?array $vs, array $mas = []) use (&$out, $mide): void {
+    $pon = function (int $n, string $clave, string $nombre, string $regla, ?array $vs, array $mas = []) use (&$out, $mide, &$crudos): void {
+      $crudos[$n] = $vs;
       $out[] = ['numero' => $n, 'clave' => $clave, 'nombre' => $nombre, 'estado' => $vs === null ? 'pendiente' : ($mas['estado'] ?? 'calculado'), 'regla' => $regla] + ($vs === null ? ['identidades' => null] : $mide(self::claves($vs))) + $mas;
     };
     // Un vínculo anterior solo define a quien ya no tiene ninguno vigente en ese papel; los demás van en tambien_vigentes.
@@ -610,7 +622,7 @@ class RedReferidos
   }
 
   /** De dónde sale cada cosa, desde cuándo y qué le falta. */
-  private static function cobertura(array $t, array $x, array $contacto, int $corte, callable $fecha): array
+  public static function cobertura(array $t, array $x, array $contacto, int $corte, callable $fecha): array
   {
     $lleno = fn(array $fs, callable $c) => count(array_filter($fs, $c));
     $min = function (array $fs, array $campos) use ($corte, $fecha) {
@@ -644,7 +656,7 @@ class RedReferidos
     ]));
   }
 
-  private static function cargar(mysqli $db): array
+  public static function cargar(mysqli $db): array
   {
     $lee = function (string $tabla, array $campos, string $donde = '') use ($db): array {
       $t = DB_PREFIX . $tabla;
@@ -675,12 +687,12 @@ class RedReferidos
       'contratos' => $lee('jet_cct_contratos_arrendamiento', array_merge(['_ID', 'estado', 'fecha_entrega', 'fecha_recibo', 'id_inmueble', 'id_inmueble_data', 'barrio', 'id_ticket_cliente', 'nit_copropiedad', 'id_arrendatario', 'arrendatario', 'documento_arrendatario', 'celular_arrendatario', 'correo_arrendatario'],
         $varios(['id_propietario', 'propietario', 'documento_propietario', 'celular_propietario', 'correo_propietario'], self::TITULARES, true), $varios(['codeudor', 'documento_codeudor', 'celular_codeudor', 'correo_codeudor'], 4, false))),
       'mandatos' => $lee('jet_cct_contrato_mandato', array_merge(['_ID', 'estado', 'fecha', 'fecha_firma', 'id_inmueble', 'codigo_inmueble'], $varios(['calidad', 'documento', 'nit', 'celular', 'correo'], 6, false))),
-      'inmuebles' => $lee('jet_cct_inmuebles', ['_ID', 'codigo', 'estado', 'barrio', 'id_propietario', 'fecha_captacion', 'id_ticket']),
+      'inmuebles' => $lee('jet_cct_inmuebles', ['_ID', 'codigo', 'estado', 'barrio', 'id_propietario', 'fecha_captacion', 'id_ticket', 'tipo_negocio', 'tipo_inmueble', 'destinacion', 'estrato', 'area_construida', 'area_privada', 'precio_arriendo', 'precio_venta', 'copropiedad']),
       'retiros' => $retiros,
-      'llamadas' => $lee('jet_cct_cct_llamadas', ['_ID', 'fecha', 'cct_created', 'id_ticket', 'id_inmueble', 'id_pph', 'indicativo', 'celular', 'celular_wsp', 'email', 'tema_ayuda']),
-      'tareas' => $lee('jet_cct_tickets', ['_ID', 'fecha', 'cct_created', 'tema_ayuda', 'id_inmueble', 'indicativo', 'celular_solicitante', 'celular_wsp', 'correo_solicitante'], "tema_ayuda IN ('Arriendo', 'Venta', 'Arriendo o venta', 'Captacion', 'Recaptacion')"),
+      'llamadas' => $lee('jet_cct_cct_llamadas', ['_ID', 'fecha', 'cct_created', 'id_ticket', 'id_inmueble', 'id_pph', 'indicativo', 'celular', 'celular_wsp', 'email', 'tema_ayuda', 'presupuesto']),
+      'tareas' => $lee('jet_cct_tickets', ['_ID', 'fecha', 'cct_created', 'tema_ayuda', 'id_inmueble', 'indicativo', 'celular_solicitante', 'celular_wsp', 'correo_solicitante', 'presupuesto'], "tema_ayuda IN ('Arriendo', 'Venta', 'Arriendo o venta', 'Captacion', 'Recaptacion')"),
       'precaptaciones' => $lee('jet_cct_precaptaciones', ['_ID', 'fecha', 'cct_created', 'tipo_contacto', 'indicativo', 'celular', 'telefono', 'correo', 'barrio']),
-      'aliados' => $lee('jet_cct_club_pph', ['_ID', 'fecha', 'cargo', 'documento', 'indicativo', 'telefono', 'correo', 'nombre_copropiedad', 'barrio_copropiedad', 'activo']),
+      'aliados' => $lee('jet_cct_club_pph', ['_ID', 'fecha', 'cargo', 'documento', 'indicativo', 'telefono', 'correo', 'nombre_copropiedad', 'barrio_copropiedad', 'activo', 'total_referidos']),
       'revisiones' => $lee('scm_pph_reviews', ['id', 'id_aliado', 'resultado', 'id_revision', 'repetida_de']),
       'voluntarios' => $lee('jet_cct_newsletter', ['_ID', 'fecha', 'cct_created', 'tipo_actor', 'suscrito', 'politica', 'indicativo', 'celular', 'correo']),
       'funcionarios' => $lee('jet_cct_funcionarios', ['_ID', 'celular', 'correo']),
