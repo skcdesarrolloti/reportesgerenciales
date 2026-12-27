@@ -42,7 +42,7 @@ El 3 son los suscriptores con tipo «Usuario voluntario», suscritos y con la po
 
 - **Inmuebles:** 2.918 (el 26 eran 2.923). Manga 385, Castillogrande 34 y Parque Heredia 1: 420, como en la revisión. En esos tres barrios, 108 públicos, 199 arrendados, 81 vendidos y 32 en otros estados (el 26: 107, 201, 80 y 32).
 - **Red inmobiliaria:** 3.052 identidades: 2.765 personas, 273 empresas y 14 por verificar. En los tres barrios, 471.
-- **Llamadas:** 25.769, 6.314 con tarea. Traen 25.130 contactos que no están en la red con un vínculo comprobado.
+- **Llamadas:** 25.769, 6.314 con tarea. La lista de Llamadas del panel muestra una fila por celular, no por llamada: el 27-dic-2026 decía 25.492 y aquí, por ID, 25.887. Traen 25.130 contactos que no están en la red con un vínculo comprobado.
 - **Club PPH:** 987 fichas; solo 50 tienen documento.
 - **Propietarios sin confirmar:** 554 solo tienen inmuebles arrendados sin contrato nuestro registrado, o en un estado que no permite saberlo.
 
