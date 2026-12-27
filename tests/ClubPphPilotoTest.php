@@ -43,7 +43,7 @@ $registro = [
 ];
 $baja = fn(int $id, string $motivo, array $x) => $x + ['id' => (string) $id, 'accion' => 'restriccion', 'id_restriccion' => '0', 'motivo' => $motivo, 'canales' => '', 'finalidades' => '', 'celulares' => '', 'correos' => '', 'documentos' => ''];
 $si = fn(int $id, int $aliado, array $x = []) => $x + ['id' => (string) $id, 'accion' => 'autoriza', 'id_autorizacion' => '0', 'canales' => 'whatsapp', 'finalidades' => 'esencia', 'formato' => 'digital', 'prueba' => 'mensaje', 'celulares' => '300111000' . $aliado, 'correos' => ''];
-$datos = ['lista' => $lista, 'revisiones' => $revisiones, 'registro' => $registro, 'fichas' => $fichas, 'permisos' => [], 'restricciones' => [], 'pruebas' => $P::PRUEBAS, 'envios' => []];
+$datos = ['lista' => $lista, 'revisiones' => $revisiones, 'registro' => $registro, 'fichas' => $fichas, 'permisos' => [], 'restricciones' => [], 'pruebas' => PermisosContacto::PRUEBAS, 'envios' => []];
 $ind = fn(array $r) => array_column($r['indicadores'], null, 'clave');
 
 $r = $P::resumen($datos, $ahora);
@@ -94,7 +94,7 @@ $envios = $P::envios([$fila('573001110001', '2027-01-20 10:00', 'commercial_camp
 $c = $P::resumen(['envios' => $envios] + $datos, $ahora)['control'];
 ok('control', [$c['publicidad_enviada'], $c['sin_revision'], $c['cumple']], [3, 2, false]);
 ok('sin envíos cumple', $r['control']['cumple'], true);
-ok('pruebas que valen', [$P::pruebas(''), $P::pruebas('{"commercial_contact_policy":{"pruebas":["escrito","verbal"]}}')], [$P::PRUEBAS, ['escrito']]);
+ok('pruebas que valen', [PermisosContacto::pruebas(''), PermisosContacto::pruebas('{"commercial_contact_policy":{"pruebas":["escrito","verbal"]}}')], [PermisosContacto::PRUEBAS, ['escrito']]);
 ok('sin datos personales', preg_match('/30011100|example\.test|55667788/', json_encode($r)), 0);
 echo $fallas ? "{$fallas} fallas\n" : "ClubPphPilotoTest OK\n";
 exit($fallas ? 1 : 0);

@@ -1,8 +1,21 @@
 {
-    "version": "1.43.0",
+    "version": "1.44.0",
     "fecha": "2026-12-27",
-    "huella": "3f0ed02a6351",
+    "huella": "175c60890473",
     "historial": [
+        {
+            "version": "1.44.0",
+            "fecha": "2026-12-27",
+            "huella": "175c60890473",
+            "resumen": "reportes/mercadeo/red-referidos/resumen: cuántas personas distintas conoce la empresa, por papel, barrio, universo y los 17 segmentos, con su canal y sus permisos por finalidad; solo totales (fase 30)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/mercadeo/red-referidos/resumen"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.43.0",
             "fecha": "2026-12-27",
@@ -2396,6 +2409,14 @@
                 "desde",
                 "hasta",
                 "tema"
+            ]
+        },
+        "reportes/mercadeo/red-referidos/resumen": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "barrios"
             ]
         },
         "reportes/negocios/cerrados": {

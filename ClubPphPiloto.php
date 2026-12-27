@@ -17,6 +17,7 @@
 //   - Sin denominador o sin fuente, el valor es null y dice por qué. Nunca cero.
 
 require_once __DIR__ . '/ClubPphFicha.php';
+require_once __DIR__ . '/PermisosContacto.php';
 
 class ClubPphPiloto
 {
@@ -24,11 +25,6 @@ class ClubPphPiloto
   const REFERENCIA_JORNADA = 12;
   const RESUELTAS = ['resuelta', 'repetida', 'salio'];
   const RESULTADOS = ['resuelta', 'pendiente', 'no_contactable', 'repetida', 'salio'];
-  // Clase de cada motivo de ContactRestrictions::REASONS.
-  const CLASES = ['no_publicidad' => 'publicidad', 'revoca' => 'publicidad', 'supresion' => 'todo', 'equivocado' => 'destino', 'ahora_no' => 'pausa', 'sin_respuesta' => 'pausa', 'duda' => 'todo', 'fallecio' => 'todo', 'especial' => 'todo'];
-  // Pruebas que valen si gerencia no ha cambiado Permisos de publicidad (ContactPolicy::DEFAULTS).
-  const PRUEBAS = ['escrito', 'formulario', 'correo', 'mensaje', 'grabacion'];
-
   // ======================================================================
   //  Filas vigentes
   // ======================================================================
@@ -60,99 +56,30 @@ class ClubPphPiloto
   }
 
   // ======================================================================
-  //  Contacto: igual que ContactRestrictions, ContactPermissions y MagazinePreference del panel
+  //  La revista: igual que MagazinePreference del panel
   // ======================================================================
-
-  private static function telefono($v): string
-  {
-    $d = (string) preg_replace('/\D+/', '', (string) $v);
-    return strlen($d) >= 7 ? substr($d, -10) : '';
-  }
-
-  private static function correo($v): string
-  {
-    $c = mb_strtolower(trim((string) $v), 'UTF-8');
-    return filter_var($c, FILTER_VALIDATE_EMAIL) !== false ? $c : '';
-  }
-
-  private static function documento($v): string
-  {
-    $d = (string) preg_replace('/\D+/', '', (string) $v);
-    return strlen($d) >= 5 && strlen($d) <= 15 ? $d : '';
-  }
-
-  private static function lista($v): array
-  {
-    return array_values(array_filter(explode(',', (string) $v), 'strlen'));
-  }
-
-  /** Filas vigentes y por qué dato se encuentran. $quita: acción que deja otra sin valor; $de: columna con el id. */
-  private static function indice(array $filas, string $quita, string $de, array $columnas): array
-  {
-    $sin = [];
-    foreach ($filas as $f) if ($f['accion'] === $quita) $sin[(int) $f[$de]] = true;
-    $i = array_fill_keys($columnas, []);
-    foreach ($filas as $f) {
-      if ($f['accion'] === $quita || isset($sin[(int) $f['id']])) continue;
-      foreach ($columnas as $c) foreach (self::lista($f[$c]) as $v) $i[$c][$v][] = $f;
-    }
-    return $i;
-  }
-
-  /** Restricciones de una persona: [fila, por el celular, por el correo]. */
-  private static function restricciones(array $f, array $indice): array
-  {
-    $out = [];
-    foreach (['celulares' => self::telefono($f['telefono']), 'correos' => self::correo($f['correo']), 'documentos' => self::documento($f['documento'])] as $c => $v) {
-      foreach ($v === '' ? [] : ($indice[$c][$v] ?? []) as $r) { $out[$r['id']] = $out[$r['id']] ?? ['fila' => $r, 'por' => []]; $out[$r['id']]['por'][] = $c; }
-    }
-    ksort($out);
-    return $out;
-  }
 
   /** ¿Algo impide del todo ese canal? (no es de la persona, falleció, dato en duda…) */
   private static function impedido(array $restricciones, string $canal): bool
   {
-    foreach ($restricciones as $r) {
-      $clase = self::CLASES[$r['fila']['motivo']] ?? 'todo';
-      if ($clase === 'todo' || ($clase === 'destino' && in_array($canal === 'email' ? 'correos' : 'celulares', $r['por'], true))) return true;
-    }
-    return false;
+    $x = PermisosContacto::freno($restricciones, $canal, '');
+    return $x !== null && $x['total'];
   }
 
   /** sin_decision, acepta, no_acepta o revocada, y si hoy se le puede enviar por algún medio digital. */
   public static function revista(array $f, array $permisos, array $restricciones, array $pruebas): array
   {
-    $acepto = $digital = [];
-    foreach (['celulares' => self::telefono($f['telefono']), 'correos' => self::correo($f['correo'])] as $c => $v) {
-      foreach ($v === '' ? [] : ($permisos[$c][$v] ?? []) as $p) {
-        if (!in_array($p['prueba'], $pruebas, true) || !in_array('esencia', self::lista($p['finalidades']), true)) continue;
-        foreach (self::lista($p['canales']) as $canal) {
-          if (($canal === 'email' ? self::correo($f['correo']) : self::telefono($f['telefono'])) === '') continue;
-          $acepto[$canal] = true;
-          // «Impresa» no autoriza a enviársela por un mensaje, y el permiso vale solo para el dato que quedó en él.
-          if (($p['formato'] ?? '') !== 'impresa' && ($canal === 'email') === ($c === 'correos')) $digital[$canal] = true;
-        }
-      }
-    }
+    $a = PermisosContacto::acepto([PermisosContacto::telefono($f['telefono'])], [PermisosContacto::correo($f['correo'])], 'esencia', $permisos, $pruebas);
     $negativa = null;
     $abierta = $enviable = false;
     foreach (['whatsapp', 'email'] as $canal) {
-      $freno = null;
-      foreach ($restricciones as $r) {
-        $x = $r['fila'];
-        $clase = self::CLASES[$x['motivo']] ?? 'todo';
-        if ($clase === 'destino' && !in_array($canal === 'email' ? 'correos' : 'celulares', $r['por'], true)) continue;
-        if (in_array($clase, ['publicidad', 'pausa'], true) && (($x['canales'] !== '' && !in_array($canal, self::lista($x['canales']), true)) || ($x['finalidades'] !== '' && !in_array('esencia', self::lista($x['finalidades']), true)))) continue;
-        $total = in_array($clase, ['todo', 'destino'], true);
-        if ($freno === null || ($total && !$freno['total'])) $freno = ['motivo' => $x['motivo'], 'clase' => $clase, 'total' => $total];
-      }
+      $freno = PermisosContacto::freno($restricciones, $canal, 'esencia');
       if ($freno === null) {
-        $abierta = $abierta || isset($acepto[$canal]);
-        $enviable = $enviable || isset($digital[$canal]);
+        $abierta = $abierta || isset($a['dijo'][$canal]);
+        $enviable = $enviable || isset($a['enviable'][$canal]);
       } elseif ($negativa === null && ($freno['clase'] === 'publicidad' || $freno['motivo'] === 'supresion')) $negativa = $freno['motivo'];
     }
-    $estado = $abierta ? 'acepta' : ($negativa !== null ? ($negativa === 'revoca' || $acepto ? 'revocada' : 'no_acepta') : ($acepto ? 'acepta' : 'sin_decision'));
+    $estado = $abierta ? 'acepta' : ($negativa !== null ? ($negativa === 'revoca' || $a['dijo'] ? 'revocada' : 'no_acepta') : ($a['dijo'] ? 'acepta' : 'sin_decision'));
     return ['estado' => $estado, 'enviable' => $estado === 'acepta' && $enviable];
   }
 
@@ -200,20 +127,20 @@ class ClubPphPiloto
     foreach ($ultima as $id => $r) if ($r['resultado'] === 'repetida' && (int) $r['repetida_de'] > 0) $une($id, (int) $r['repetida_de']);
     $docs = [];
     foreach ($ids as $id) {
-      $doc = isset($d['fichas'][$id]) ? self::documento($d['fichas'][$id]['documento']) : '';
+      $doc = isset($d['fichas'][$id]) ? PermisosContacto::documento($d['fichas'][$id]['documento']) : '';
       if ($doc === '') continue;
       if (isset($docs[$doc])) $une($id, $docs[$doc]); else $docs[$doc] = $id;
     }
 
-    $permisos = self::indice($d['permisos'], 'anula', 'id_autorizacion', ['celulares', 'correos']);
-    $frenos = self::indice($d['restricciones'], 'levantar', 'id_restriccion', ['celulares', 'correos', 'documentos']);
+    $permisos = PermisosContacto::permisos($d['permisos']);
+    $frenos = PermisosContacto::frenos($d['restricciones']);
     $activas = $confirmadas = [];
     $inactivas = $sinFicha = $noContactar = 0;
     $vacia = ['acepta' => 0, 'no_acepta' => 0, 'revocada' => 0, 'sin_decision' => 0, 'se_le_puede_enviar' => 0];
     $revista = ['lista' => $vacia, 'club' => $vacia];
     $deLaLista = array_flip($ids);
     foreach ($d['fichas'] as $id => $f) {
-      $r = self::restricciones($f, $frenos);
+      $r = PermisosContacto::deLaPersona([PermisosContacto::telefono($f['telefono'])], [PermisosContacto::correo($f['correo'])], [PermisosContacto::documento($f['documento'])], $frenos);
       $e = self::revista($f, $permisos, $r, $d['pruebas']);
       foreach (isset($deLaLista[$id]) ? ['lista', 'club'] : ['club'] as $grupo) { $revista[$grupo][$e['estado']]++; if ($e['enviable']) $revista[$grupo]['se_le_puede_enviar']++; }
       if (!isset($deLaLista[$id])) continue;
@@ -236,8 +163,8 @@ class ClubPphPiloto
     // Publicidad que ya les llegó desde que se guardó la lista.
     $desde = min(array_map(fn($f) => (int) $f['fecha'], $d['lista']));
     $destinos = [];
-    foreach ($ids as $id) if (isset($d['fichas'][$id])) foreach ([self::telefono($d['fichas'][$id]['telefono']), self::correo($d['fichas'][$id]['correo'])] as $v) if ($v !== '') $destinos[$v] = true;
-    $envios = array_filter($d['envios'], fn($e) => $e['fecha'] >= $desde && isset($destinos[strpos($e['destino'], '@') !== false ? self::correo($e['destino']) : self::telefono($e['destino'])]));
+    foreach ($ids as $id) if (isset($d['fichas'][$id])) foreach ([PermisosContacto::telefono($d['fichas'][$id]['telefono']), PermisosContacto::correo($d['fichas'][$id]['correo'])] as $v) if ($v !== '') $destinos[$v] = true;
+    $envios = array_filter($d['envios'], fn($e) => $e['fecha'] >= $desde && isset($destinos[strpos($e['destino'], '@') !== false ? PermisosContacto::correo($e['destino']) : PermisosContacto::telefono($e['destino'])]));
     $malos = count(array_filter($envios, fn($e) => !$e['revisada']));
 
     // Mes a mes, por la fecha en que se guardó cada cosa.
@@ -249,7 +176,7 @@ class ClubPphPiloto
     ksort($mes);
 
     $grupos = [];
-    foreach ($d['lista'] as $f) foreach (self::lista($f['grupos']) as $g) $grupos[$g] = ($grupos[$g] ?? 0) + 1;
+    foreach ($d['lista'] as $f) foreach (PermisosContacto::lista($f['grupos']) as $g) $grupos[$g] = ($grupos[$g] ?? 0) + 1;
     $sinInicio = $inicio === 0 ? 'Falta decir desde qué día cuenta el piloto.' : 'El piloto todavía no empieza.';
     $iso = fn(int $t) => (new DateTimeImmutable('@' . $t))->setTimezone(new DateTimeZone('America/Bogota'))->format('Y-m-d');
     return [
@@ -287,27 +214,16 @@ class ClubPphPiloto
     $lista = $lee("SELECT cohorte, version, id_aliado, grupos, fuente, fecha FROM `{$t('pph_cohort')}` WHERE cohorte = (SELECT cohorte FROM `{$t('pph_cohort')}` ORDER BY id DESC LIMIT 1) ORDER BY id");
     if (!$lista) return null;
     $c = "'" . $db->real_escape_string($lista[0]['cohorte']) . "'";
-    $permisos = [];
-    if ($hay($t('contact_permissions'))) $permisos = $lee("SELECT * FROM `{$t('contact_permissions')}` ORDER BY id");
+    $contacto = PermisosContacto::leer($db);
     $fichas = [];
     foreach ($lee('SELECT _ID, telefono, correo, documento, activo FROM `' . DB_PREFIX . "jet_cct_club_pph` WHERE COALESCE(cct_status, '') <> 'trash'") as $f) $fichas[(int) $f['_ID']] = $f;
     return self::resumen([
       'lista' => $lista,
       'revisiones' => $lee("SELECT * FROM `{$t('pph_reviews')}` WHERE cohorte = {$c} ORDER BY id"),
       'registro' => $lee("SELECT * FROM `{$t('pph_pilot_log')}` WHERE cohorte = {$c} ORDER BY id"),
-      'fichas' => $fichas, 'permisos' => $permisos,
-      'restricciones' => $hay($t('contact_restrictions')) ? $lee("SELECT id, accion, id_restriccion, motivo, canales, finalidades, celulares, correos, documentos FROM `{$t('contact_restrictions')}` ORDER BY id") : [],
-      'pruebas' => self::pruebas($lee('SELECT valor FROM `' . DB_PREFIX . "jet_cct_confi_sistema` WHERE funcion = 'control_servicios_comerciales_config' ORDER BY _ID LIMIT 1")[0]['valor'] ?? ''),
+      'fichas' => $fichas, 'permisos' => $contacto['permisos'], 'restricciones' => $contacto['restricciones'], 'pruebas' => $contacto['pruebas'],
       'envios' => $hay('skc_notification_queue') ? self::envios($lee("SELECT destination, sent_at, source_module, meta_json FROM skc_notification_queue WHERE status = 'sent' AND sent_at >= '" . gmdate('Y-m-d H:i:s', (int) $lista[0]['fecha']) . "' AND (source_module IN ('commercial_campaigns', 'commercial_notifications') OR project_code = 'gestor-actores')")) : [],
     ], time(), $conSesion);
-  }
-
-  /** Las pruebas que valen, de Permisos de publicidad del panel. */
-  public static function pruebas(string $valor): array
-  {
-    $g = json_decode($valor, true);
-    $p = is_array($g) ? ($g['commercial_contact_policy']['pruebas'] ?? null) : null;
-    return is_array($p) ? array_values(array_diff(array_filter($p, 'is_string'), ['verbal'])) : self::PRUEBAS;
   }
 
   /** La publicidad, sin los avisos de servicio, y si pasó por la revisión antes de enviar. */

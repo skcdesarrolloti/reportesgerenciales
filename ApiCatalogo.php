@@ -82,6 +82,8 @@ class ApiCatalogo
     // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
     // reportes/club-pph ya la llama (Red de relaciones); pasa a la lista de arriba al actualizar la copia local de cartera.
     'cartera' => ['reportes/club-pph', 'reportes/mercadeo/medios', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento',
+      // Red de relaciones y oportunidades comerciales (SKC Red 01 y 02): solo totales.
+      'reportes/mercadeo/red-referidos/resumen',
       // Ingreso recuperado por Mercadeo (SKC 2.3B): qué negocios conciliar. Los cobros los entrega en reportes/negocios/recaudos/registrar.
       'reportes/negocios/recaudos'],
     'panel comercial' => [
