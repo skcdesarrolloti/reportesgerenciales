@@ -1,8 +1,19 @@
 {
-    "version": "1.45.0",
+    "version": "1.46.0",
     "fecha": "2026-12-27",
     "huella": "0b8df5707026",
     "historial": [
+        {
+            "version": "1.46.0",
+            "fecha": "2026-12-27",
+            "huella": "0b8df5707026",
+            "resumen": "reportes/oferta/cobertura trae el terreno que corresponde al precio de cada lote y si está validado, y piso, ascensor, frente, altura, entrada de camiones y administración incluida (SKC 3.1.9.5)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.45.0",
             "fecha": "2026-12-27",
