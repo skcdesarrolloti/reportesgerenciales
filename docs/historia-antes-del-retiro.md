@@ -58,4 +58,4 @@ Al mirar la publicación completa:
 | 46515 Manga | 12 cotizaciones y ningún interesado directo: 10 fueron alternativas y 2 a clientes que no pidieron un inmueble. En el documento son 13 |
 | 84316 | Conserva el 2854 |
 
-Con más de 180 días publicados: 62 de los 75 sin actividad y 123 de los 138 cotizados sin visita. No prueba una falta del consultor/a.
+Con más de 180 días publicados: 62 de los 75 sin actividad y 123 de los 149 cotizados sin visita (con los que en enero solo tenían interés). No prueba una falta del consultor/a.
