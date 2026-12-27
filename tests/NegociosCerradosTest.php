@@ -67,5 +67,26 @@ $x = $N::porBarrio([$b('Bosque', 'b1', 'bosque'), $b('El Bosque', 'b1', 'el bosq
 ok(count($x) === 2 && $x[0]['barrio'] === 'El Bosque' && $x[0]['negocios'] === 3 && $x[1]['id_poligono'] === null, 'un barrio escrito de dos formas es uno');
 ok($N::medir([])['mediana_m2'] === null, 'sin negocios no hay mediana');
 
+// --- Ventas: la publicación que terminó con cada una (SKC 3.2.2)
+$V = 'VentasConciliadas';
+$iv = fn($a, $b, $m = 'Vendido') => ['inicio' => $a ? $ts($a) : null, 'fin' => $b ? $ts($b) : null, 'motivo_fin' => $m, 'vigente' => !$b];
+$ev = [['tipo' => 'publicada', 'ts' => $ts('2026-01-10'), 'id_evento' => 'pub:h1', 'id_ciclo' => 'R-1'], ['tipo' => 'reactivada', 'ts' => $ts('2026-06-01'), 'id_evento' => 'pub:h2', 'id_ciclo' => 'R-2']];
+$p = $V::publicacion([$iv('2026-01-10', '2026-03-10', 'Retirado'), $iv('2026-06-01', '2026-08-30')], $ev, $ts('2026-08-31'));
+ok($p['estado'] === 'vinculada' && $p['id_ciclo'] === 'R-2' && $p['id_publicacion'] === 'pub:h2' && $p['dias_publicado'] === 90, 'la última publicación, sin sumar los días de la anterior');
+ok($V::publicacion([$iv('2026-01-10', '2026-03-10', 'Retirado')], $ev, $ts('2026-08-31'))['motivo'] === 'se_retiro_por_otro_motivo', 'si se retiró por otra cosa queda por confirmar');
+$p = $V::publicacion([$iv(null, '2026-08-30')], $ev, $ts('2026-08-31'));
+ok($p['motivo'] === 'inicio_desconocido' && $p['dias_publicado'] === null, 'sin saber cuándo empezó no se inventan días');
+ok($V::publicacion([$iv('2026-09-20', null)], $ev, $ts('2026-08-31'))['motivo'] === 'sin_publicacion', 'una publicación posterior no es la de esa venta');
+$p = $V::publicacion([$iv('2026-06-23', '2026-08-24'), $iv(null, '2026-08-31')], $ev, $ts('2026-08-31'));
+ok($p['estado'] === 'vinculada' && $p['dias_publicado'] === 62, 'marcado vendido dos veces es el mismo final');
+$vf = fn($id) => ['linea' => 'venta', 'id_negocio' => 'venta:' . $id, 'ref' => 'R', 'fecha_ts' => $ts('2026-08-31')];
+$h = ['R' => ['intervalos' => [$iv('2026-06-01', '2026-08-30')], 'eventos' => $ev]];
+ok($N::conPublicacion([$vf(1)], $h)[0]['publicacion']['estado'] === 'vinculada' && array_column(array_column($N::conPublicacion([$vf(1), $vf(2)], $h), 'publicacion'), 'motivo') === array_fill(0, 2, 'varias_ventas_en_la_misma_publicacion'), 'dos ventas de la misma publicación quedan por confirmar');
+$o = $N::negocio(['ficha_precio_venta' => '320000000'] + $venta, 'venta', ['precio_venta' => [['ts' => $ts('2027-01-15 12:00'), 'anterior' => '350000000']]], $historial, $ahora);
+ok($o['precio_ofertado'] === 350000000 && $o['precio_venta'] === 320000000 && $v['precio_ofertado'] === null, 'el ofertado y el pactado van por aparte; sin dato es null');
+$caso = ['clase' => 'pendiente', 'id_tarea' => null, 'texto' => 'Vendido por nosotros', 'modalidad' => 'Venta'];
+ok($V::motivoPendiente($caso) === 'dice_que_la_vendimos_y_no_esta_registrada' && $V::motivoPendiente(['id_tarea' => 7] + $caso) === 'tarea_vendida_sin_venta_ni_soporte' && $V::motivoPendiente(['clase' => 'externa'] + $caso) === null, 'por qué sigue pendiente');
+ok($V::conflictos(['texto' => 'El propietario lo arrendó directamente', 'modalidad' => 'Arriendo'] + $caso) === ['la_ficha_es_solo_de_arriendo', 'el_motivo_habla_de_arriendo'] && $V::conflictos($caso) === [], 'los conflictos de modalidad avisan sin reclasificar');
+
 if ($fallas) { echo "{$fallas} fallas\n"; exit(1); }
 echo "NegociosCerradosTest: todo bien\n";

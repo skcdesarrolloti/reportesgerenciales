@@ -1,8 +1,25 @@
 {
-    "version": "1.48.0",
+    "version": "1.49.0",
     "fecha": "2026-12-27",
-    "huella": "39f8fae7a98c",
+    "huella": "d65a06f6129d",
     "historial": [
+        {
+            "version": "1.49.0",
+            "fecha": "2026-12-27",
+            "huella": "d65a06f6129d",
+            "resumen": "cada venta dice qué publicación terminó, su precio ofertado y, si no es nuestra, por qué sigue pendiente (reportes/negocios/cerrados)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/negocios/cerrados": {
+                        "parametros_nuevos": [
+                            "incluir_publicacion"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.48.0",
             "fecha": "2026-12-27",
@@ -2498,6 +2515,7 @@
             "parametros": [
                 "ejemplos",
                 "incluir_negocios",
+                "incluir_publicacion",
                 "linea",
                 "month_from",
                 "month_to",

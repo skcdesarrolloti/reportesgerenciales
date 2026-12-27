@@ -19,6 +19,7 @@ require_once __DIR__ . '/CalidadAtencion.php';
 require_once __DIR__ . '/DemandaArriendo.php';
 require_once __DIR__ . '/MediosOrigen.php';
 require_once __DIR__ . '/VentasConciliadas.php';
+require_once __DIR__ . '/CaptacionesEventos.php';
 
 class NegociosCerrados
 {
@@ -200,6 +201,7 @@ class NegociosCerrados
     $barrio = self::texto($x['barrio'] ?? null) ?? self::texto($x['ficha_barrio'] ?? null);
     $poligono = $barrio !== null ? BarriosMapa::poligono($barrio) : null;
     $codigo = trim((string) ($x['codigo'] ?? ''));
+    [$ofertado, $sabeOfertado] = OfertaCompatible::valorEn($i, 'precio_venta', $x['ficha_precio_venta'] ?? null, $ts - 60, $historialDesde);
     return [
       'id_negocio' => ($venta ? 'venta:' : 'contrato:') . (int) $x['id'], 'linea' => $linea, 'estado' => self::texto($x['estado'] ?? null), 'fecha_ts' => $ts,
       'id_tarea' => (int) ($x['id_tarea'] ?? 0) ?: null, 'id_busqueda' => null, 'ref' => $codigo !== '' ? OfertaCobertura::ref($codigo) : null, 'id_empleado' => self::texto($x['id_empleado'] ?? null),
@@ -209,6 +211,8 @@ class NegociosCerrados
       'amoblado_ficha_hoy' => OfertaCobertura::siNo($x['ficha_amoblado'] ?? null),
       'area_m2' => $area, 'area_definicion' => $area !== null ? self::AREA_DEFINICION : null, 'area_fuente' => $area === null ? null : ($areaMandato !== null ? 'mandato_firmado' : 'ficha_al_cierre'), 'area_ficha_hoy' => self::area($x['ficha_area'] ?? null),
       'canon_mensual' => $canon, 'administracion' => $admin, 'canon_fuente' => $fuente, 'cobra_iva' => $venta ? null : (DemandaArriendo::clave((string) ($x['iva'] ?? '')) === 'si' ? true : (trim((string) ($x['iva'] ?? '')) !== '' ? false : null)),
+      // El precio que tenía publicado justo antes: al marcarla vendida el panel lo cambia por el pactado.
+      'precio_ofertado' => $venta && $sabeOfertado ? OfertaCobertura::numero($ofertado) : null,
       'precio_venta' => $precio, 'valor_m2' => $area !== null && $valor !== null ? (int) round($valor / $area) : null,
       'dias_desde_solicitud' => self::dias(isset($x['tarea_fecha']) ? DemandaArriendo::ts($x['tarea_fecha']) : null, $ts),
       'dias_desde_publicacion' => self::dias(isset($x['publicacion']) ? DemandaArriendo::ts($x['publicacion']) : null, $ts),
@@ -313,12 +317,39 @@ class NegociosCerrados
       json($base + ['ejemplos' => $ej, 'meta' => self::meta()]);
     }
     if ($si(param('incluir_negocios', '1'))) {
+      // Con incluir_publicacion=1 cada venta dice qué publicación terminó. Pesa más: lee la historia de todos los inmuebles.
+      $historia = $si(param('incluir_publicacion', '0')) && in_array('venta', $lineas, true) ? self::historias($db, array_merge(array_column($casos, 'codigo'), array_column(array_filter($filas, fn($f) => $f['linea'] === 'venta'), 'ref'))) : null;
+      if ($historia !== null) $filas = self::conPublicacion($filas, $historia);
       $base['negocios'] = array_map($ver, $filas);
       // No son ventas nuestras: van aparte y no entran en ningún total.
       $base['ventas_por_conciliar'] = array_map(fn($c) => ['id_caso' => $codigo || $c['id_caso'][0] !== 'i' ? $c['id_caso'] : 'i:' . OfertaCobertura::ref($c['codigo']), 'clase' => $c['clase'], 'vendedor' => $c['vendedor'], 'razon' => $c['razon'],
-        'fecha' => DemandaArriendo::iso($c['fecha_ts']), 'id_tarea' => $c['id_tarea'], 'ref' => $c['codigo'] !== '' ? OfertaCobertura::ref($c['codigo']) : null, 'id_empleado' => $c['id_empleado'] ?: null] + ($codigo ? ['codigo_inmueble' => $c['codigo'] ?: null] : []), $casos);
+        'fecha' => DemandaArriendo::iso($c['fecha_ts']), 'fecha_rige' => $c['fecha_rige'], 'motivo_pendiente' => VentasConciliadas::motivoPendiente($c), 'conflictos' => VentasConciliadas::conflictos($c), 'id_tarea' => $c['id_tarea'], 'ref' => $c['codigo'] !== '' ? OfertaCobertura::ref($c['codigo']) : null, 'id_empleado' => $c['id_empleado'] ?: null]
+        + ($historia !== null ? ['publicacion' => VentasConciliadas::publicacion($historia[OfertaCobertura::ref($c['codigo'])]['intervalos'] ?? [], $historia[OfertaCobertura::ref($c['codigo'])]['eventos'] ?? [], $c['fecha_ts'])] : []) + ($codigo ? ['codigo_inmueble' => $c['codigo'] ?: null] : []), $casos);
     }
     json($base + ['meta' => self::meta()]);
+  }
+
+  /** Publicaciones y eventos de esos inmuebles, por ref. $claves: refs o códigos. */
+  private static function historias(mysqli $db, array $claves): array
+  {
+    $claves = array_flip(array_map('strval', array_filter($claves, fn($c) => $c !== null && $c !== '')));
+    $out = [];
+    if ($claves) foreach (CaptacionesEventos::cargar($db) as $i) if (isset($claves[$i['ref']]) || isset($claves[$i['codigo']])) $out[$i['ref']] = ['intervalos' => $i['intervalos'], 'eventos' => CaptacionesEventos::deInmueble($i)];
+    return $out;
+  }
+
+  /** A cada venta, su publicación. Dos ventas de la misma publicación no pueden ser las dos: quedan por confirmar. */
+  public static function conPublicacion(array $filas, array $historia): array
+  {
+    $veces = [];
+    foreach ($filas as &$f) {
+      if ($f['linea'] !== 'venta') continue;
+      $f['publicacion'] = VentasConciliadas::publicacion($historia[$f['ref']]['intervalos'] ?? [], $historia[$f['ref']]['eventos'] ?? [], $f['fecha_ts']);
+      if ($f['publicacion']['id_publicacion'] !== null) $veces[$f['publicacion']['id_publicacion'] . $f['ref']][] = $f['id_negocio'];
+    }
+    unset($f);
+    foreach ($filas as &$f) if ($f['linea'] === 'venta' && count($veces[$f['publicacion']['id_publicacion'] . $f['ref']] ?? []) > 1) $f['publicacion'] = ['estado' => 'por_confirmar', 'motivo' => 'varias_ventas_en_la_misma_publicacion'] + $f['publicacion'];
+    return $filas;
   }
 
   public static function meta(): array
@@ -327,6 +358,10 @@ class NegociosCerrados
       'negocio' => 'Un contrato de arrendamiento entregado (por su fecha de entrega) o una venta registrada (por su fecha). No entran los desistidos ni los que están por entregar. Un inmueble arrendado dos veces en el año son dos negocios; sus anuncios no lo repiten.',
       'id_negocio' => 'Clave común: es el id_negocio de ejecucion/mensual (tipo Numero de negocios) y de resultado_busqueda en reportes/tickets/conversion/detalle. id_ejecucion es el _ID de la fila que cuentan las metas. Una venta cuenta una vez aunque tenga varias tareas.',
       'ventas' => 'intermediacion = propia: está registrada como venta nuestra y cuenta en las metas. confirmada = tiene promesa o escritura. ventas_por_conciliar son las que dicen Vendido sin venta registrada (pendiente), las que vendió el propietario u otra inmobiliaria (externa), las que no se vendieron y las anuladas: no suman en ningún total.',
+      'publicacion' => 'Con incluir_publicacion=1, la publicación que terminó con esa venta (id_ciclo e id_publicacion de reportes/captaciones/eventos). Volver a publicar sin retirar es la misma; volver después de un retiro es otra. por_confirmar con su motivo si no se sabe cuándo empezó, si se retiró por otra cosa o si hay dos ventas en ella: no se inventan días.',
+      'precio_ofertado' => 'El precio publicado justo antes de la venta, solo si el historial del panel (desde el 21-dic-2026) lo prueba. precio_venta es el pactado.',
+      'fecha_rige' => 'Las ventas cuentan por la fecha de la venta registrada; en ventas_por_conciliar, la de cierre de la tarea o la de despublicación. conflictos solo avisa (la ficha es de arriendo o el motivo habla de arriendo): no cambia la clase.',
+      'busqueda' => 'id_busqueda sale de la tarea de esa venta. Sin tarea es null: esas ventas no prueban conversión de compradores.',
       'atribucion' => 'El primer contacto de la búsqueda del cliente, aunque la tarea se haya trasladado; los demás medios son asistencias. WhatsApp es canal, no origen. Sin evidencia el origen es null. campana sale null hasta que se registren las campañas.',
       'datos_faltantes' => 'Por qué falta un dato. El negocio cuenta igual en los totales.',
       'canon' => 'canon_mensual es el pactado, sin administración y sin IVA: el de la hoja de cierre o el del mandato. No es el del contrato de hoy, que cambia con cada incremento anual. canon_fuente dice de dónde salió.',
@@ -361,7 +396,7 @@ class NegociosCerrados
     [$ti, $tc, $th, $tm, $tv, $tk, $te] = array_map(fn($t) => $p . 'jet_cct_' . $t, ['inmuebles', 'contratos_arrendamiento', 'cierres', 'contrato_mandato', 'inmuebles_vendidos', 'tickets', 'inventario']);
     $de = fn(string $alias, array $cols, string $c, string $como) => (in_array($c, $cols, true) ? "{$alias}.`{$c}`" : 'NULL') . " AS `{$como}`";
     $ci = self::columnas($db, $ti);
-    $ficha = implode(', ', [$de('i', $ci, 'area_construida', 'ficha_area'), $de('i', $ci, 'estrato', 'ficha_estrato'), $de('i', $ci, 'amoblado', 'ficha_amoblado'), $de('i', $ci, 'barrio', 'ficha_barrio'), $de('i', $ci, 'fecha_publicacion', 'publicacion'), $de('i', $ci, 'cct_modified', 'ficha_modificada')]);
+    $ficha = implode(', ', [$de('i', $ci, 'area_construida', 'ficha_area'), $de('i', $ci, 'estrato', 'ficha_estrato'), $de('i', $ci, 'amoblado', 'ficha_amoblado'), $de('i', $ci, 'barrio', 'ficha_barrio'), $de('i', $ci, 'precio_venta', 'ficha_precio_venta'), $de('i', $ci, 'fecha_publicacion', 'publicacion'), $de('i', $ci, 'cct_modified', 'ficha_modificada')]);
     $crudos = [];
     if (in_array('arriendo', $lineas, true)) {
       $cc = self::columnas($db, $tc);
@@ -418,7 +453,7 @@ class NegociosCerrados
     return $out;
   }
 
-  /** Cambios de área, estrato y amoblado de esos inmuebles y desde cuándo hay historial. */
+  /** Cambios de área, estrato, amoblado y precio de venta de esos inmuebles y desde cuándo hay historial. */
   private static function cambios(mysqli $db, array $codigos): array
   {
     $t = DB_PREFIX . OfertaCompatible::CAMBIOS;
@@ -427,7 +462,7 @@ class NegociosCerrados
     $out = [];
     foreach (array_chunk($codigos, 500) as $lote) {
       $en = "'" . implode("','", array_map([$db, 'real_escape_string'], $lote)) . "'";
-      foreach (CalidadAtencion::q($db, "SELECT codigo, campo, anterior, fecha FROM `{$t}` WHERE codigo IN ({$en}) AND campo IN ('area_construida', 'estrato', 'amoblado') ORDER BY fecha, id") as $r) {
+      foreach (CalidadAtencion::q($db, "SELECT codigo, campo, anterior, fecha FROM `{$t}` WHERE codigo IN ({$en}) AND campo IN ('area_construida', 'estrato', 'amoblado', 'precio_venta') ORDER BY fecha, id") as $r) {
         $out[(string) $r['codigo']][(string) $r['campo']][] = ['ts' => (int) $r['fecha'], 'anterior' => trim((string) $r['anterior'])];
       }
     }
