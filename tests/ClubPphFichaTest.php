@@ -19,7 +19,9 @@ $C = 'ClubPphFicha';
 foreach ($C::reglas()['casos'] as $c) {
   $f = $c['ficha'];
   $f['cumpleanos'] = $f['cumpleanos'] === '' ? '0' : (string) strtotime($f['cumpleanos'] . ' 00:00:00');
-  $r = $C::evaluar($f, strtotime($c['hoy'] . ' 10:00:00'));
+  // En el archivo, la respuesta lleva el dato que confirmó; guardada va su huella.
+  $dijo = array_map(fn($x) => [$x[0], $x[1] === '' ? '' : $C::huella($x[1])], $c['respuestas'] ?? []);
+  $r = $C::evaluar($f, strtotime($c['hoy'] . ' 10:00:00'), $dijo);
   ok($c['caso'], [$r['faltan'], $r['motivo'], array_intersect_key($r['campos'], $c['estados']) == $c['estados']], [$c['faltan'], $c['motivo'], true]);
 }
 $panel = __DIR__ . '/../../../control-servicios-comerciales/resources/club-pph/ficha.json';
@@ -56,7 +58,7 @@ ok('faltantes a la vez, sin sumar dos veces', $q['faltantes_simultaneos']['items
 ok('la tarjeta no causa la alerta', $q['tarjeta_fisica'], ['entregada' => 22, 'sin_entregar' => 5, 'sin_entregar_y_sin_alerta' => 0]);
 ok('la marca de antes y lo que el listado ocultaba', [$q['marca_anterior']['con_marca'], $q['marca_anterior']['sin_cumpleanos'], $q['marca_anterior']['sin_cumpleanos_en_el_listado']], [27, 5, 7]);
 $campo = array_column($q['por_campo'], null, 'campo');
-ok('el correo no causa alerta y nada está confirmado todavía', [$campo['correo']['causa_alerta'], $campo['correo']['sin_verificar'], $campo['correo']['confirmado']], [false, 27, null]);
+ok('el correo no causa alerta y nada está confirmado todavía', [$campo['correo']['causa_alerta'], $campo['correo']['sin_verificar'], $campo['correo']['confirmado']], [false, 27, 0]);
 
 // ---- Dos consultas: por texto y por barrio
 $x = $C::resumen($fichas, $barrios, $dec, ['texto' => 'Parque Heredia'], $ahora);

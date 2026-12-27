@@ -18,6 +18,7 @@ header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/ClubPphFicha.php';
+require_once __DIR__ . '/ClubPphPiloto.php';
 
 class ReporteClubPPH
 {
@@ -318,6 +319,6 @@ class ReporteClubPPH
     ] + ClubPphFicha::deLaRuta($db, [
       'texto' => param('texto', ''), 'barrio_id' => param('barrio_id', ''), 'territorio' => param('territorio', ''),
       'cargo' => param('cargo', ''), 'activo' => param('padron_activo', ''), 'alta_hasta' => param('alta_hasta', ''),
-    ]));
+    ]) + ['piloto' => ClubPphPiloto::deLaRuta($db, $conSesion)]);
   }
 }

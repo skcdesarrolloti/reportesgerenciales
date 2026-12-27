@@ -34,12 +34,38 @@ Con la copia del 9-dic: Parque Heredia 26 fichas y 21 con la marca de antes, 11 
 - **Grupos pequeños.** De 1 a 4 fichas sale `null`, también lo que se sabría por resta. Los grupos chicos van juntos en `grupos_pequenos`.
 - **Personas únicas.** Solo se une a dos fichas con el mismo documento, y casi ninguna lo tiene: la mayoría queda en `identidad_por_verificar`. Un teléfono repetido se informa, no se une.
 - **Corte.** No hay historial de las fichas: un corte anterior no se puede reconstruir. `alta_hasta` solo deja fuera a quienes entraron después.
-- **Confirmado** y **prefiere no informar** salen `null` hasta que empiece el piloto de revisión.
+- **Confirmado** y **prefiere no informar** salen de las revisiones del piloto (abajo).
 - **Conjuntos.** El barrio de un conjunto lo decide el equipo en el panel (`wp_scm_pph_buildings`). Mientras nadie ubique los de Parque Heredia, por `barrio_id` casi todos cuentan en Ternera, como están escritos.
 
 ## Qué debe conectar Gestión Financiera
 
 `MarketNetwork::summary` lee `por_barrio` y `por_activo` del período. Para el Club completo, leer `padron.por_barrio_trabajo.items` (`barrio_id`, `nombre`, `fichas`, `con_alerta`) y `calidad`. Un `null` se muestra como «menos de 5», nunca como cero.
+
+Para el piloto, leer `piloto.indicadores`: si `estado` es `sin_evaluar`, mostrar `motivo`, nunca cero.
+
+## Piloto de revisión y revista Esencia (API 1.43.0, fase 29)
+
+Respuesta a «SKC Red 04», puntos 2 y 3. Reglas en `ClubPphPiloto.php`; el panel anota y aquí se cuenta. `piloto` es `null` mientras no se guarde la lista. No cambia con los filtros del período ni del padrón.
+
+| Campo | Qué es |
+| --- | --- |
+| `lista` | Cohorte, versión, fuente, cuándo se guardó, inicio y fin de los 30 días, fichas y grupos (una ficha puede estar en dos) |
+| `avance` | Revisadas, resueltas, pendientes, no contactables, repetidas, activas e inactivas |
+| `indicadores` | `numerador`, `denominador`, `valor`, `unidad`, `meta`, `fuente`, `estado` y `motivo` |
+| `control` | Publicidad que salió a los aliados de la lista y cuánta no pasó por la revisión antes de enviar. Debe ser cero |
+| `por_mes` | Revisadas (primera vez), resueltas, horas confirmadas y jornadas, por la fecha en que se guardaron |
+| `revista_esencia` | Qué decidieron, en la lista y en todo el Club |
+
+| Indicador | Numerador | Denominador | Meta |
+| --- | --- | --- | --- |
+| Eficacia | Fichas con revisión guardada en los 30 días | Fichas de la lista | 100 % |
+| Eficiencia | Horas confirmadas por otra persona | Fichas resueltas | Sale del piloto |
+| Productividad | Fichas revisadas por primera vez en esas jornadas | Jornadas: una persona en un día con horas confirmadas | 12, como referencia |
+| Efectividad | Aliados activos con lugar de trabajo y medio confirmados y vigentes, sin bloqueo | Aliados activos de la lista | Primero la línea de base |
+
+- Resueltas: quedó al día, es la misma persona de otra ficha o ya no está en el Club.
+- Efectividad cuenta personas: une las fichas que alguien anotó como repetidas y las que tienen el mismo documento.
+- La revista exige prueba para contar como aceptada. No es meta. Sin sesión de Reportes, los grupos de menos de 5 salen `null`, también lo que se sabría por resta.
 
 ## Ejemplo (cifras inventadas)
 

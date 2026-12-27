@@ -40,20 +40,33 @@ class ClubPphFicha
     return $v[count($v) - 1];
   }
 
-  /** @return array{campos:array<string,string>, faltan:string[], motivo:?string} estado de cada campo y los que causan la alerta */
-  public static function evaluar(array $f, int $ahora): array
+  /**
+   * @param array $dijo lo último que dijo de cada dato en el piloto: campo => [estado, huella] (ClubPphPiloto::respuestas)
+   * @return array{campos:array<string,string>, faltan:string[], motivo:?string} estado de cada campo y los que causan la alerta
+   */
+  public static function evaluar(array $f, int $ahora, array $dijo = []): array
   {
     $regla = self::vigente();
     $conjunto = !in_array(trim((string) ($f['cargo'] ?? '')), $regla['sin_copropiedad'], true);
     $campos = $faltan = [];
     $motivo = null;
     foreach ($regla['campos'] as $k => $c) {
-      $campos[$k] = $e = !$conjunto && !empty($c['copropiedad']) ? 'no_aplica' : self::estado($f, $k, $c['formato'] ?? '', $regla, $ahora);
+      $e = !$conjunto && !empty($c['copropiedad']) ? 'no_aplica' : self::estado($f, $k, $c['formato'] ?? '', $regla, $ahora);
+      [$respuesta, $huella] = $dijo[$k] ?? ['', ''];
+      if ($e === 'sin_verificar' && $respuesta === 'confirmado' && $huella === self::huella($f[$k] ?? '')) $e = 'confirmado';
+      if ($e === 'ausente' && $respuesta === 'prefiere_no_informar' && $c['clase'] !== 'indispensable') $e = 'prefiere_no_informar';
+      $campos[$k] = $e;
       if ($c['clase'] === 'opcional' || !in_array($e, self::FALTA, true)) continue;
       $faltan[] = $k;
       if ($motivo !== 'indispensable') $motivo = $c['clase'];
     }
     return ['campos' => $campos, 'faltan' => $faltan, 'motivo' => $motivo];
+  }
+
+  /** Para saber si un dato confirmado cambió después (AllyFile::print). */
+  public static function huella($v): string
+  {
+    return substr(hash('sha256', trim((string) $v)), 0, 16);
   }
 
   private static function estado(array $f, string $k, string $formato, array $regla, int $ahora): string
@@ -160,8 +173,9 @@ class ClubPphFicha
    * @param array $barrios [['id', 'barrio']]
    * @param array $decisiones filas de wp_scm_pph_buildings, en orden
    * @param array $filtros texto, barrio_id, territorio (trabajo o residencia), cargo, activo (Si o No), alta_hasta (marca de tiempo)
+   * @param array $dijo id del aliado => lo que confirmó o prefirió no decir en el piloto
    */
-  public static function resumen(array $fichas, array $barrios, array $decisiones, array $filtros, int $ahora): array
+  public static function resumen(array $fichas, array $barrios, array $decisiones, array $filtros, int $ahora, array $dijo = []): array
   {
     $dir = self::directorio($barrios);
     $porId = array_column($dir, 'barrio', 'id');
@@ -177,7 +191,7 @@ class ClubPphFicha
       $trabajo = $decidido !== null && isset($porId[$decidido]) ? $decidido : ($dir[BarriosMapa::normalizar((string) $f['barrio_copropiedad'])]['id'] ?? null);
       $x = ['activo' => $si($f['activo']), 'marca' => !$si($f['informacion_completa']), 'tarjeta' => $si($f['tiene_tarjeta']), 'cargo' => trim((string) $f['cargo']) ?: 'Sin cargo', 'trabaja' => $trabaja,
         'conjunto' => $conjunto, 'conjunto_nombre' => trim((string) preg_replace('/\s+/u', ' ', (string) $f['nombre_copropiedad'])), 'trabajo' => $trabaja ? $trabajo : null, 'residencia' => $dir[BarriosMapa::normalizar((string) $f['barrio_residencia'])]['id'] ?? null,
-        'cumple' => (int) $f['cumpleanos'], 'documento' => (string) preg_replace('/\D+/', '', (string) $f['documento']), 'telefono' => substr((string) preg_replace('/\D+/', '', (string) $f['telefono']), -10), 'e' => self::evaluar($f, $ahora)];
+        'cumple' => (int) $f['cumpleanos'], 'documento' => (string) preg_replace('/\D+/', '', (string) $f['documento']), 'telefono' => substr((string) preg_replace('/\D+/', '', (string) $f['telefono']), -10), 'e' => self::evaluar($f, $ahora, $dijo[(int) ($f['_ID'] ?? 0)] ?? [])];
       if (!empty($filtros['alta_hasta']) && (int) $f['fecha'] > $filtros['alta_hasta']) continue;
       if ($texto !== '' && strpos(BarriosMapa::normalizar($f['nombre_copropiedad'] . ' | ' . $f['barrio_copropiedad']), $texto) === false) continue;
       if (!empty($filtros['barrio_id']) && $x[($filtros['territorio'] ?? '') === 'residencia' ? 'residencia' : 'trabajo'] !== (int) $filtros['barrio_id']) continue;
@@ -192,7 +206,7 @@ class ClubPphFicha
     // Identidad: solo el documento une dos fichas.
     $docs = $tels = [];
     foreach ($filas as $f) {
-      if ($f['e']['campos']['documento'] === 'sin_verificar') $docs[$f['documento']] = ($docs[$f['documento']] ?? 0) + 1;
+      if (in_array($f['e']['campos']['documento'], ['sin_verificar', 'confirmado'], true)) $docs[$f['documento']] = ($docs[$f['documento']] ?? 0) + 1;
       if ($f['telefono'] !== '') $tels[$f['telefono']] = ($tels[$f['telefono']] ?? 0) + 1;
     }
     $repetidos = array_filter($tels, fn($v) => $v > 1);
@@ -215,12 +229,12 @@ class ClubPphFicha
     $campos = $juntos = [];
     foreach ($regla['campos'] as $k => $c) {
       $fila = ['campo' => $k, 'nombre' => $c['nombre'], 'clase' => $c['clase'], 'causa_alerta' => $c['clase'] !== 'opcional'];
-      foreach (['ausente', 'formato_invalido', 'sin_verificar', 'no_aplica'] as $e) $fila[$e] = $n(fn($f) => $f['e']['campos'][$k] === $e);
+      foreach (['ausente', 'formato_invalido', 'sin_verificar', 'no_aplica', 'confirmado', 'prefiere_no_informar'] as $e) $fila[$e] = $n(fn($f) => $f['e']['campos'][$k] === $e);
       // Un solo estado escondido se sabría restando los otros: se esconde también el siguiente más pequeño.
-      $estados = array_intersect_key($fila, ['ausente' => 1, 'formato_invalido' => 1, 'sin_verificar' => 1, 'no_aplica' => 1]);
+      $estados = array_intersect_key($fila, ['ausente' => 1, 'formato_invalido' => 1, 'sin_verificar' => 1, 'no_aplica' => 1, 'confirmado' => 1, 'prefiere_no_informar' => 1]);
       $vistos = array_filter($estados);
       if (count(array_filter($estados, 'is_null')) === 1 && $vistos) $fila[array_search(min($vistos), $vistos, true)] = null;
-      $campos[] = $fila + ['confirmado' => null, 'prefiere_no_informar' => null];
+      $campos[] = $fila;
     }
     foreach ($filas as $f) if ($f['e']['faltan']) $juntos[implode('+', $f['e']['faltan'])] = ($juntos[implode('+', $f['e']['faltan'])] ?? 0) + 1;
     arsort($juntos);
@@ -278,13 +292,13 @@ class ClubPphFicha
       'alta_hasta' => $hasta === '' ? 0 : (new DateTimeImmutable($hasta . ' 23:59:59', new DateTimeZone('America/Bogota')))->getTimestamp()];
 
     $t = DB_PREFIX . 'jet_cct_club_pph';
-    $r = $db->query("SELECT cct_status, fecha, nombre, cargo, telefono, indicativo, correo, documento, sexo, cumpleanos, barrio_residencia, municipio, nombre_copropiedad, barrio_copropiedad, activo, tiene_tarjeta, informacion_completa
+    $r = $db->query("SELECT _ID, cct_status, fecha, nombre, cargo, telefono, indicativo, correo, documento, sexo, cumpleanos, barrio_residencia, municipio, nombre_copropiedad, barrio_copropiedad, activo, tiene_tarjeta, informacion_completa
       FROM `{$t}` WHERE COALESCE(cct_status, '') <> 'trash' ORDER BY _ID");
     $b = $db->query('SELECT _ID AS id, TRIM(barrio) AS barrio FROM `' . DB_PREFIX . "jet_cct_barrios` WHERE TRIM(COALESCE(barrio, '')) <> '' ORDER BY _ID");
     if (!$r || !$b) json(['success' => false, 'error' => true, 'message' => 'Error consultando el Club PPH.'], 500);
     $barrios = fetch_all_assoc($b);
     if ($filtros['barrio_id'] && !in_array($filtros['barrio_id'], array_map('intval', array_column($barrios, 'id')), true)) json(['success' => false, 'error' => true, 'message' => 'Ese barrio no está en barrios/listar.'], 404);
-    $x = self::resumen(fetch_all_assoc($r), $barrios, self::leerDecisiones($db), $filtros, $ahora);
+    $x = self::resumen(fetch_all_assoc($r), $barrios, self::leerDecisiones($db), $filtros, $ahora, ClubPphPiloto::respuestas(self::leerRevisiones($db)));
     $iso = (new DateTimeImmutable('@' . $ahora))->setTimezone(new DateTimeZone('America/Bogota'))->format('c');
     $regla = self::vigente();
     $anterior = self::reglas()['versiones'][0];
@@ -293,11 +307,21 @@ class ClubPphFicha
       'calidad' => $x['calidad'] === null ? null : ['regla' => ['version' => $regla['version'], 'desde' => $regla['desde'], 'descripcion' => $regla['descripcion']], 'regla_anterior' => ['version' => $anterior['version'], 'hasta' => $anterior['hasta'], 'descripcion' => $anterior['descripcion']]] + $x['calidad'],
       'notas_del_padron' => [
         'Es el Club como está hoy, con todas las altas. Lo demás de la respuesta son solo las afiliaciones del período. No hay historial de las fichas: un corte anterior no se puede reconstruir; alta_hasta deja fuera a quienes entraron después.',
-        'null en un conteo quiere decir entre 1 y ' . (self::MINIMO - 1) . ' fichas (se protege) o, en confirmado y prefiere_no_informar, que todavía no se registra. Los grupos de menos de ' . self::MINIMO . ' van juntos en grupos_pequenos.',
+        'null en un conteo quiere decir entre 1 y ' . (self::MINIMO - 1) . ' fichas (se protege). confirmado y prefiere_no_informar salen de las revisiones del piloto. Los grupos de menos de ' . self::MINIMO . ' van juntos en grupos_pequenos.',
         'por_barrio_trabajo es donde queda el conjunto; por_barrio (del período) y por_barrio_residencia, donde vive el aliado.',
         'texto busca en el conjunto y en su barrio, como el listado del panel. No busca nombres, teléfonos ni documentos.',
       ],
     ];
+  }
+
+  /** Revisiones del piloto (AllyPilot del panel); sin la tabla, ninguna. */
+  private static function leerRevisiones(mysqli $db): array
+  {
+    $t = DB_PREFIX . 'scm_pph_reviews';
+    $hay = $db->query("SHOW TABLES LIKE '" . $db->real_escape_string($t) . "'");
+    if (!$hay || $hay->num_rows === 0) return [];
+    $r = $db->query("SELECT id, id_aliado, resultado, id_revision, campos FROM `{$t}` ORDER BY id");
+    return $r ? fetch_all_assoc($r) : [];
   }
 
   /** Decisiones por conjunto del panel; sin la tabla (el módulo no se ha usado), ninguna. */

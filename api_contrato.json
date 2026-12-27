@@ -1,8 +1,19 @@
 {
-    "version": "1.42.0",
+    "version": "1.43.0",
     "fecha": "2026-12-27",
     "huella": "3f0ed02a6351",
     "historial": [
+        {
+            "version": "1.43.0",
+            "fecha": "2026-12-27",
+            "huella": "3f0ed02a6351",
+            "resumen": "reportes/club-pph trae el piloto de revisión: avance de la lista fija, eficacia, eficiencia, productividad y efectividad con su numerador y denominador, control de envíos, mes a mes y la revista Esencia; calidad cuenta los datos confirmados y los que prefirieron no decir (fase 29)",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.42.0",
             "fecha": "2026-12-27",
