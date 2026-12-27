@@ -794,9 +794,9 @@ return [
     'respuesta' => 'success, year, filters, totales, serie_mensual, serie_anual, por_membresia, por_activo, por_funcionario, por_barrio, por_copropiedad, recientes, recientes_nota, captaciones_pph, padron, calidad, notas_del_padron',
   ],
   'reportes/fondo-club-pph' => [
-    'descripcion' => 'Informe del fondo del Club PPH: miembros, puntos, movimientos del fondo, aportes de la empresa e historial.',
-    'parametros' => ['search' => 'Texto a buscar (también q)', 'tipo_punto' => 'Tipo de punto o movimiento'],
-    'respuesta' => 'year, filters, totales, totales_resumen, totales_fondo, totales_historial, serie_mensual_miembros, serie_anual_miembros, serie_mensual_fondo, por_membresia, por_tipo_punto, por_actor_fondo, puntos_pasados_por_aliado, aporte_empresa_por_historial, miembros_recientes, movimientos_fondo_recientes, historial_reciente …',
+    'descripcion' => 'Informe del fondo del Club PPH: miembros, puntos, movimientos del fondo, aportes de la empresa e historial. Las listas con datos de los aliados solo salen con sesión de Reportes; a los demás, totales.',
+    'parametros' => ['search' => 'Nombre, documento, teléfono o correo (también q). Pide sesión de Reportes', 'tipo_punto' => 'Tipo de punto o movimiento'],
+    'respuesta' => 'year, filters, totales, totales_resumen, totales_fondo, totales_historial, serie_mensual_miembros, serie_anual_miembros, serie_mensual_fondo, por_membresia, por_tipo_punto, por_actor_fondo, puntos_pasados_por_aliado, aporte_empresa_por_historial, miembros_recientes, movimientos_fondo_recientes, historial_reciente, personas_nota …',
   ],
   'reportes/servicios-publicos' => [
     'descripcion' => 'Informe de revisiones de servicios públicos (luz, agua, gas) de los inmuebles: totales, series y resultados por tipo de servicio.',

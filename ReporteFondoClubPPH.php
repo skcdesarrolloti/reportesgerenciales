@@ -16,6 +16,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/ClubPphFicha.php';
 
 class ReporteFondoClubPPH
 {
@@ -64,6 +65,13 @@ class ReporteFondoClubPPH
     $tieneTarjeta = clean_text(param('tiene_tarjeta', null));
     $tipoPunto = clean_text(param('tipo_punto', null));
     $search = clean_text(param('search', param('q', null)));
+
+    // Las listas con nombre, documento, teléfono o correo de un aliado solo salen con una sesión de Reportes gerenciales, igual
+    // que en reportes/club-pph. Sin ella, totales, y no se puede buscar a una persona.
+    $conSesion = AccesoReportes::perfilDelPedido() !== null;
+    if ($search !== null && $search !== '' && !$conSesion) {
+      json(['success' => false, 'error' => true, 'message' => 'search busca datos personales: pide una sesión de Reportes gerenciales.'], 403);
+    }
 
     $tableClub = self::$tableClub;
     $tableFondo = self::$tableFondo;
@@ -444,7 +452,7 @@ class ReporteFondoClubPPH
       ORDER BY total_valor DESC, total_registros DESC
     ");
 
-    $puntosPasadosPorAliado = $q("
+    $puntosPasadosPorAliado = !$conSesion ? [] : $q("
       SELECT
         COALESCE(NULLIF(TRIM(f.nombre_aliado), ''), 'Sin aliado') AS aliado,
         COALESCE(NULLIF(TRIM(f.tarjeta_pph), ''), 'Sin tarjeta') AS tarjeta_pph,
@@ -460,7 +468,7 @@ class ReporteFondoClubPPH
       ORDER BY puntos_pasados DESC, valor_total DESC
     ");
 
-    $aporteEmpresaPorHistorial = $q("
+    $aporteEmpresaPorHistorial = !$conSesion ? [] : $q("
       SELECT
         COALESCE(NULLIF(TRIM(h.nombre), ''), 'Sin aliado') AS aliado,
         COALESCE(NULLIF(TRIM(h.tarjeta_pph), ''), 'Sin tarjeta') AS tarjeta_pph,
@@ -475,7 +483,7 @@ class ReporteFondoClubPPH
       ORDER BY puntos_empresa_fondo DESC, puntos_repartidos DESC
     ");
 
-    $miembrosRecientes = $q("
+    $miembrosRecientes = !$conSesion ? [] : $q("
       SELECT
         p._ID,
         p.nombre,
@@ -500,7 +508,7 @@ class ReporteFondoClubPPH
       LIMIT 120
     ");
 
-    $movimientosFondoRecientes = $q("
+    $movimientosFondoRecientes = !$conSesion ? [] : $q("
       SELECT
         f._ID,
         FROM_UNIXTIME(f.fecha) AS fecha,
@@ -517,7 +525,7 @@ class ReporteFondoClubPPH
       LIMIT 120
     ");
 
-    $historialReciente = $q("
+    $historialReciente = !$conSesion ? [] : $q("
       SELECT
         h._ID,
         FROM_UNIXTIME(h.fecha) AS fecha,
@@ -557,8 +565,8 @@ class ReporteFondoClubPPH
       'por_sexo' => $porSexo,
       'por_activo' => $porActivo,
       'por_funcionario' => $porFuncionario,
-      'por_barrio' => $porBarrio,
-      'por_copropiedad' => $porCopropiedad,
+      'por_barrio' => $conSesion ? $porBarrio : ClubPphFicha::juntarPequenos($porBarrio, 'barrio'),
+      'por_copropiedad' => $conSesion ? $porCopropiedad : ClubPphFicha::juntarPequenos($porCopropiedad, 'copropiedad'),
       'por_tipo_punto' => $porTipoPunto,
       'por_actor_fondo' => $porActorFondo,
       'puntos_pasados_por_aliado' => $puntosPasadosPorAliado,
@@ -566,6 +574,7 @@ class ReporteFondoClubPPH
       'miembros_recientes' => $miembrosRecientes,
       'movimientos_fondo_recientes' => $movimientosFondoRecientes,
       'historial_reciente' => $historialReciente,
+      'personas_nota' => $conSesion ? null : 'Las listas con datos de los aliados solo salen con una sesión de Reportes gerenciales.',
     ]);
   }
 }

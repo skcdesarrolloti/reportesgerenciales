@@ -1,8 +1,19 @@
 {
-    "version": "1.40.0",
+    "version": "1.41.0",
     "fecha": "2026-12-27",
     "huella": "3f0ed02a6351",
     "historial": [
+        {
+            "version": "1.41.0",
+            "fecha": "2026-12-27",
+            "huella": "3f0ed02a6351",
+            "resumen": "Fondo del Club PPH: las listas con datos de los aliados y la búsqueda por persona piden sesión de Reportes; sin ella, solo totales",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.40.0",
             "fecha": "2026-12-27",

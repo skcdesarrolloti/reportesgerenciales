@@ -30,6 +30,7 @@ Con la copia del 9-dic: Parque Heredia 26 fichas y 21 con la marca de antes, 11 
 ## Límites
 
 - **Sin datos personales.** Los miembros con nombre (`recientes`) y `search` piden una sesión de Reportes. A los demás sistemas les llegan totales.
+- **El fondo, igual.** `reportes/fondo-club-pph` entregaba sin sesión el nombre, documento, teléfono y correo de los aliados. Desde la 1.41.0 sus cinco listas con personas y `search` también piden sesión.
 - **Grupos pequeños.** De 1 a 4 fichas sale `null`, también lo que se sabría por resta. Los grupos chicos van juntos en `grupos_pequenos`.
 - **Personas únicas.** Solo se une a dos fichas con el mismo documento, y casi ninguna lo tiene: la mayoría queda en `identidad_por_verificar`. Un teléfono repetido se informa, no se une.
 - **Corte.** No hay historial de las fichas: un corte anterior no se puede reconstruir. `alta_hasta` solo deja fuera a quienes entraron después.
