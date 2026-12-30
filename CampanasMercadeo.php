@@ -11,7 +11,7 @@
 // - Un negocio cuenta una vez. Por mes de origen y por mes de cierre van aparte.
 // - El gasto es el que tiene soporte. Asignado + sin usar + por asignar = total. Sin base, el indicador es null con su motivo.
 //
-// Lee del panel comercial wp_scm_mkt_campaigns, wp_scm_mkt_costs y wp_scm_mkt_events (src/Commercial/Attribution): un cambio de
+// Lee del panel comercial wp_scm_mkt_campaigns, wp_scm_mkt_pieces, wp_scm_mkt_costs y wp_scm_mkt_events (src/Commercial/Attribution): un cambio de
 // columnas o de valores va en los dos.
 
 require_once __DIR__ . '/DemandaArriendo.php';
@@ -50,9 +50,11 @@ class CampanasMercadeo
     $eventos = array_values(array_filter($eventos, fn($e) => isset($campanas[$e['campana']])));
     usort($eventos, fn($a, $b) => [$a['ts'], $a['campana']] <=> [$b['ts'], $b['campana']]);
     $todas = array_values(array_unique(array_column($eventos, 'campana')));
-    $sale = function (string $grupo, ?string $campana, ?string $nombre) use (&$asisten, $todas) {
+    $sale = function (string $grupo, ?string $campana, ?string $nombre) use (&$asisten, $todas, $eventos) {
       unset($asisten[$nombre ?? '']);
-      return ['grupo' => $grupo, 'campana' => $campana, 'medio' => $nombre, 'asistencias_medio' => array_map('strval', array_keys($asisten)), 'asistencias_campana' => array_values(array_diff($todas, [$campana]))];
+      // La publicación solo se dice si el primer contacto por esa campaña trae una sola.
+      $piezas = $campana === null ? [] : array_values(array_unique(array_filter(array_map(fn($e) => $e['campana'] === $campana && $e['ts'] === $eventos[0]['ts'] ? (string) ($e['pieza'] ?? '') : '', $eventos))));
+      return ['grupo' => $grupo, 'campana' => $campana, 'pieza' => count($piezas) === 1 ? $piezas[0] : null, 'medio' => $nombre, 'asistencias_medio' => array_map('strval', array_keys($asisten)), 'asistencias_campana' => array_values(array_diff($todas, [$campana]))];
     };
     $sinCampana = fn() => $medio['dudoso'] ? $sale('revision', null, null) : $sale($medio['conocido'] ? 'sin_campana' : 'desconocido', null, $medio['nombre']);
     if (!$eventos) return $sinCampana();
@@ -235,6 +237,13 @@ class CampanasMercadeo
     foreach ($porMedio + array_fill_keys($campana === '' && $clave === '' ? array_map('strval', array_keys($ayudas['medio'])) : [], []) as $nombre => $x) $filasMedio[] = ['nombre' => $nombre !== '' ? (string) $nombre : 'Por confirmar'] + self::medir($x, $ahora) + ['asistencias' => $ayudas['medio'][$nombre] ?? 0];
     usort($filasMedio, fn($x, $y) => [$y['oportunidades'], $x['nombre']] <=> [$x['oportunidades'], $y['nombre']]);
     ksort($porMes);
+    // Publicación exacta (utm_content o «Pieza …» en el mensaje): la última versión de cada una.
+    $piezas = array_column(self::filas($db, 'scm_mkt_pieces', '1 = 1'), null, 'codigo');
+    $porPieza = [];
+    foreach ($ops as $o) if ($o['pieza'] !== null) $porPieza[$o['pieza']][] = $o;
+    $filasPieza = [];
+    foreach ($porPieza as $codigo => $x) $filasPieza[] = ['pieza' => (string) $codigo, 'campana' => $campanas[$x[0]['campana']]['nombre'] ?? $x[0]['campana'], 'red' => $piezas[$codigo]['red'] ?? null, 'formato' => $piezas[$codigo]['formato'] ?? null] + self::medir($x, $ahora);
+    usort($filasPieza, fn($x, $y) => [$y['oportunidades'], $x['pieza']] <=> [$x['oportunidades'], $y['pieza']]);
 
     // Negocios cerrados en esos meses, vengan de cuando vengan.
     $cerrados = array_values(array_filter($negocios, fn($n) => $n['fecha_ts'] <= $b->getTimestamp()));
@@ -260,6 +269,7 @@ class CampanasMercadeo
       'totales' => $m + ['incompletas' => $m['oportunidades'] - $m['calificadas'] - $m['con_excepcion'], 'asistencias' => array_sum(array_map(fn($o) => count($o['asistencias_medio']) + count($o['asistencias_campana']), $ops)), 'indicadores' => self::indicadores($m, $conSoporte)],
       'por_publico' => array_map(fn($p, $x) => ['publico' => $p] + self::medir($x, $ahora), array_keys($porPublico), array_values($porPublico)),
       'campanas' => $filasCampana,
+      'publicaciones' => $filasPieza,
       'grupos' => array_map(fn($g, $t) => ['grupo' => $g, 'nombre' => $t[0], 'nota' => $t[1]] + self::medir($porGrupo[$g] ?? [], $ahora), array_keys(self::GRUPOS), self::GRUPOS),
       'medios' => $filasMedio,
       'por_mes_origen' => array_map(fn($mes, $x) => ['mes' => $mes] + self::medir($x, $ahora), array_keys($porMes), array_values($porMes)),
@@ -325,7 +335,7 @@ class CampanasMercadeo
     $out = [];
     foreach ($filas as $e) {
       $id = (int) $e['id_ticket'] ?: ($tarea[(int) $e['id_llamada']] ?? 0);
-      if ($id > 0) $out[$id][] = ['campana' => (string) $e['campana'], 'ts' => (int) $e['ocurrido']];
+      if ($id > 0) $out[$id][] = ['campana' => (string) $e['campana'], 'pieza' => (string) ($e['pieza'] ?? ''), 'ts' => (int) $e['ocurrido']];
     }
     return $out;
   }

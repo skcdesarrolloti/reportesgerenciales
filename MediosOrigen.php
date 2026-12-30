@@ -219,11 +219,13 @@ class MediosOrigen
     if ($tema === null) json(['success' => false, 'error' => true, 'message' => 'tema debe ser Arriendo, Venta o Captacion.'], 400);
     $cat = self::cargar($db);
     $casos = $tema === 'Captacion' ? self::casosCaptacion($db, $desde, $hasta) : self::casosBusqueda($db, $cat, $tema, $desde, $hasta);
+    require_once __DIR__ . '/ReferidosVerificados.php';
+    $referidos = ReferidosVerificados::bloque($db, $casos, $tema, (string) param('detalle', '') === 'referidos', max(1, (int) param('pagina', 1)), max(1, min(ReferidosVerificados::LIMITE, (int) param('limite', 200) ?: 200)));
     json([
       'success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso(time()),
       'filters' => ['tema' => $tema, 'desde' => $desde, 'hasta' => $hasta],
       'unidad' => $tema === 'Captacion' ? 'oportunidad de propietario' : 'búsqueda',
-    ] + self::resumen($casos) + [
+    ] + self::resumen($casos) + $referidos + [
       'meta' => [
         'unidad' => $tema === 'Captacion' ? 'Cada tarea de Captación o Recaptación, como en reportes/mercadeo/oportunidades (una por inmueble si la tarea tiene varios), por fecha de creación.'
           : 'Búsquedas por fecha de creación, sin captaciones ni duplicados: una tarea trasladada y la que la reemplaza son una.',
@@ -231,6 +233,7 @@ class MediosOrigen
         'canal' => 'Por dónde escribieron o llamaron. La mayoría de los medios no lo dicen: queda por confirmar.',
         'por_confirmar' => 'Medios que dejaron el origen sin saber. «WhatsApp» o «Correo» dicen el canal, no cómo nos conocieron.',
         'resultados' => $tema === 'Captacion' ? 'captadas incluye las publicadas. Sin las descartadas por repetidas o trasladadas.' : ($tema === 'Venta' ? 'vendidas: con la venta registrada en el inmueble.' : 'con_estudio y entregadas (con contrato vinculado): el mejor resultado de las tareas de la búsqueda.') . ' Las recientes todavía pueden tenerlo.',
+        'referidos' => 'Quién recomendó lo anota el panel comercial y lo verifica otra persona. referidos_verificados: un caso, un aliado. Ausente = nadie ha revisado los de este período; vacío = se revisó y ninguno quedó comprobado. En referidos_conciliacion, casos cuenta tareas o búsquedas y unidades cuenta inmuebles: las unidades son las que cuadran con origenes[].',
         'mercadeo' => 'No dice qué trajo Mercadeo: campaña, estrategia y área no se registran.',
       ],
     ]);
@@ -316,9 +319,12 @@ class MediosOrigen
       $ts = DemandaArriendo::ts($t['fecha'] ?? null) ?? DemandaArriendo::ts($t['cct_created'] ?? null);
       if ($ts === null) continue;
       if (!isset($b[$k]) || $ts < $b[$k]['ts']) {
-        $b[$k] = ['ts' => $ts, 'mes' => self::mes($ts), 'medio' => $origen[$id]['medio'], 'origen' => $origen[$id]['origen'], 'canal' => $origen[$id]['canal_contacto'], 'resultados' => $b[$k]['resultados'] ?? $cero];
+        $b[$k] = ['caso' => (int) $k, 'tareas' => $b[$k]['tareas'] ?? [], 'inmueble' => $b[$k]['inmueble'] ?? null, 'ts' => $ts, 'mes' => self::mes($ts), 'medio' => $origen[$id]['medio'], 'origen' => $origen[$id]['origen'], 'canal' => $origen[$id]['canal_contacto'], 'resultados' => $b[$k]['resultados'] ?? $cero];
       }
       if ($tema !== 'Venta' && (int) $t['estudios'] > 0) $b[$k]['resultados']['con_estudio'] = true;
+      $b[$k]['tareas'] = array_values(array_unique(array_merge($b[$k]['tareas'], DemandaRequisitos::cadena($id, $u['busquedas']))));
+      $inmueble = (int) trim((string) ($t['id_inmueble'] ?? ''));
+      if ($inmueble > 0 && ($b[$k]['inmueble'] === null || (int) $t['vinculado'] === 1)) $b[$k]['inmueble'] = $inmueble;
       if ((int) $t['vinculado'] === 1) $b[$k]['resultados'][$logro] = true;
     }
     return array_values($b);
@@ -332,7 +338,8 @@ class MediosOrigen
       $e = $o['gestion']['estado'];
       if ($e === 'descartada') continue;
       $p = $o['procedencia'];
-      $out[] = ['mes' => self::mes($o['_ts']['creada_en']), 'medio' => $p['canal'], 'origen' => $p['origen'], 'canal' => $p['canal_contacto'],
+      $id = (int) $o['id_ticket_captacion'];
+      $out[] = ['caso' => $id, 'tareas' => [$id], 'inmueble' => (int) $o['ref'] ?: null, 'recaptacion' => $o['resultado']['tipo_captacion'] !== null ? $o['resultado']['tipo_captacion'] !== 'nueva' : null, 'mes' => self::mes($o['_ts']['creada_en']), 'medio' => $p['canal'], 'origen' => $p['origen'], 'canal' => $p['canal_contacto'],
         'resultados' => ['en_gestion' => in_array($e, ['en_gestion', 'pausada'], true), 'perdidas' => $e === 'perdida', 'captadas' => in_array($e, ['captada', 'publicada'], true), 'publicadas' => $e === 'publicada']];
     }
     return $out;

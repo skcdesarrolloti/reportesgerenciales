@@ -1,8 +1,27 @@
 {
-    "version": "1.53.0",
+    "version": "1.54.0",
     "fecha": "2026-12-30",
-    "huella": "af84e7e7370c",
+    "huella": "e8b1b55df7d0",
     "historial": [
+        {
+            "version": "1.54.0",
+            "fecha": "2026-12-30",
+            "huella": "e8b1b55df7d0",
+            "resumen": "Quién recomendó cada caso (verificado por otra persona) y resultados por publicación exacta",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": {
+                    "reportes/mercadeo/origenes": {
+                        "parametros_nuevos": [
+                            "detalle",
+                            "limite",
+                            "pagina"
+                        ]
+                    }
+                }
+            }
+        },
         {
             "version": "1.53.0",
             "fecha": "2026-12-30",
@@ -2542,7 +2561,10 @@
             ],
             "parametros": [
                 "desde",
+                "detalle",
                 "hasta",
+                "limite",
+                "pagina",
                 "tema"
             ]
         },
