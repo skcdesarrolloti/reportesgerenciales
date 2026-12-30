@@ -58,6 +58,7 @@ require_once __DIR__ . '/PromocionInmueble.php';
 require_once __DIR__ . '/ReportePortales.php';
 require_once __DIR__ . '/CaptacionesEventos.php';
 require_once __DIR__ . '/CaptacionCalidad.php';
+require_once __DIR__ . '/DescartesLlamadas.php';
 require_once __DIR__ . '/HistoriaVentas.php';
 require_once __DIR__ . '/MotivosCatalogo.php';
 require_once __DIR__ . '/CalidadAtencion.php';
@@ -593,6 +594,14 @@ switch ($route) {
   case 'reportes/portales/cupos':
     if ($method !== 'GET') method_not_allowed('GET');
     ReportePortales::cupos();
+    break;
+  case 'reportes/llamadas/descartes':
+    if ($method !== 'GET') method_not_allowed('GET');
+    DescartesLlamadas::reporte();
+    break;
+  case 'reportes/portales/visitas':
+    if ($method !== 'GET') method_not_allowed('GET');
+    ReportePortales::visitas();
     break;
   case 'reportes/portales/origen':
     if ($method !== 'GET') method_not_allowed('GET');

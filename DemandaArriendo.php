@@ -3193,6 +3193,7 @@ class DemandaArriendo
         . 'La cronología trae las gestiones registradas en el panel (detalle.gestion): llamadas como llamada_saliente; WhatsApp, correo y presencial como intento_humano con su canal; si el cliente respondió, también respuesta_efectiva. Hora = la del registro. '
         . 'Las citas traen detalle.inmuebles e inmuebles_fuente (reporte_de_la_visita o agendados). En Venta, evento oferta_compra e hito oferta. '
         . 'hitos.primera_cotizacion y conteos.cotizaciones ya no cuentan la cotización que se sabe que no salió (van en conteos.cotizaciones_no_enviadas).',
+      'cambios_1_52_0' => 'demanda.tiene_presupuesto (Sí, No o desconocido), por qué falta el valor, quién lo registró y si busca lo mismo del anuncio (busca_como_anuncio). Sin respuesta es desconocido, nunca No.',
       'cambios_1_9_0' => 'hitos.primera_respuesta_efectiva ya no cuenta visitas (antes sí: usar hitos.primer_contacto_efectivo para el valor anterior); '
         . 'hitos.solicitud ya no toma llamadas de búsquedas anteriores; demanda.barrios ya no trae el barrio del inmueble consultado.',
       'privacidad' => 'Sin teléfonos, correos, documentos, nombres del cliente ni textos de respuestas o notas. contacto.ref es un seudónimo estable.',

@@ -1,8 +1,22 @@
 {
-    "version": "1.52.0",
+    "version": "1.53.0",
     "fecha": "2026-12-30",
-    "huella": "e75ef0d5e2e3",
+    "huella": "af84e7e7370c",
     "historial": [
+        {
+            "version": "1.53.0",
+            "fecha": "2026-12-30",
+            "huella": "af84e7e7370c",
+            "resumen": "llamadas: control de descartes con motivo, soporte y corte (reportes/llamadas/descartes y control_descartes en llamadas/estadisticas); visitas por canal y mes (reportes/portales/visitas)",
+            "detalle": {
+                "agregadas": [
+                    "reportes/llamadas/descartes",
+                    "reportes/portales/visitas"
+                ],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.52.0",
             "fecha": "2026-12-30",
@@ -2443,6 +2457,17 @@
                 "year"
             ]
         },
+        "reportes/llamadas/descartes": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "cursor",
+                "limit",
+                "medio",
+                "operacion"
+            ]
+        },
         "reportes/log-llamadas": {
             "metodos": [
                 "GET"
@@ -2710,6 +2735,17 @@
             ]
         },
         "reportes/portales/resultados": {
+            "metodos": [
+                "GET"
+            ],
+            "parametros": [
+                "desde",
+                "hasta",
+                "incluir_codigo",
+                "tema"
+            ]
+        },
+        "reportes/portales/visitas": {
             "metodos": [
                 "GET"
             ],

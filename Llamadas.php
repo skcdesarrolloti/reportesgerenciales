@@ -714,6 +714,14 @@ class Llamadas
     // ============================================
     // RESPUESTA FINAL
     // ============================================
+    // Descartes con motivo y soporte: con sus propios filtros (estado_descarte, causa, version_catalogo) además de los de arriba.
+    $mesDe = $monthFrom ?? $month;
+    $mesA = $monthFrom !== null ? $monthTo : $month;
+    $acotado = !empty($tipo_inmueble) || !empty($destinacion_inmueble) || !empty($merece_ticket) || !empty($presupuesto);
+    $data["control_descartes"] = $acotado ? null : DescartesLlamadas::control($db, [
+      'desde' => mktime(0, 0, 0, $mesDe ?? 1, 1, $yearInt), 'hasta' => mktime(0, 0, 0, ($mesA ?? 12) + 1, 1, $yearInt) - 1,
+      'motivo' => (string) $motivo, 'medio' => trim((string) $medio), 'id_empleado' => trim((string) $id_empleado),
+    ]);
     json([
       "success" => true,
       "year" => $year,

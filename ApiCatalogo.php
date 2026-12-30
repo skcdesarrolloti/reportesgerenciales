@@ -82,6 +82,8 @@ class ApiCatalogo
     // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
     // reportes/club-pph ya la llama (Red de relaciones); pasa a la lista de arriba al actualizar la copia local de cartera.
     'cartera' => ['reportes/club-pph', 'reportes/mercadeo/medios', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento',
+      // Descartes de llamadas y visitas por portal (conciliación de los tres portales).
+      'reportes/llamadas/descartes', 'reportes/portales/visitas',
       // Red de relaciones y oportunidades comerciales (SKC Red 01 y 02): solo totales.
       'reportes/mercadeo/red-referidos/resumen',
       // Ingreso recuperado por Mercadeo (SKC 2.3B): qué negocios conciliar. Los cobros los entrega en reportes/negocios/recaudos/registrar.
@@ -477,7 +479,7 @@ class ApiCatalogo
   {
     $modo = class_exists('ApiClaves') ? ApiClaves::modoEfectivo() : 'abierta';
     $base = 'Servidores (cartera y paneles): el token único de la API en la cabecera X-Reportes-Token (REPORTES_API_TOKEN en config.php, el mismo valor en todos). Navegador y vistas ?embed=1 firmadas: la sesión de acceso por cargo en Authorization: Bearer.'
-      . ' Excepción: reportes/tickets/conversion/detalle, /eventos y /tiempos (demanda de arriendo, datos por persona) , reportes/tickets/intervenciones, reportes/captaciones/eventos, reportes/captaciones/calidad, reportes/ventas/historia, reportes/mercadeo/* y reportes/portales/* (origenes y portales, solo gerencia) piden siempre token o sesión, en cualquier modo; con token se envía rol (gerencia, equipo o consultor) y una sesión que no es de administrador solo ve sus tareas. reportes/tickets/intervenciones/registrar y reportes/negocios/recaudos/registrar solo aceptan el token.';
+      . ' Excepción: reportes/tickets/conversion/detalle, /eventos y /tiempos (demanda de arriendo, datos por persona) , reportes/tickets/intervenciones, reportes/captaciones/eventos, reportes/captaciones/calidad, reportes/llamadas/descartes, reportes/ventas/historia, reportes/mercadeo/* y reportes/portales/* (origenes y portales, solo gerencia) piden siempre token o sesión, en cualquier modo; con token se envía rol (gerencia, equipo o consultor) y una sesión que no es de administrador solo ve sus tareas. reportes/tickets/intervenciones/registrar y reportes/negocios/recaudos/registrar solo aceptan el token.';
     if (class_exists('ApiClaves') && ApiClaves::modo() !== ApiClaves::modoEfectivo()) $base .= ' Atención: se pidió el modo ' . ApiClaves::modo() . ', pero falta REPORTES_ENLACE_SECRET y se aplica registrar.';
     return [
       'abierta' => 'Modo abierta: no se pide token. ',

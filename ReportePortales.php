@@ -485,6 +485,121 @@ class ReportePortales
     return $productos;
   }
 
+  /** GET reportes/portales/visitas: citas y búsquedas con visita, por canal y mes de la búsqueda. Solo totales. */
+  public static function visitas()
+  {
+    self::acceso();
+    $db = db();
+    $mes = date('Y-m');
+    $desde = trim((string) param('desde', date('Y') . '-01')) ?: date('Y') . '-01';
+    $hasta = trim((string) param('hasta', $mes)) ?: $mes;
+    foreach ([$desde, $hasta] as $m) if (!preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $m)) json(['success' => false, 'error' => true, 'message' => 'desde y hasta van como AAAA-MM.'], 400);
+    if ($hasta < $desde) json(['success' => false, 'error' => true, 'message' => 'hasta no puede ser anterior a desde.'], 400);
+    $tema = DemandaArriendo::clave((string) param('tema', 'Arriendo')) === 'venta' ? 'Venta' : 'Arriendo';
+    $fin = min(date('Y-m-t', strtotime("{$hasta}-01")), date('Y-m-d'));
+    $u = DemandaArriendo::tareasDelPeriodo($db, $tema, "{$desde}-01", $fin);
+    $origenes = [];
+    if (self::existe($db, 'portal_origins')) foreach (self::q($db, "SELECT ticket_id, ticket_channel, first_channel, status FROM portal_origins WHERE topic = '{$tema}'") as $o) $origenes[(int) $o['ticket_id']] = $o;
+    $hay = self::existe($db, 'calendario_actividades');
+    $primera = $hay ? (self::q($db, "SELECT MIN(fecha_inicio) AS f FROM calendario_actividades WHERE id_ticket > 0 AND fecha_inicio > '2000-01-01'")[0]['f'] ?? null) : null;
+    $citas = $hay ? self::citasDe($db, array_column($u['filas'], '_ID')) : null;
+    json(['success' => true, 'version' => self::VERSION, 'generado' => DemandaArriendo::iso(time()),
+      'filters' => ['tema' => $tema, 'desde' => $desde, 'hasta' => $hasta, 'corte' => $fin], 'estado' => $hay ? 'disponible' : 'sin_tablas',
+      'calendario_desde' => $primera !== null ? substr((string) $primera, 0, 10) : null] + self::resumenVisitas($u['filas'], $u['busquedas'], $origenes, $citas, time(), $primera !== null ? substr((string) $primera, 0, 7) : null) + [
+      'meta' => [
+        'unidad' => 'Búsquedas únicas creadas en el mes (una tarea trasladada y la que la reemplaza son una), con las citas de todas sus tareas, aunque la cita sea de otro mes.',
+        'canal' => 'El del primer contacto conocido, como reportes/portales/origen; si no se puede confirmar, el medio de la tarea y canal_confirmado lo descuenta. No se suma con el conteo por medio de la tarea: una búsqueda puede cambiar de canal.',
+        'realizadas' => 'Citas que el equipo marcó realizadas. No son visitas a la página del portal.',
+        'sin_cerrar' => 'La hora ya pasó y nadie dijo si se hizo. No cuentan como realizadas ni como canceladas.',
+        'ausencias' => 'null: el calendario no distingue si el cliente no llegó. Se registra como cancelada o queda sin cerrar.',
+        'sin_informacion' => 'null = el calendario no cubre ese mes. 0 = lo cubre y no hay citas.',
+        'cerraron' => 'Búsquedas con al menos una visita realizada que terminaron en Entregado (arriendo) o Vendido (venta).',
+      ]]);
+  }
+
+  /** Citas con el cliente de unas tareas: ligadas a la tarea y en su historial, o marcadas como cita. Sin los trayectos. @return array<int,array[]> */
+  private static function citasDe(mysqli $db, array $ids): array
+  {
+    $out = [];
+    foreach (array_chunk(array_map('intval', $ids), 1000) as $lote) {
+      $filas = self::q($db, 'SELECT id, id_ticket, fecha_inicio, fecha_fin, estado, meta_json, titulo FROM calendario_actividades WHERE id_ticket IN (' . implode(',', $lote) . ')');
+      if (!$filas) continue;
+      $en = array_fill_keys(array_column(self::q($db, 'SELECT DISTINCT CAST(id_evento AS UNSIGNED) AS e FROM ' . DB_PREFIX . 'jet_cct_historial_del_ticket WHERE CAST(id_evento AS UNSIGNED) IN (' . implode(',', array_map('intval', array_column($filas, 'id'))) . ')'), 'e'), true);
+      foreach ($filas as $c) {
+        if (preg_match('/\btra\w*porte/iu', (string) $c['titulo']) === 1 || (!isset($en[$c['id']]) && !ReporteCitas::metaEsCita($c['meta_json']))) continue;
+        $out[(int) $c['id_ticket']][] = $c;
+      }
+    }
+    return $out;
+  }
+
+  /** Visitas por canal y mes. $citas null: no hay calendario. $cubre: primer mes con calendario (AAAA-MM). */
+  public static function resumenVisitas(array $filas, array $busquedas, array $origenes, ?array $citas, int $ahora, ?string $cubre): array
+  {
+    $zona = new DateTimeZone(DemandaArriendo::ZONA);
+    $b = [];
+    foreach ($filas as $t) {
+      $id = (int) $t['_ID'];
+      $k = (int) ($busquedas[$id]['origen'] ?? $id);
+      if (!isset($b[$k]) || $id === $k) $b[$k] = ['tarea' => $t] + ($b[$k] ?? ['citas' => [], 'cerro' => false]);
+      $b[$k]['cerro'] = $b[$k]['cerro'] || in_array($t['grupo'], ['entregada', 'vendida'], true);
+      foreach ($citas[$id] ?? [] as $c) $b[$k]['citas'][] = $c;
+    }
+    $cero = ['busquedas' => 0, 'canal_confirmado' => 0, 'con_cita' => 0, 'realizadas' => 0, 'canceladas' => 0, 'sin_cerrar' => 0, 'programadas' => 0, 'busquedas_con_realizada' => 0, 'cerraron' => 0, 'cerraron_sin_visita_registrada' => 0, '_cubiertas' => 0];
+    $total = $cero;
+    $canales = $meses = [];
+    foreach ($b as $x) {
+      $ts = DemandaArriendo::ts($x['tarea']['fecha'] ?? null) ?? DemandaArriendo::ts($x['tarea']['cct_created'] ?? null);
+      $mes = $ts !== null ? (new DateTimeImmutable('@' . $ts))->setTimezone($zona)->format('Y-m') : 'sin_fecha';
+      $o = $origenes[(int) $x['tarea']['_ID']] ?? null;
+      $confirmado = $o !== null && !in_array($o['status'], ['ambiguous', 'pending'], true);
+      $canal = self::canalNombre($confirmado ? ($o['first_channel'] ?? null) : null) ?? self::canalNombre($o['ticket_channel'] ?? $x['tarea']['medio'] ?? null) ?? 'Sin medio';
+      $n = ['busquedas' => 1, 'canal_confirmado' => (int) $confirmado, 'con_cita' => (int) (bool) $x['citas'], '_cubiertas' => (int) ($citas !== null && $cubre !== null && $mes >= $cubre)] + $cero;
+      foreach ($x['citas'] as $c) {
+        $e = ReporteCitas::estado($c['estado'] ?? null);
+        $finCita = DemandaArriendo::ts($c['fecha_fin'] ?? null) ?? DemandaArriendo::ts($c['fecha_inicio'] ?? null);
+        $n[$e === 'realizada' ? 'realizadas' : ($e === 'cancelada' ? 'canceladas' : ($finCita !== null && $ahora - $finCita > ReporteCitas::GRACIA_DIAS * 86400 ? 'sin_cerrar' : 'programadas'))]++;
+      }
+      $n['busquedas_con_realizada'] = (int) ($n['realizadas'] > 0);
+      if ($x['cerro']) $n[$n['realizadas'] > 0 ? 'cerraron' : 'cerraron_sin_visita_registrada']++;
+      $canales[$canal] = $canales[$canal] ?? $cero;
+      $meses[$mes][$canal] = $meses[$mes][$canal] ?? $cero;
+      foreach ($cero as $k => $_) { $total[$k] += $n[$k]; $canales[$canal][$k] += $n[$k]; $meses[$mes][$canal][$k] += $n[$k]; }
+    }
+    $sale = function (array $n) {
+      $cubiertas = $n['_cubiertas'];
+      unset($n['_cubiertas']);
+      // Sin calendario para ese período no hay cero: no se sabe.
+      if ($n['busquedas'] > 0 && $cubiertas === 0) foreach (['con_cita', 'realizadas', 'canceladas', 'sin_cerrar', 'programadas', 'busquedas_con_realizada', 'cerraron', 'cerraron_sin_visita_registrada'] as $k) $n[$k] = null;
+      return $n + ['ausencias' => null, 'cobertura' => $n['busquedas'] === 0 ? 'sin_base' : ($cubiertas === $n['busquedas'] ? 'completa' : ($cubiertas > 0 ? 'parcial' : 'sin_informacion')),
+        'busquedas_con_realizada_pct' => $n['busquedas_con_realizada'] !== null && $n['busquedas'] > 0 ? round(100 * $n['busquedas_con_realizada'] / $n['busquedas'], 2) : null,
+        'cierre_con_visita_pct' => $n['busquedas_con_realizada'] ? round(100 * $n['cerraron'] / $n['busquedas_con_realizada'], 2) : null];
+    };
+    $lista = function (array $grupos) use ($sale) {
+      $out = [];
+      foreach ($grupos as $canal => $n) $out[] = ['canal' => (string) $canal, 'portal' => self::canalPortal((string) $canal)] + $sale($n);
+      usort($out, fn($x, $y) => [$y['busquedas'], $x['canal']] <=> [$x['busquedas'], $y['canal']]);
+      return $out;
+    };
+    ksort($meses);
+    $porMes = [];
+    foreach ($meses as $m => $g) $porMes[] = ['mes' => (string) $m, 'canales' => $lista($g)];
+    return ['total' => $sale($total), 'canales' => $lista($canales), 'por_mes' => $porMes];
+  }
+
+  private static function canalNombre(?string $c): ?string
+  {
+    if ($c === null || trim($c) === '') return null;
+    $k = str_replace(' ', '', DemandaArriendo::clave($c));
+    return self::PORTALES[$k]['nombre'] ?? ($k === 'ciencuadras' ? 'Ciencuadras' : trim($c));
+  }
+
+  private static function canalPortal(string $canal): ?string
+  {
+    foreach (self::PORTALES as $s => $p) if ($p['nombre'] === $canal) return $s;
+    return null;
+  }
+
   /**
    * Búsquedas y resultados por canal. $origenes: [ticket_id => fila de portal_origins]; $costos: [portal => pesos o null].
    * Una búsqueda cuenta una vez, en el canal que llegó primero; su resultado es el mejor de sus tareas.
