@@ -58,6 +58,10 @@ class ApiCatalogo
       // API 1.29.0: cierres, mapa oficial, valor contratado, renovaciones, demanda, orígenes y metas aprobadas.
       'reportes/tickets/control-cierres', 'barrios/poligonos', 'reportes/negocios/cerrados', 'reportes/oferta/promocion',
       'reportes/demanda/caracterizacion', 'reportes/demanda/oferta', 'reportes/mercadeo/origenes', 'presupuestos/metas-aprobadas',
+      // API 1.53.0: visitas por portal (PortalReview) y cobros de los negocios que recuperó Mercadeo (RecoveryReceipts).
+      'reportes/portales/visitas', 'reportes/negocios/recaudos', 'reportes/negocios/recaudos/registrar',
+      // Red de relaciones, avisos en fachada y escalas del auxiliar.
+      'reportes/club-pph', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento', 'compensacion/aux-servicios-escalas',
     ],
     // Panel comercial (control-servicios-comerciales, CommercialBudgetReport): «Mis presupuestos y ejecuciones».
     'panel comercial' => [
@@ -80,14 +84,11 @@ class ApiCatalogo
   const CONSUMIDORES_PREVISTOS = [
     // Propuesta «Oportunidades de Mercadeo y resultados comerciales» (fase 1.1, solo lectura): cuando Gestión Financiera la
     // llame, pasa a CONSUMIDORES['cartera'] y a ReportesApi::RUTAS de cartera.
-    // reportes/club-pph ya la llama (Red de relaciones); pasa a la lista de arriba al actualizar la copia local de cartera.
-    'cartera' => ['reportes/club-pph', 'reportes/mercadeo/medios', 'reportes/avisos-en-fachada/listar', 'reportes/avisos-en-fachada/rendimiento',
-      // Descartes de llamadas y visitas por portal (conciliación de los tres portales).
-      'reportes/llamadas/descartes', 'reportes/portales/visitas',
+    'cartera' => ['reportes/mercadeo/medios',
+      // Descartes de llamadas con corte y detalle (el agregado ya lo lee en llamadas/estadisticas).
+      'reportes/llamadas/descartes',
       // Red de relaciones y oportunidades comerciales (SKC Red 01 y 02): solo totales.
-      'reportes/mercadeo/red-referidos/resumen',
-      // Ingreso recuperado por Mercadeo (SKC 2.3B): qué negocios conciliar. Los cobros los entrega en reportes/negocios/recaudos/registrar.
-      'reportes/negocios/recaudos'],
+      'reportes/mercadeo/red-referidos/resumen'],
     'panel comercial' => [
       // Promoción › Segmentos: la regla se guarda en el panel y se calcula aquí cada vez.
       'reportes/mercadeo/red-referidos/segmentos/catalogo', 'reportes/mercadeo/red-referidos/segmentos/consulta',
