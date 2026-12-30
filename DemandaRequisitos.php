@@ -110,7 +110,7 @@ class DemandaRequisitos
     if ($da('destinacion', 'por_confirmar')) $d['destinacion'] = null;
     if ($da('finalidad_compra', 'por_confirmar')) $d['finalidad_compra'] = 'por_confirmar';
     if ($da('barrios', 'por_confirmar')) $d = ['barrios' => [], 'barrios_pedidos' => [], 'barrios_pedidos_claves' => [], 'preferencia_barrio' => 'no_registrada', 'barrio_principal' => null, 'barrios_alternativos' => []] + $d;
-    if ($da('presupuesto', 'por_confirmar')) $d = ['canon_tope' => null, 'canon_tope_fuente' => null, 'canon_minimo' => null, 'canon_incluye_administracion' => null, 'canon_incluye_administracion_estado' => null, 'precio_compra_maximo' => null, 'precio_compra_minimo' => null] + $d;
+    if ($da('presupuesto', 'por_confirmar')) $d = ['tiene_presupuesto' => null, 'tiene_presupuesto_fuente' => null, 'presupuesto_faltante' => 'por_confirmar', 'registro_presupuesto' => null,'canon_tope' => null, 'canon_tope_fuente' => null, 'canon_minimo' => null, 'canon_incluye_administracion' => null, 'canon_incluye_administracion_estado' => null, 'precio_compra_maximo' => null, 'precio_compra_minimo' => null] + $d;
     if (is_string($v('tipo_inmueble'))) $d['tipo_inmueble'] = $v('tipo_inmueble');
     elseif ($da('tipo_inmueble', 'sin_preferencia')) $d['tipo_inmueble'] = null;
     if (is_string($v('destinacion'))) $d['destinacion'] = $v('destinacion');
@@ -123,6 +123,11 @@ class DemandaRequisitos
       $d['barrios_alternativos'] = array_values(array_filter($barrios, fn($b) => $b !== $d['barrio_principal']));
     }
     if (is_array($p = $v('presupuesto')) && (int) ($p['max'] ?? 0) > 0) {
+      // Lo que se confirmó después ya no es lo que registró quien tomó la llamada, salvo que sea el mismo valor.
+      if (($d['canon_tope'] ?? null) !== (int) $p['max'] && is_array($d['registro_presupuesto'] ?? null)) $d['registro_presupuesto']['conciliado'] = false;
+      $d['tiene_presupuesto'] = true;
+      $d['tiene_presupuesto_fuente'] = 'ficha_del_cliente';
+      $d['presupuesto_faltante'] = null;
       $d['canon_tope'] = (int) $p['max'];
       $d['canon_tope_fuente'] = 'ficha_del_cliente';
       $d['canon_tope_descartado'] = null;

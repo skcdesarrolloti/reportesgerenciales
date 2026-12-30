@@ -1,8 +1,19 @@
 {
-    "version": "1.51.0",
-    "fecha": "2026-12-27",
+    "version": "1.52.0",
+    "fecha": "2026-12-30",
     "huella": "e75ef0d5e2e3",
     "historial": [
+        {
+            "version": "1.52.0",
+            "fecha": "2026-12-30",
+            "huella": "e75ef0d5e2e3",
+            "resumen": "la demanda dice si el cliente tiene presupuesto (Sí, No o desconocido), por qué falta el valor, quién lo registró y si busca lo mismo del anuncio",
+            "detalle": {
+                "agregadas": [],
+                "quitadas": [],
+                "cambiadas": []
+            }
+        },
         {
             "version": "1.51.0",
             "fecha": "2026-12-27",

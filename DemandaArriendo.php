@@ -536,7 +536,7 @@ class DemandaArriendo
     $out = $de = [];
     foreach (array_chunk($ids, 1000) as $lote) {
       foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.id_inmueble, t.id_llamada,
-          {$to('barrios_pedidos')}, {$to('presupuesto_minimo')}, {$to('incluye_administracion')}, {$to('proposito')},
+          {$to('barrios_pedidos')}, {$to('presupuesto_minimo')}, {$to('incluye_administracion')}, {$to('proposito')}, {$to('tiene_presupuesto')}, {$to('busca_como_anuncio')},
           LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto
         FROM {$p}jet_cct_tickets t WHERE t._ID IN (" . implode(',', $lote) . ')') as $r) {
         $out[(int) $r['_ID']] = [$r, null];
@@ -553,7 +553,7 @@ class DemandaArriendo
     foreach (array_chunk(array_keys($out), 1000) as $lote) {
       $suyas = array_keys(array_intersect($de, $lote));
       foreach (self::q($db, "SELECT l._ID, l.id_ticket, l.fecha, l.cct_created, {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
-          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')},
+          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')}, {$lo('tiene_presupuesto')}, {$lo('busca_como_anuncio')}, {$lo('cct_author_id')},
           LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
         FROM {$ll} l WHERE TRIM(COALESCE(l.id_ticket, '')) IN ('" . implode("','", $lote) . "')" . ($suyas ? ' OR l._ID IN (' . implode(',', $suyas) . ')' : '')) as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
@@ -1025,7 +1025,7 @@ class DemandaArriendo
     foreach (self::q($db, "SELECT t._ID, t.fecha, t.cct_created, t.cct_modified, t.fecha_actualizacion, t.tema_ayuda, t.medio, t.sucursal,
         t.estado, t.estado_comercial, t.estado_administrativo, t.id_empleado, t.nombre_empleado, t.id_creador, t.creador_por, t.id_llamada,
         t.tipo_inmueble, t.destinacion, t.uso, t.factores, t.presupuesto, t.precio, t.barrio, t.fecha_cita, t.fecha_recordatorio,
-        {$opc('barrios_pedidos')}, {$opc('presupuesto_minimo')}, {$opc('incluye_administracion')}, {$opc('proposito')},
+        {$opc('barrios_pedidos')}, {$opc('presupuesto_minimo')}, {$opc('incluye_administracion')}, {$opc('proposito')}, {$opc('tiene_presupuesto')}, {$opc('busca_como_anuncio')},
         t.celular_solicitante, t.celular_wsp, t.id_cliente, t.correo_solicitante, t.id_inmueble,
         LEFT(COALESCE(t.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(t.asunto, ''), 500) AS _texto_asunto,
         {$opc('fecha_retomar')}, {$opc('motivo_cierre')}, {$opc('fecha_cierre')}, {$opc('motivo_postergacion')}
@@ -1046,7 +1046,7 @@ class DemandaArriendo
       $lo = function (string $c) use ($lc) { return isset($lc[$c]) ? "l.`{$c}`" : "NULL AS `{$c}`"; };
       foreach (self::q($db, "SELECT l._ID, l.id_ticket, l.fecha, l.cct_created, l.medio, l.id_empleado, l.merece_ticket,
           {$lo('mes_inmueble')}, {$lo('cliente_inmediato')}, {$lo('presupuesto')}, {$lo('barrio')},
-          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')},
+          {$lo('barrios_pedidos')}, {$lo('presupuesto_minimo')}, {$lo('incluye_administracion')}, {$lo('proposito')}, {$lo('tiene_presupuesto')}, {$lo('busca_como_anuncio')}, {$lo('cct_author_id')},
           LEFT(COALESCE(l.descripcion, ''), 3000) AS _texto_descripcion, LEFT(COALESCE(l.observacion, ''), 1000) AS _texto_observacion
         FROM {$llamadas} l WHERE {$donde}") as $r) {
         $tid = (int) trim((string) $r['id_ticket']);
@@ -2627,6 +2627,10 @@ class DemandaArriendo
     $tipoTicket = trim((string) ($t['tipo_inmueble'] ?? '')) ?: null;
     $tipoConsultado = $codigo !== null ? ($tipoTicket ?? (trim((string) ($inmuebles[$codigo]['tipo_inmueble'] ?? '')) ?: null)) : null;
 
+    // Desde diciembre de 2026 se le puede preguntar si busca ese mismo tipo y barrio: con Si, los del anuncio también los pide.
+    // El barrio ya llega en barrios_pedidos (lo agrega el panel).
+    $comoAnuncio = $codigo !== null ? self::siNoTexto(($t['busca_como_anuncio'] ?? '') ?: ($llamada['busca_como_anuncio'] ?? '')) : null;
+
     $tope = null;
     $fuenteTope = null;
     $descartado = null;
@@ -2686,7 +2690,8 @@ class DemandaArriendo
 
     return [
       'origen_busqueda' => $codigo !== null ? 'anuncio' : 'independiente',
-      'tipo_inmueble' => $codigo === null ? $tipoTicket : null,
+      'tipo_inmueble' => $codigo === null || $comoAnuncio === true ? $tipoTicket : null,
+      'busca_como_anuncio' => $comoAnuncio,
       'tipo_inmueble_consultado' => $tipoConsultado,
       'destinacion' => trim((string) ($t['destinacion'] ?? '')) ?: null,
       'uso' => trim((string) ($t['uso'] ?? '')) ?: null,
@@ -2704,6 +2709,7 @@ class DemandaArriendo
       'canon_tope' => $tope,
       'canon_tope_fuente' => $fuenteTope,
       'canon_tope_descartado' => $tope === null ? $descartado : null,
+    ] + self::presupuestoDeclarado($t, $llamada, $tope, $fuenteTope, $descartado, $creada, $rango) + [
       'canon_incluye_administracion' => self::siNoTexto($t['incluye_administracion'] ?? null) ?? self::siNoTexto($llamada['incluye_administracion'] ?? null),
       'canon_minimo' => $minimo,
       // En Venta el presupuesto es el precio total de compra. canon_tope y canon_minimo se siguen devolviendo igual en Venta
@@ -2730,6 +2736,56 @@ class DemandaArriendo
       'alternativas_presentadas' => array_map('strval', array_keys($cotizados)),
       'extraidos_de_texto' => $extraidos,
     ] + ($tema !== 'Venta' ? ['finalidad_compra' => 'no_aplica'] : (($para = trim((string) (($t['proposito'] ?? '') ?: ($llamada['proposito'] ?? '')))) !== '' ? DemandaRequisitos::finalidad($para) : []));
+  }
+
+  /** Lo que escribe el formulario del panel cuando el cliente aún no tiene presupuesto (CommercialCallsService::NO_BUDGET_NOTE). */
+  const NOTA_SIN_PRESUPUESTO = 'Presupuesto: aún no lo tiene definido, consultar.';
+
+  /** Desde este día todas las llamadas de arriendo y venta traen la respuesta sobre el presupuesto; antes no se preguntaba siempre. */
+  const PRESUPUESTO_PREGUNTADO_DESDE = '2026-12-03';
+
+  /**
+   * Si el cliente dijo que tiene presupuesto, por qué falta el valor y quién lo registró. Un valor válido es un Sí aunque antes
+   * dijera No (lo definió después). La respuesta sale de tiene_presupuesto o, en lo anterior a ese campo, de la nota exacta que
+   * escribe el formulario; nunca de otro texto. Desconocido es null, no «No».
+   *  - presupuesto_faltante: no, si_sin_monto, valor_descartado, sin_registro_historico o sin_respuesta (null si hay valor).
+   *  - presupuesto_llamada_tarea: igual, distinto, solo_llamada (la tarea lo perdió) o solo_tarea.
+   *  - registro_presupuesto: quién escribió la respuesta en la llamada; conciliado si la tarea no dice otra cosa.
+   */
+  public static function presupuestoDeclarado(array $t, ?array $llamada, ?int $tope, ?string $fuenteTope, ?array $descartado, ?int $creada, array $rango): array
+  {
+    $leer = function (?array $fila) use ($rango): array {
+      $n = self::numero($fila['presupuesto'] ?? null);
+      if ($n !== null && $n >= $rango[0] && $n <= $rango[1]) return [true, $n, 'presupuesto'];
+      if (($r = self::siNoTexto($fila['tiene_presupuesto'] ?? null)) !== null) return [$r, null, 'tiene_presupuesto'];
+      return strpos((string) ($fila['_texto_descripcion'] ?? ''), self::NOTA_SIN_PRESUPUESTO) !== false ? [false, null, 'nota_del_formulario'] : [null, null, null];
+    };
+    $tarea = $leer($t);
+    $origen = $leer($llamada);
+    [$de, $uno] = $tope !== null ? [strtok((string) $fuenteTope, '.'), [true, $tope, 'presupuesto']]
+      : ($tarea[0] !== null ? ['tickets', $tarea] : ($origen[0] !== null ? ['llamadas', $origen] : [null, [null, null, null]]));
+    $cuando = $creada ?? ($llamada ? self::cuando($llamada['fecha'] ?? null, $llamada['cct_created'] ?? null)[0] : null);
+    $antes = $cuando === null || self::fechaBogota($cuando) < self::PRESUPUESTO_PREGUNTADO_DESDE;
+    $faltante = $tope !== null ? null : ($descartado !== null && ($descartado['fuente'] ?? '') !== 'tickets.precio' ? 'valor_descartado'
+      : ($uno[0] === false ? 'no' : ($uno[0] === true ? 'si_sin_monto' : ($antes ? 'sin_registro_historico' : 'sin_respuesta'))));
+    $cruce = $tarea[0] === null && $origen[0] === null ? null : ($tarea[0] === null ? 'solo_llamada' : ($origen[0] === null ? 'solo_tarea'
+      : ([$tarea[0], $tarea[1]] === [$origen[0], $origen[1]] ? 'igual' : 'distinto')));
+    $autor = trim((string) ($llamada['cct_author_id'] ?? ''));
+    [$tsL] = $llamada ? self::cuando($llamada['fecha'] ?? null, $llamada['cct_created'] ?? null) : [null];
+    return [
+      'tiene_presupuesto' => $uno[0],
+      'tiene_presupuesto_fuente' => $uno[0] !== null ? $de . '.' . $uno[2] : null,
+      'presupuesto_faltante' => $faltante,
+      'presupuesto_llamada_tarea' => $cruce,
+      'registro_presupuesto' => $origen[0] !== null && ctype_digit($autor) && (int) $autor > 0 ? ['id_empleado' => (int) $autor, 'fecha' => $tsL !== null ? self::iso($tsL) : null,
+        'fuente' => 'llamadas.' . $origen[2], 'conciliado' => in_array($cruce, ['igual', 'solo_llamada'], true)] : null,
+    ];
+  }
+
+  /** Día en Bogotá de un instante. */
+  private static function fechaBogota(int $ts): string
+  {
+    return (new DateTimeImmutable('@' . $ts))->setTimezone(new DateTimeZone(self::ZONA))->format('Y-m-d');
   }
 
   // Valores del campo barrio que dicen que el cliente no tiene preferencia (no son un barrio).

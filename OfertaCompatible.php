@@ -44,7 +44,7 @@ class OfertaCompatible
 
     $r['tipo'] = $dato('tipo_inmueble');
     if ($r['tipo'] !== null) $fuentes['tipo_inmueble'] = 'ficha_del_cliente';
-    elseif (!$anuncio && ($x = trim((string) ($tarea['tipo_inmueble'] ?? ''))) !== '') { $r['tipo'] = $x; $fuentes['tipo_inmueble'] = 'tarea'; }
+    elseif ((!$anuncio || DemandaArriendo::clave((string) (($tarea['busca_como_anuncio'] ?? '') ?: ($llamada['busca_como_anuncio'] ?? ''))) === 'si') && ($x = trim((string) ($tarea['tipo_inmueble'] ?? ''))) !== '') { $r['tipo'] = $x; $fuentes['tipo_inmueble'] = 'tarea'; }
 
     $lista = function (array $fila) use ($anuncio) {
       $p = DemandaArriendo::barriosPedidos($fila + ['id_inmueble' => $anuncio ? '1' : ''], null);

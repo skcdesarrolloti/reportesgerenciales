@@ -304,6 +304,31 @@ $dv = $DA::demanda(['_ID' => 952, 'tema_ayuda' => 'Venta', 'presupuesto' => '350
 ok($dv['precio_compra_maximo'] === 350000000 && $dv['precio_compra_minimo'] === 250000000, 'venta: rango de compra en sus propios campos');
 ok($dq['precio_compra_maximo'] === null && $dq['precio_compra_minimo'] === null, 'arriendo: sin precio de compra');
 
+// --- ¿Tiene presupuesto? Sí, No y desconocido no son lo mismo, y quién lo registró
+$pr = fn(array $t, ?array $l, string $dia = '2026-12-10', string $tema = 'Arriendo') => $DA::demanda($t + ['_ID' => 960], $l === null ? null : $l + ['_ID' => 61, 'fecha' => (string) $ts($dia . ' 09:00:00'), 'cct_author_id' => '18'], [], [], [], $ts($dia . ' 10:00:00'), $tema);
+$p1 = $pr(['presupuesto' => '1500000', 'incluye_administracion' => 'Si', 'tiene_presupuesto' => 'Si'], ['presupuesto' => '1500000', 'tiene_presupuesto' => 'Si']);
+ok($p1['tiene_presupuesto'] === true && $p1['presupuesto_faltante'] === null && $p1['canon_tope'] === 1500000 && $p1['canon_incluye_administracion'] === true, 'arriendo: valor y administración llegan iguales');
+ok($p1['registro_presupuesto']['id_empleado'] === 18 && $p1['registro_presupuesto']['conciliado'] === true && $p1['presupuesto_llamada_tarea'] === 'igual', 'quien lo registró es quien tomó la llamada');
+$p2 = $pr(['tiene_presupuesto' => 'No'], ['tiene_presupuesto' => 'No']);
+ok($p2['tiene_presupuesto'] === false && $p2['presupuesto_faltante'] === 'no' && $p2['canon_tope'] === null, 'No es una respuesta');
+$p3 = $pr([], ['_texto_descripcion' => "Busca en Manga\n" . $DA::NOTA_SIN_PRESUPUESTO]);
+ok($p3['tiene_presupuesto'] === false && $p3['tiene_presupuesto_fuente'] === 'llamadas.nota_del_formulario' && $p3['presupuesto_llamada_tarea'] === 'solo_llamada', 'la nota del formulario vale como No en lo anterior al campo');
+ok($pr([], ['_texto_descripcion' => 'No tiene presupuesto definido todavía'])['tiene_presupuesto'] === null, 'otro texto no se interpreta');
+ok($pr([], [], '2026-10-01')['presupuesto_faltante'] === 'sin_registro_historico' && $pr([], [])['presupuesto_faltante'] === 'sin_respuesta', 'sin dato: antes no se preguntaba; ahora falta la respuesta');
+ok($pr(['tiene_presupuesto' => 'Si'], null)['presupuesto_faltante'] === 'si_sin_monto' && $pr(['presupuesto' => '45'], null)['presupuesto_faltante'] === 'valor_descartado', 'Sí sin monto y valor imposible van aparte');
+$p4 = $pr(['presupuesto' => '1800000'], ['tiene_presupuesto' => 'No']);
+ok($p4['tiene_presupuesto'] === true && $p4['presupuesto_llamada_tarea'] === 'distinto' && $p4['registro_presupuesto']['conciliado'] === false, 'lo definió después: vale el valor y no se le carga a quien tomó la llamada');
+$p5 = $pr(['presupuesto' => '340000000', 'presupuesto_minimo' => '250000000'], null, '2026-12-10', 'Venta');
+ok($p5['precio_compra_maximo'] === 340000000 && $p5['precio_compra_minimo'] === 250000000 && $p5['registro_presupuesto'] === null, 'venta en pesos; sin llamada no se inventa quién lo registró');
+$p6 = DemandaRequisitos::aplicar($p1, ['presupuesto' => ['estado' => 'confirmado', 'valor' => ['min' => null, 'max' => 2000000, 'administracion' => 'No'], 'ts' => $ts('2026-12-20 09:00:00')]], $ts('2026-12-10 10:00:00'), 'Arriendo');
+ok($p6['canon_tope'] === 2000000 && $p6['tiene_presupuesto'] === true && $p6['registro_presupuesto']['conciliado'] === false, 'cambiado en la ficha: manda la ficha');
+
+// --- ¿Busca lo mismo del anuncio?
+$an = ['id_inmueble' => '70001', 'barrio' => 'Crespo', 'tipo_inmueble' => 'Casa'];
+$a1 = $pr($an + ['busca_como_anuncio' => 'Si', 'barrios_pedidos' => 'Crespo'], null);
+ok($a1['tipo_inmueble'] === 'Casa' && $a1['barrios_pedidos'] === ['Crespo'] && $a1['origen_busqueda'] === 'anuncio', 'confirmado por el cliente: tipo y barrio del anuncio cuentan');
+ok($pr($an + ['busca_como_anuncio' => 'No'], null)['tipo_inmueble'] === null && $pr($an, null)['busca_como_anuncio'] === null, 'sin confirmarlo siguen siendo solo del anuncio');
+
 // --- Envío real de la cotización
 $en = fn(array $c) => $DA::envioCotizacion($c);
 $e1 = $en(['envio_correo' => 'Si', 'envio_whatsapp' => 'No', '_cola' => ['correo' => ['status' => 'sent', 'sent_at' => '2026-12-05 10:00:00']]]);
